@@ -236,6 +236,8 @@ function applyReaderPreferences(){
   reader.style.cssText=`--fs:${(1.12*store.settings.fontScale).toFixed(3)}rem;--lh:${store.settings.lineHeight};${readerThemeStyle(store.settings)}`;
   const panel=document.querySelector(".reader-preferences");
   if(panel) panel.style.cssText=readerThemeStyle(store.settings);
+  const drawer=document.querySelector(".reader-chapters-drawer");
+  if(drawer) drawer.style.cssText=readerThemeStyle(store.settings);
   document.documentElement.style.setProperty("--reader-w",(store.settings.readerWidth||46)+"rem");
 }
 function updateSiteThemeControls(){
@@ -245,7 +247,17 @@ function updateSiteThemeControls(){
     btn.setAttribute("aria-label",`Switch site theme (current: ${theme==="evil"?"Member theme":theme==="light"?"light":"dark"})`);
   });
 }
-function updateReaderBar(){ const bar=document.getElementById("rbar"); if(!bar) return; const f=currentChapter; const bk=store.bookmarks.find(b=>b.chapterId===f.ch.id); const btn=bar.querySelector('[data-act="reader-bookmark"]'); if(btn){ btn.innerHTML=bk?I.bookmarkFill:I.bookmark; btn.classList.toggle("active",!!bk); } }
+function updateReaderBar(){
+  if (typeof refreshReaderPreferences === "function") refreshReaderPreferences();
+  const bar=document.getElementById("rbar");
+  if(!bar || !currentChapter) return;
+  const chapters = currentChapter.story?.chapters || [];
+  const idx = chapters.indexOf(currentChapter.ch);
+  const prevBtn = bar.querySelector('[data-act="reader-prev"]');
+  const nextBtn = bar.querySelector('[data-act="reader-next"]');
+  if (prevBtn) prevBtn.disabled = idx <= 0;
+  if (nextBtn) nextBtn.disabled = idx < 0 || idx >= chapters.length - 1;
+}
 
 /* ============ after-render hooks ============ */
 let lastScroll=0;
@@ -272,16 +284,28 @@ function afterRender(){
 function setupReader(){
   const stage=document.getElementById("rstage");
   const top=document.getElementById("rtop");
+  const bar=document.getElementById("rbar");
   const prog=document.getElementById("rprog");
   const settings=store.settings;
   if(!settings.showProgress && prog) prog.style.display="none";
   // record read open in history
   if(currentChapter){ const id=currentChapter.ch.id; const exists=store.history.find(h=>h.chapterId===id); if(!exists){ store.history.unshift({chapterId:id, storyId:currentChapter.story.id, title:currentChapter.ch.title, when:"just now", kind: chapterResolved(currentChapter.ch).state==="preview"?"preview":"read"}); store.history=store.history.slice(0,12); saveStore(); } }
-  // progress + autohide top
+  function setChromeHidden(hidden){
+    if (hidden && ((typeof readerPreferencesOpen !== "undefined" && readerPreferencesOpen) || (typeof chapterDrawerOpen !== "undefined" && chapterDrawerOpen))) return;
+    if (top) top.classList.toggle("hidden", hidden);
+    if (bar) bar.classList.toggle("hidden", hidden);
+  }
+  // progress + synced autohide for top bar and bottom dock
   function onScroll(){
     const sc=window.scrollY; const max=document.body.scrollHeight-window.innerHeight; const pct=max>0?Math.min(100,sc/max*100):0;
     if(prog) prog.style.width=pct+"%";
-    if(top){ if(sc>lastScroll+8 && sc>120){ top.classList.add("hidden"); } else if(sc<lastScroll-8){ top.classList.remove("hidden"); } }
+    if (sc <= 40 || (max > 0 && sc >= max - 80)) {
+      setChromeHidden(false);
+    } else if (sc > lastScroll + 8 && sc > 120) {
+      setChromeHidden(true);
+    } else if (sc < lastScroll - 8) {
+      setChromeHidden(false);
+    }
     lastScroll=sc;
     // save progress at ~ every change of 5%
     if(currentChapter && Math.abs(pct-(store.progress[currentChapter.ch.id]?.pct||0))>4){ store.progress[currentChapter.ch.id]={pct:Math.round(pct), scene: currentChapter.ch.title, storyId:currentChapter.story.id, updatedAt:now()}; saveStore(); }
@@ -290,11 +314,13 @@ function setupReader(){
   readerScrollHandler=onScroll;
   window.addEventListener("scroll", onScroll, {passive:true});
   onScroll();
-  // tap zones
+  // tap center reading area to toggle both bars in sync
   if(stage && !stage.dataset.wired){ stage.dataset.wired="1"; stage.addEventListener("click",(e)=>{
     if(e.target.closest("button,a,figure,.pchip,.react,input,textarea,.cmt-form")) return;
+    if(window.getSelection && window.getSelection().toString().trim()) return;
     if(settings.focusMode){ document.getElementById("reader").classList.toggle("ui-on"); return; }
-    top&&top.classList.toggle("hidden");
+    const isHidden = top ? top.classList.contains("hidden") : (bar ? bar.classList.contains("hidden") : false);
+    setChromeHidden(!isHidden);
   }); }
 }
 let readerScrollHandler=null;
@@ -328,7 +354,7 @@ function delegate(){
     }
   });
   document.addEventListener("click",(e)=>{
-    const t=e.target.closest("[data-nav],[data-read],[data-preview],[data-lock],[data-sheet],[data-reader-preferences],[data-set-reader-theme],[data-follow],[data-react],[data-persona],[data-toggle],[data-filter],[data-act],[data-toast-action],[data-dismiss],[data-fig],[data-para],[data-copy],[data-set-theme],[data-set-preset],[data-set-reader-font],[data-shelf-view],[data-chapter-sort],[data-site-theme],[data-studio-state],[data-set-bg-mode],[data-set-bg-url],[data-set-width]");
+    const t=e.target.closest("[data-nav],[data-read],[data-preview],[data-lock],[data-sheet],[data-reader-preferences],[data-reader-chapters],[data-set-reader-theme],[data-follow],[data-react],[data-persona],[data-toggle],[data-filter],[data-act],[data-toast-action],[data-dismiss],[data-fig],[data-para],[data-copy],[data-set-theme],[data-set-preset],[data-set-reader-font],[data-shelf-view],[data-chapter-sort],[data-site-theme],[data-studio-state],[data-set-bg-mode],[data-set-bg-url],[data-set-width]");
     if(!t) { if (typeof handleMediaStreamClick === "function") handleMediaStreamClick(e); return; }
     if (t.dataset.siteTheme!=null){ setTheme(t.dataset.siteTheme); openSheet(currentSheet?currentSheet.builder:sheetSettings, currentSheet?currentSheet.opts:null); toast("Theme: "+(THEMES.find(x=>x.id===t.dataset.siteTheme)?.name), null, {icon:"palette"}); render(); return; }
 
@@ -338,6 +364,7 @@ function delegate(){
     if (t.dataset.preview!=null){ e.preventDefault(); nav("/read/"+t.dataset.preview); return; }
     if (t.dataset.lock!=null){ e.preventDefault(); openChapterAccess(t.dataset.lock); return; }
     if (t.dataset.readerPreferences!=null){ e.preventDefault(); toggleReaderPreferences(); return; }
+    if (t.dataset.readerChapters!=null){ e.preventDefault(); toggleChapterDrawer(); return; }
     if (t.dataset.sheet!=null){ e.preventDefault(); const sh=t.dataset.sheet; const builders={navigation:sheetNavigation,settings:sheetSettings,"notification-settings":sheetNotificationSettings,persona:authState.user?sheetProfile:sheetMembershipJourney,profile:sheetProfile,"whats-new":sheetWhatsNew,signup:sheetSignup,"forgot-password":sheetForgotPassword,"update-password":sheetUpdatePassword,redeem:sheetRedeem,"connect-provider":sheetConnectProvider,"connect-patreon":sheetConnectPatreon,"connect-boosty":sheetConnectBoosty,context:sheetContext}; if(sh==="context"&&!currentChapter){ toast("Open a chapter first",null,{kind:"bad",icon:"alert"}); return; } if(sh==="persona"&&(!authState.ready||authState.authPending)){ toast("Checking your account", "Please try again in a moment.", {icon:"user"}); return; } if(sh==="persona"&&!authState.user){ openMembershipJourney(); return; } openSheet(builders[sh]||sheetSettings); return; }
     if (t.dataset.follow!=null){ toggleFollow(t.dataset.follow); return; }
     if (t.dataset.react!=null){ if(currentChapter) setReaction(currentChapter.ch.id, t.dataset.react); return; }
@@ -401,6 +428,7 @@ function delegate(){
       return;
     }
     if(e.key==="Escape" && readerPreferencesOpen){ closeReaderPreferences(); return; }
+    if(e.key==="Escape" && chapterDrawerOpen){ closeChapterDrawer(); return; }
     if(e.key==="Escape" && route.name === "media"){
       if (document.getElementById("mp-fs-modal")?.classList.contains("open")) { closeMediaFullscreen(); return; }
       if (document.getElementById("mp-comment-drawer")?.classList.contains("open")) { closeMediaComments(); return; }
@@ -616,6 +644,8 @@ function handleAct(act, el){
     case "skip-to-content": document.getElementById("main")?.focus(); break;
     case "close-sheet": closeSheet(); break;
     case "close-reader-preferences": closeReaderPreferences(); break;
+    case "close-chapter-drawer": closeChapterDrawer(); break;
+    case "reader-chapters-sort": chapterDrawerSort = chapterDrawerSort === "desc" ? "asc" : "desc"; refreshChapterDrawer(); break;
     case "reader-nav-toggle":
       store.readerNavCollapsed = !store.readerNavCollapsed; saveStore(); ensureChrome();
       document.querySelector('[data-act="reader-nav-toggle"]')?.focus({preventScroll:true});
@@ -777,7 +807,7 @@ function handleAct(act, el){
     case "reader-bookmark": toggleBookmark(); break;
     case "reader-markread": toggleMarkRead(); break;
     case "reader-savequote": saveQuote(); break;
-    case "reader-comments": { const c=document.getElementById("cmtblock"); if(c){ c.scrollIntoView({behavior:"smooth"}); } break; }
+    case "reader-comments": { if (readerPreferencesOpen) closeReaderPreferences(); const c=document.getElementById("cmtblock"); if(c){ c.scrollIntoView({behavior:"smooth"}); } break; }
     case "share-chapter": shareChapterLink(el.dataset.chapterId || currentChapter?.ch.id); break;
     case "open-notification": openReaderNotification(el.dataset.notificationId, el.dataset.chapterId, el.dataset.notificationUrl); break;
     case "refresh-notifications": refreshReaderNotifications({browser:false}).then(()=>toast("Notifications refreshed",null,{icon:"bell"})).catch(err=>toast("Refresh failed",err.message||"Unable to load alerts.",{icon:"alert",kind:"bad"})); break;

@@ -30,7 +30,7 @@
       routes: ["read"],
       selector: ".reader-bar",
       title: "Reader tools live here",
-      body: "Open settings, move chapters, bookmark, and jump to reader notes from the bottom toolbar."
+      body: "Switch chapters, browse the chapter list, and open reader settings from the bottom toolbar."
     },
     {
       id: "comments",

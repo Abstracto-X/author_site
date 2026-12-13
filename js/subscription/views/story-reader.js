@@ -307,28 +307,25 @@ function readerShell(themeClass, inner, settings){
   return `<div class="reader ${themeClass} ${st.dyslexiaMode?'dyslexia-mode':''}" id="reader" style="--fs:${fs};--lh:${st.lineHeight};${readerThemeStyle(st)}">
     <div class="reader-progress"><i id="rprog" style="width:0%"></i></div>
     <header class="reader-top" id="rtop">
-      <button class="rback" data-nav="/story/${currentChapter.story.slug}" aria-label="Back">${I.chevL}</button>
-      <div class="ctx"><div class="s">${currentChapter.story.title}</div><div class="c">${currentChapter.ch.title}</div></div>
-      <button class="rset" data-act="toggle-site-theme" aria-label="Switch site to ${store.theme==='light'?'dark':'light'} theme" title="Switch site theme">${store.theme==='light'?I.moon:I.sun}</button>
-      <button class="rset" data-sheet="settings" aria-label="Site settings" title="Site settings">${I.cog}</button>
-      <button class="rset" data-reader-preferences aria-label="Reader preferences" title="Reader preferences">${I.aa}</button>
+      <button type="button" class="rback" data-nav="/story/${currentChapter.story.slug}" aria-label="Back to story">${I.chevL}</button>
+      <button type="button" class="ctx" data-reader-chapters aria-label="Open chapter list" title="Open chapter list"><span class="s">${esc(currentChapter.story.title)}</span><span class="c">${esc(currentChapter.ch.title)}</span></button>
+      <span class="rspacer" aria-hidden="true"></span>
     </header>
     <div class="reader-stage" id="rstage">${inner}</div>
     ${readerBar()}
   </div>`;
 }
 function readerBar(){
-  const ch=currentChapter.ch; const id=ch.id;
-  const bk = store.bookmarks.find(b=>b.chapterId===id);
-  const cmt = commentCount(id);
-  return `<div class="reader-bar" id="rbar">
-    <button data-sheet="settings" aria-label="Site settings">${I.cog}</button>
-    <button data-reader-preferences aria-label="Reader preferences">${I.aa}</button>
-    <button data-act="reader-prev" aria-label="Previous">${I.chevL}</button>
-    <button data-act="reader-next" aria-label="Next">${I.chevR}</button>
-    <button data-act="reader-bookmark" class="${bk?'active':''}" aria-label="Bookmark">${bk?I.bookmarkFill:I.bookmark}</button>
-    <button data-act="reader-comments" aria-label="Comments">${I.msg}${cmt?`<span class="mini">${cmt}</span>`:""}</button>
-    <button data-sheet="context" aria-label="More">${I.list}</button>
+  const f = currentChapter;
+  const chapters = f?.story?.chapters || [];
+  const idx = f ? chapters.indexOf(f.ch) : -1;
+  const hasPrev = idx > 0;
+  const hasNext = idx >= 0 && idx < chapters.length - 1;
+  return `<div class="reader-bar" id="rbar" role="toolbar" aria-label="Reader navigation">
+    <button type="button" data-act="reader-prev" aria-label="Previous chapter" title="Previous chapter" ${hasPrev ? "" : "disabled"}>${I.chevL}</button>
+    <button type="button" data-reader-chapters aria-label="Chapter list" title="Chapter list">${I.list}</button>
+    <button type="button" data-reader-preferences aria-label="Reader settings" title="Reader settings">${I.gear}</button>
+    <button type="button" data-act="reader-next" aria-label="Next chapter" title="Next chapter" ${hasNext ? "" : "disabled"}>${I.chevR}</button>
   </div>`;
 }
 function systemDialogChapterNumber(chapter){

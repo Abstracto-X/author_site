@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-14 00:19 Asia/Kolkata - Chapter reader UI cleanup, chrome fix & chapter list drawer
+
+Area: reader
+
+- Fixed the mobile bottom rail (`.bottomnav`) and topbar (`.topbar`) overlaying the chapter reader when navigating in from other pages by moving `body.in-reader` chrome-hiding rules outside the `>= 760px` media query in `styles.css` and removing app-shell chrome nodes via `removeAppChrome()` in `router.js`.
+- Removed duplicate/confusing top-right controls (`Sun/Moon`, `Sliders`, `Aa`) from `.reader-top` and streamlined `.reader-bar` to 4 controls: `Previous`, `Chapters`, `Settings` (`I.gear`), and `Next`, with synced auto-hide on scroll and center-tap.
+- Added an in-reader Chapter List drawer (`~75dvh` bottom drawer on mobile, side drawer on desktop) with active-chapter highlight/auto-scroll, read/lock/tier indicators, and oldest/newest order toggle, and moved chapter misc actions (Bookmark, Mark read, Save quote, Notes, Share, Site settings link) into the non-modal Reader Settings panel.
+- Files changed: `index.html`, `styles.css`, `js/subscription/{router,utils,sheets,events,onboarding}.js`, `js/subscription/views/story-reader.js`, `docs/SUBSCRIPTION_FUNCTION_INDEX.md`, `CHANGELOG.md`.
+
 ## 2026-12-13 22:28 Asia/Kolkata - Reader access options after sign-in
 
 - Fresh Google sign-in and the welcome email form now lead to enabled provider choices, a yellow access-code button and Continue browsing. Restored sessions stay quiet. A successful code redemption closes the form and refreshes chapter access.

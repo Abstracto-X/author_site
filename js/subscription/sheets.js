@@ -7,6 +7,7 @@ let sheetReturnFocus = null;
 function openSheet(builder, opts){
   opts = opts||{};
   if (readerPreferencesOpen) closeReaderPreferences();
+  if (chapterDrawerOpen) closeChapterDrawer();
   const opener = currentSheet ? sheetReturnFocus : document.activeElement;
   closeSheet(true);
   sheetReturnFocus = opener;
@@ -52,21 +53,38 @@ let readerPreferencesOpen = false;
 function readerPreferencesPanel(){
   const st=store.settings;
   const themes=[["dark","Dark"],["light","Light"],["parchment","Parchment"],["custom","Custom"]];
-  return `<div class="reader-preferences-head"><div><div class="sheet-kicker">Chapter reader</div><h2>Reader preferences</h2><p>Adjust the open page and watch it change.</p></div><button class="close-x" data-act="close-reader-preferences" aria-label="Close reader preferences">${I.x}</button></div>
-  <div class="set-group"><label>Page color</label><div class="reader-theme-choices">${themes.map(([k,l])=>`<button class="reader-theme-choice ${normalizeReaderTheme(st.readerTheme)===k?'active':''}" data-set-reader-theme="${k}" aria-pressed="${normalizeReaderTheme(st.readerTheme)===k}"><span class="reader-theme-dot theme-${k}" ${k==='custom'?`style="background:${esc(st.readerCustomBg)}"`:''}></span>${l}</button>`).join("")}</div></div>
+  const f = currentChapter;
+  const ch = f?.ch;
+  const bk = ch ? !!store.bookmarks.find(b=>b.chapterId===ch.id) : false;
+  const marked = ch ? !!store.readMarked[ch.id] : false;
+  const cmt = ch ? commentCount(ch.id) : 0;
+  return `<div class="reader-preferences-head"><div><div class="sheet-kicker">Chapter reader</div><h2>Reader settings</h2><p>Adjust the open page live, or access chapter tools below.</p></div><button type="button" class="close-x" data-act="close-reader-preferences" aria-label="Close reader settings">${I.x}</button></div>
+  <div class="set-group"><label>Page color</label><div class="reader-theme-choices">${themes.map(([k,l])=>`<button type="button" class="reader-theme-choice ${normalizeReaderTheme(st.readerTheme)===k?'active':''}" data-set-reader-theme="${k}" aria-pressed="${normalizeReaderTheme(st.readerTheme)===k}"><span class="reader-theme-dot theme-${k}" ${k==='custom'?`style="background:${esc(st.readerCustomBg)}"`:''}></span>${l}</button>`).join("")}</div></div>
   ${normalizeReaderTheme(st.readerTheme)==="custom"?`<div class="set-group reader-color-field"><label for="reader-custom-color">Custom background</label><div><input id="reader-custom-color" type="color" value="${esc(st.readerCustomBg)}" data-reader-custom-color><output>${esc(st.readerCustomBg.toUpperCase())}</output></div></div>`:""}
   <div class="set-group"><label>Page brightness <span class="setting-value">${Math.round(st.readerBrightness)}%</span></label><input type="range" class="range" min="50" max="125" step="5" value="${st.readerBrightness}" data-reader-brightness></div>
   <div class="reader-range-grid">
     <div class="set-group"><label>Text size <span class="setting-value">${Math.round(st.fontScale*100)}%</span></label><input type="range" class="range" min="0.8" max="1.4" step="0.05" value="${st.fontScale}" data-set-range="fontScale"></div>
     <div class="set-group"><label>Line spacing <span class="setting-value">${st.lineHeight.toFixed(2)}</span></label><input type="range" class="range" min="1.5" max="2.1" step="0.02" value="${st.lineHeight}" data-set-range="lineHeight"></div>
   </div>
-  <div class="set-group"><label>Text width</label><div class="seg">${[[38,"Compact"],[46,"Medium"],[54,"Wide"],[62,"X-Wide"]].map(([k,l])=>`<button class="${st.readerWidth===k?'active':''}" data-set-width="${k}">${l}</button>`).join("")}</div></div>
-  <div class="set-group"><label>Accessibility</label>${toggleRow("dyslexiaMode","Dyslexia mode","Use a clearer sans-serif face with roomier spacing",st.dyslexiaMode)}</div>`;
+  <div class="set-group"><label>Text width</label><div class="seg">${[[38,"Compact"],[46,"Medium"],[54,"Wide"],[62,"X-Wide"]].map(([k,l])=>`<button type="button" class="${st.readerWidth===k?'active':''}" data-set-width="${k}">${l}</button>`).join("")}</div></div>
+  <div class="set-group"><label>Accessibility</label>${toggleRow("dyslexiaMode","Dyslexia mode","Use a clearer sans-serif face with roomier spacing",st.dyslexiaMode)}</div>
+  ${ch ? `<div class="set-group reader-misc-group">
+    <label>Chapter &amp; tools</label>
+    <div class="reader-misc-grid">
+      <button type="button" class="reader-misc-btn ${bk?'active':''}" data-act="reader-bookmark">${bk?I.bookmarkFill:I.bookmark}<span>${bk?'Bookmarked':'Bookmark'}</span></button>
+      <button type="button" class="reader-misc-btn ${marked?'active':''}" data-act="reader-markread">${I.check}<span>${marked?'Marked read':'Mark read'}</span></button>
+      <button type="button" class="reader-misc-btn" data-act="reader-savequote">${I.quote}<span>Save quote</span></button>
+      <button type="button" class="reader-misc-btn" data-act="reader-comments">${I.msg}<span>Notes${cmt?` (${cmt})`:''}</span></button>
+      <button type="button" class="reader-misc-btn" data-act="share-chapter" data-chapter-id="${esc(ch.id)}">${I.share}<span>Share link</span></button>
+      <a class="reader-misc-btn" href="#/settings" data-nav="/settings">${I.cog}<span>Site settings</span></a>
+    </div>
+  </div>` : ""}`;
 }
 function openReaderPreferences(){
   if(route?.name!=="read") return;
   closeSheet(true);
-  const panel=document.querySelector(".reader-preferences")||(()=>{const d=document.createElement("aside");d.className="reader-preferences";d.setAttribute("aria-label","Reader preferences");document.body.appendChild(d);return d;})();
+  closeChapterDrawer();
+  const panel=document.querySelector(".reader-preferences")||(()=>{const d=document.createElement("aside");d.className="reader-preferences";d.setAttribute("aria-label","Reader settings");document.body.appendChild(d);return d;})();
   panel.innerHTML=readerPreferencesPanel();
   panel.style.cssText=readerThemeStyle(store.settings);
   readerPreferencesOpen=true;
@@ -84,6 +102,94 @@ function closeReaderPreferences(){
   document.body.classList.remove("has-reader-preferences");
 }
 function toggleReaderPreferences(){ readerPreferencesOpen?closeReaderPreferences():openReaderPreferences(); }
+
+let chapterDrawerOpen = false;
+let chapterDrawerSort = "asc";
+function chapterDrawerPanel(){
+  const f = currentChapter;
+  if (!f || !f.story) return "";
+  const { story, ch: activeCh } = f;
+  const chapters = Array.isArray(story.chapters) ? story.chapters : [];
+  const ordered = chapterDrawerSort === "desc" ? chapters.slice().reverse() : chapters;
+  const rowsHtml = ordered.map(ch => {
+    const r = chapterResolved(ch);
+    const readable = isReadable(r);
+    const locked = !readable && r.state !== "preview";
+    const isCurrent = activeCh && String(ch.id) === String(activeCh.id);
+    const prog = store.progress[ch.id];
+    const read = store.readMarked[ch.id] || (prog && prog.pct >= 100);
+    const act = readable ? `data-read="${esc(ch.id)}"` : (r.state === "preview" ? `data-preview="${esc(ch.id)}"` : `data-lock="${esc(ch.id)}"`);
+    const tierVisual = typeof chapterTierVisual === "function" ? chapterTierVisual(ch) : null;
+    const statusIcon = isCurrent
+      ? `<span class="rcd-dot rcd-dot--current" aria-hidden="true"></span>`
+      : (read
+        ? `<span class="rcd-ic rcd-ic--read" aria-hidden="true">${I.check}</span>`
+        : (locked
+          ? `<span class="rcd-ic rcd-ic--locked" aria-hidden="true" style="color:${typeof getLockColor === 'function' ? getLockColor(ch) : 'var(--read-dim)'}">${I.lock}</span>`
+          : `<span class="rcd-dot" aria-hidden="true"></span>`));
+    const showTier = locked && tierVisual && tierVisual.label && tierVisual.label !== "Free";
+    return `<button type="button" class="rcd-row ${isCurrent?'is-current':''} ${read?'is-read':''} ${locked?'is-locked':''}" ${act} ${isCurrent?'aria-current="true"':''}>
+      <span class="rcd-status">${statusIcon}</span>
+      <span class="rcd-main">
+        <span class="rcd-title">${esc(ch.title)}</span>
+        <span class="rcd-meta">
+          ${ch.is_nsfw ? `<span class="rcd-badge rcd-badge--mature">18+</span>` : ""}
+          ${showTier ? `<span class="rcd-badge">${esc(tierVisual.label)}</span>` : ""}
+          ${r.state === "preview" ? `<span class="rcd-badge">Preview</span>` : ""}
+          ${isCurrent ? `<span class="rcd-current-label">Reading now</span>` : ""}
+        </span>
+      </span>
+    </button>`;
+  }).join("");
+  return `<span class="rcd-grip" aria-hidden="true"></span>
+    <div class="rcd-head">
+      <div class="rcd-head-txt">
+        <div class="sheet-kicker">${esc(story.title)}</div>
+        <h2>Chapters <span class="rcd-count">${chapters.length}</span></h2>
+      </div>
+      <div class="rcd-head-actions">
+        <button type="button" class="rcd-sort-btn" data-act="reader-chapters-sort" aria-label="Reverse chapter order" title="Reverse chapter order">${chapterDrawerSort === "desc" ? "Newest first" : "Oldest first"}</button>
+        <button type="button" class="close-x" data-act="close-chapter-drawer" aria-label="Close chapter list">${I.x}</button>
+      </div>
+    </div>
+    <div class="rcd-list" role="list">${rowsHtml || `<p class="rcd-empty">No chapters available.</p>`}</div>`;
+}
+function openChapterDrawer(){
+  if (route?.name !== "read" || !currentChapter) return;
+  closeSheet(true);
+  closeReaderPreferences();
+  const scrim = document.querySelector(".reader-chapters-scrim") || (()=>{const d=document.createElement("div");d.className="reader-chapters-scrim";d.dataset.act="close-chapter-drawer";document.body.appendChild(d);return d;})();
+  const drawer = document.querySelector(".reader-chapters-drawer") || (()=>{const d=document.createElement("aside");d.className="reader-chapters-drawer";d.setAttribute("role","dialog");d.setAttribute("aria-modal","true");d.setAttribute("aria-label","Chapter list");document.body.appendChild(d);return d;})();
+  drawer.innerHTML = chapterDrawerPanel();
+  drawer.style.cssText = readerThemeStyle(store.settings);
+  chapterDrawerOpen = true;
+  document.body.classList.add("has-chapter-drawer");
+  requestAnimationFrame(()=>{
+    if (!chapterDrawerOpen) return;
+    scrim.classList.add("open");
+    drawer.classList.add("open");
+    const activeRow = drawer.querySelector(".rcd-row.is-current");
+    if (activeRow) activeRow.scrollIntoView({ block:"center", behavior:"auto" });
+  });
+}
+function refreshChapterDrawer(){
+  const drawer = document.querySelector(".reader-chapters-drawer");
+  if (drawer && chapterDrawerOpen) {
+    drawer.innerHTML = chapterDrawerPanel();
+    drawer.style.cssText = readerThemeStyle(store.settings);
+    const activeRow = drawer.querySelector(".rcd-row.is-current");
+    if (activeRow) activeRow.scrollIntoView({ block:"center", behavior:"auto" });
+  }
+}
+function closeChapterDrawer(){
+  const scrim = document.querySelector(".reader-chapters-scrim");
+  const drawer = document.querySelector(".reader-chapters-drawer");
+  if (scrim) scrim.classList.remove("open");
+  if (drawer) drawer.classList.remove("open");
+  chapterDrawerOpen = false;
+  document.body.classList.remove("has-chapter-drawer");
+}
+function toggleChapterDrawer(){ chapterDrawerOpen ? closeChapterDrawer() : openChapterDrawer(); }
 
 /* ============ SHEETS (builders) ============ */
 function wallpaperSwatches(story) {

@@ -63,6 +63,7 @@ function render(options = {}){
   const inReader = route.name === "read";
   const inStudio = /^studio/.test(route.name);
   if (typeof closeReaderPreferences === "function") closeReaderPreferences();
+  if (typeof closeChapterDrawer === "function") closeChapterDrawer();
   document.body.classList.toggle("in-reader", inReader);
   document.body.classList.toggle("in-studio", inStudio);
   document.body.classList.toggle("in-gallery", route.name === "gallery" || route.name === "galleryChar");
@@ -78,7 +79,8 @@ function render(options = {}){
       main.innerHTML = `<div class="${typeof document.startViewTransition === "function" && !prefersReducedMotion() ? "" : "vt"}">${html}</div>`;
     }
     if (inStudio && isAdmin()){ ensureStudioChrome(); }
-    else if (!inReader){ ensureChrome(); }
+    else if (inReader){ removeAppChrome(); }
+    else { ensureChrome(); }
     afterRender();
     if (options.preserveScroll && focusData.length) {
       const match = [...main.querySelectorAll("button[data-act]")].find(el=>focusData.every(([key,value])=>el.dataset[key]===value));
@@ -127,11 +129,15 @@ function ensureChrome(){
   sideEl.outerHTML = sidenav(active);
   chromeBuilt = true;
 }
-function ensureStudioChrome(){
-  const app = document.getElementById("app");
+function removeAppChrome(){
   const tb=document.querySelector(".topbar"); if(tb) tb.remove();
   const nv=document.querySelector(".bottomnav"); if(nv) nv.remove();
   const sn=document.querySelector(".sidenav"); if(sn) sn.remove();
+  const st=document.querySelector(".studio-top"); if(st) st.remove();
+}
+function ensureStudioChrome(){
+  const app = document.getElementById("app");
+  removeAppChrome();
   let st = document.querySelector(".studio-top");
   if(!st){ st=document.createElement("header"); st.className="studio-top"; app.insertBefore(st, document.getElementById("main")); }
   st.outerHTML = studioTop();

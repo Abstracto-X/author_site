@@ -1,5 +1,13 @@
 # Subscription Reader Function Index
 
+## 2026-12-14 - Chapter reader UI cleanup, chrome isolation & 75dvh chapter drawer
+
+- `js/subscription/router.js`: `removeAppChrome()` removes `.topbar`, `.bottomnav`, `.sidenav`, and `.studio-top` when entering chapter reader routes (`inReader`), and `render()` closes the chapter list drawer alongside reader preferences.
+- `js/subscription/views/story-reader.js`: `readerShell()` removes duplicate top-right theme/site-settings/Aa controls, keeping Back and a clickable centered story/chapter title that opens the chapter list drawer; `readerBar()` streamlines the floating dock to 4 controls (`Prev`, `Chapters`, `Settings` gear, `Next`) with boundary-aware disabled states.
+- `js/subscription/sheets.js`: `readerPreferencesPanel()` consolidates chapter misc tools (Bookmark, Mark read, Save quote, Notes jump, Share link, Site settings link) inside the non-modal Reader Settings panel; added `chapterDrawerPanel()`, `openChapterDrawer()`, `refreshChapterDrawer()`, `closeChapterDrawer()`, and `toggleChapterDrawer()` for the ~75dvh mobile bottom / desktop side chapter list drawer with active-chapter auto-scroll and order toggle.
+- `js/subscription/events.js`: `setupReader()` syncs `.reader-top` and `.reader-bar` auto-hide on scroll and center-tap (staying visible while drawers are open or near top/bottom); wired `[data-reader-chapters]`, `close-chapter-drawer`, `reader-chapters-sort`, and `Escape` dismissal.
+- `js/subscription/utils.js`: Added `I.gear` icon for the reader settings button.
+
 ## 2026-12-13 - Access after sign-in
 
 - `initAuth()` marks a completed sign-in callback in memory for the current account. Restored sessions, password recovery and explicit provider connections bypass this step. `maybeShowMembershipWelcome()` consumes the marker after startup.

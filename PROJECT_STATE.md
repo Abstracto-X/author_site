@@ -1,5 +1,55 @@
 # Project State
 
+## 2026-12-13 23:58 Asia/Kolkata — Multi-Agent UI Improvement Audit & Warm Obsidian Craft Overhaul COMPLETE
+
+Status: NEEDS REVIEW (Ready for Run 2 approval)
+
+Area:
+- studio / writer / admin / docs
+
+Files touched:
+- `docs/studio-rebuild-research/audit-01-visual-color-elevation.md`
+- `docs/studio-rebuild-research/audit-02-writer-ergonomics.md`
+- `docs/studio-rebuild-research/audit-03-admin-craft-and-details.md`
+- `docs/studio-rebuild-research/06-multi-agent-ui-audit-summary.md`
+- `docs/studio-rebuild-research/prototype/` (`index.html`, `prototype.css`, `prototype.js`)
+
+Summary:
+- Ran a 2-wave `/swarm` UI improvement audit (`visual-director`, `writer-ux-auditor`, `admin-ux-auditor` -> `craft-implementer`, `visual-verifier`) across all 12 Writer/Admin views and 4 mobile viewports without touching any production or legacy files.
+- Upgraded to a 5-step Warm Obsidian elevation ramp (`#09090b` -> `#2b2b34`), warm ivory text (`#f6f1e8`), EvilArchives editorial gold (`#e9c66c`) primary CTAs/focus/accent-color, de-boxed tonal list rows, recessed `--elev-0` inputs, fused Editor sheet toolbar + in-sheet `#`/Title + `Notes | Settings` switcher, `ACTIVE DRAFTS` vs `LIVE ARCHIVE` split in Chapters, de-boxed Context category dots synced to the Token Budget legend, mobile mode-switch across all views, semantic tier badges in the Rolling Access matrix, Reader Dossier avatar/UUID/vertical timeline, and Stories/Gallery/Community/Settings visual polish.
+- Verified after 1 polish loop: `impeccable detect` returned 0 non-`DESIGN.md` findings (static, `1440x900`, `390x844`), Playwright 18/18 captures passed with 0 console/page errors and 0 horizontal overflow, and `node --check` exited 0.
+
+Remaining work:
+- Await owner review of `docs/studio-rebuild-research/prototype/index.html` and approval to launch Run 2 (`studio.html` modular build; `admin.html` & `writer.html` remain untouched).
+
+Status: NEEDS REVIEW (Ready for Run 2 approval)
+
+Area:
+- studio / writer / admin / docs
+
+Files touched:
+- `docs/studio-rebuild-research/01-writer-capability-and-pain-audit.md`
+- `docs/studio-rebuild-research/02-admin-capability-and-pain-audit.md`
+- `docs/studio-rebuild-research/03-best-in-class-ux-research.md`
+- `docs/studio-rebuild-research/04-new-studio-ia-and-layout-blueprint.md` (rewritten for 2-section Writer/Admin architecture)
+- `docs/studio-rebuild-research/05-critique-and-run2-plan.md` (rewritten with live-DB parity & Run 2 swarm plan)
+- `docs/studio-rebuild-research/prototype/` (`index.html`, `prototype.css`, `prototype.js` — directly links `styles/studio.css`)
+
+Summary:
+- Queried live Supabase row counts via `scripts/database/query-ai-db.ps1` (`ai_editor`) to ground the entire Studio IA in actual usage (*Resident Evil: The Dead Must Breed*, 91 published / 23 NSFW chapters, 6 tiers, 20 `writer_context_blocks`, 63 `character_gallery_images`, 795 profiles, 623 provider connections) and excluded all 0-row dead tables (`maps`, `map_requests`, `lore_*`, `timeline_*`, `author_links`, `writer_nodes*`).
+- Rebuilt `04-new-studio-ia-and-layout-blueprint.md` and the clickable prototype around a strict 2-section **Writer | Admin** mode switcher at the top of `studio.html`'s slim obsidian rail:
+  - Writer: `Chapters`, `Editor` (distraction-free `68ch` canvas + docked `Notes`/`Settings`, zero permanent AI sidebar), `Context` (full-screen 2-pane Context Manager), `Media`, `AI Chat`, `Summaries`, plus Test Account / Censor / Render-mode misc tools.
+  - Admin: `Readers` (with `480px` Reader Dossier slide-over), `Access & Rolling`, `Stories`, `Gallery & Cast`, `Community`, `Settings`.
+- Directly linked `styles/studio.css` and eliminated all anti-slop patterns (no Command Desk, no hero-metric card grids, no eyebrow kickers, no nested cards, no duplicate CTAs).
+- Executed full Impeccable pipeline (`critique` -> `colorize` -> `layout` -> `polish`): dual-agent baseline (`20/40`, `low-contrast`, `cramped-padding`, `overused-font` Inter) -> switched to `Manrope`, added 5-step obsidian elevation (`--elev-0..4`), `#e9c66c` Admin mode distinction, desaturated semantic Tier & Provider palettes, stacked `W|A` rail switcher, Dossier route-reset + blurred scrim, elevated `.editor-sheet`, non-clipping Context category pills + segmented Token Budget bar, custom popovers, and mobile `390px` table adaptation.
+- Post-polish verification: `impeccable detect` returned 0 non-`DESIGN.md` findings on CLI source, Live `1440x900`, and Live `390x844`; Playwright verified 0 errors & 0 overflow across `1440x900`, `1024x768`, and `390x844`. Zero production or legacy files modified.
+
+Remaining work:
+- Await owner review of `docs/studio-rebuild-research/prototype/index.html` and `05-critique-and-run2-plan.md`, then execute Run 2 to build the modular `studio.html` implementation while leaving `admin.html` and `writer.html` untouched.
+
+Verification needed:
+- Owner click-through of `docs/studio-rebuild-research/prototype/index.html` and approval before Run 2.
+
 ## 2026-12-13 22:28 Asia/Kolkata - Reader access after sign-in
 
 Status: NEEDS REVIEW
