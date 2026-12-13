@@ -233,7 +233,7 @@ function applyReaderPreferences(){
   ["theme-dark","theme-light","theme-parchment","theme-custom"].forEach(c=>reader.classList.remove(c));
   reader.classList.add("theme-"+normalizeReaderTheme(store.settings.readerTheme));
   reader.classList.toggle("dyslexia-mode",!!store.settings.dyslexiaMode);
-  reader.style.cssText=`--fs:${(1.12*store.settings.fontScale).toFixed(3)}rem;--lh:${store.settings.lineHeight};${readerThemeStyle(store.settings)}`;
+  reader.style.cssText=`--fs:${(0.9*store.settings.fontScale).toFixed(3)}rem;--lh:${store.settings.lineHeight};${readerThemeStyle(store.settings)}`;
   const panel=document.querySelector(".reader-preferences");
   if(panel) panel.style.cssText=readerThemeStyle(store.settings);
   const drawer=document.querySelector(".reader-chapters-drawer");
@@ -354,7 +354,7 @@ function delegate(){
     }
   });
   document.addEventListener("click",(e)=>{
-    const t=e.target.closest("[data-nav],[data-read],[data-preview],[data-lock],[data-sheet],[data-reader-preferences],[data-reader-chapters],[data-set-reader-theme],[data-follow],[data-react],[data-persona],[data-toggle],[data-filter],[data-act],[data-toast-action],[data-dismiss],[data-fig],[data-para],[data-copy],[data-set-theme],[data-set-preset],[data-set-reader-font],[data-shelf-view],[data-chapter-sort],[data-site-theme],[data-studio-state],[data-set-bg-mode],[data-set-bg-url],[data-set-width]");
+    const t=e.target.closest("[data-nav],[data-read],[data-preview],[data-lock],[data-sheet],[data-reader-preferences],[data-reader-chapters],[data-reader-pref-tab],[data-step-font],[data-set-line-height],[data-step-brightness],[data-set-reader-theme],[data-follow],[data-react],[data-persona],[data-toggle],[data-filter],[data-act],[data-toast-action],[data-dismiss],[data-fig],[data-para],[data-copy],[data-set-theme],[data-set-preset],[data-set-reader-font],[data-shelf-view],[data-chapter-sort],[data-site-theme],[data-studio-state],[data-set-bg-mode],[data-set-bg-url],[data-set-width]");
     if(!t) { if (typeof handleMediaStreamClick === "function") handleMediaStreamClick(e); return; }
     if (t.dataset.siteTheme!=null){ setTheme(t.dataset.siteTheme); openSheet(currentSheet?currentSheet.builder:sheetSettings, currentSheet?currentSheet.opts:null); toast("Theme: "+(THEMES.find(x=>x.id===t.dataset.siteTheme)?.name), null, {icon:"palette"}); render(); return; }
 
@@ -365,6 +365,27 @@ function delegate(){
     if (t.dataset.lock!=null){ e.preventDefault(); openChapterAccess(t.dataset.lock); return; }
     if (t.dataset.readerPreferences!=null){ e.preventDefault(); toggleReaderPreferences(); return; }
     if (t.dataset.readerChapters!=null){ e.preventDefault(); toggleChapterDrawer(); return; }
+    if (t.dataset.readerPrefTab!=null){ e.preventDefault(); readerPreferencesTab = t.dataset.readerPrefTab; refreshReaderPreferences(); return; }
+    if (t.dataset.stepFont!=null){
+      e.preventDefault();
+      const raw = t.dataset.stepFont;
+      const next = raw === "reset" ? 1 : Math.round(((Number(store.settings.fontScale) || 1) + parseFloat(raw)) * 100) / 100;
+      store.settings.fontScale = Math.min(1.6, Math.max(0.8, next));
+      saveStore(); applyReaderPreferences(); refreshReaderPreferences(); return;
+    }
+    if (t.dataset.setLineHeight!=null){
+      e.preventDefault();
+      const lh = parseFloat(t.dataset.setLineHeight);
+      if (Number.isFinite(lh)) { store.settings.lineHeight = lh; saveStore(); applyReaderPreferences(); refreshReaderPreferences(); }
+      return;
+    }
+    if (t.dataset.stepBrightness!=null){
+      e.preventDefault();
+      const raw = t.dataset.stepBrightness;
+      const next = raw === "reset" ? 100 : (Number(store.settings.readerBrightness) || 100) + parseFloat(raw);
+      store.settings.readerBrightness = Math.min(125, Math.max(50, Math.round(next)));
+      saveStore(); applyReaderPreferences(); refreshReaderPreferences(); return;
+    }
     if (t.dataset.sheet!=null){ e.preventDefault(); const sh=t.dataset.sheet; const builders={navigation:sheetNavigation,settings:sheetSettings,"notification-settings":sheetNotificationSettings,persona:authState.user?sheetProfile:sheetMembershipJourney,profile:sheetProfile,"whats-new":sheetWhatsNew,signup:sheetSignup,"forgot-password":sheetForgotPassword,"update-password":sheetUpdatePassword,redeem:sheetRedeem,"connect-provider":sheetConnectProvider,"connect-patreon":sheetConnectPatreon,"connect-boosty":sheetConnectBoosty,context:sheetContext}; if(sh==="context"&&!currentChapter){ toast("Open a chapter first",null,{kind:"bad",icon:"alert"}); return; } if(sh==="persona"&&(!authState.ready||authState.authPending)){ toast("Checking your account", "Please try again in a moment.", {icon:"user"}); return; } if(sh==="persona"&&!authState.user){ openMembershipJourney(); return; } openSheet(builders[sh]||sheetSettings); return; }
     if (t.dataset.follow!=null){ toggleFollow(t.dataset.follow); return; }
     if (t.dataset.react!=null){ if(currentChapter) setReaction(currentChapter.ch.id, t.dataset.react); return; }

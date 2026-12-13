@@ -50,35 +50,69 @@ function closeSheet(silent){
 }
 
 let readerPreferencesOpen = false;
+let readerPreferencesTab = "text";
 function readerPreferencesPanel(){
   const st=store.settings;
+  const tab = ["text","theme","tools"].includes(readerPreferencesTab) ? readerPreferencesTab : "text";
   const themes=[["dark","Dark"],["light","Light"],["parchment","Parchment"],["custom","Custom"]];
+  const lineHeights=[[1.55,"Tight"],[1.78,"Normal"],[1.95,"Relaxed"],[2.1,"Airy"]];
+  const closestLh = lineHeights.reduce((best,[v])=>Math.abs(v-st.lineHeight)<Math.abs(best-st.lineHeight)?v:best, lineHeights[1][0]);
+  const fontPct = Math.round((Number(st.fontScale) || 1) * 100);
+  const brightPct = Math.round(Number(st.readerBrightness) || 100);
   const f = currentChapter;
   const ch = f?.ch;
   const bk = ch ? !!store.bookmarks.find(b=>b.chapterId===ch.id) : false;
   const marked = ch ? !!store.readMarked[ch.id] : false;
   const cmt = ch ? commentCount(ch.id) : 0;
-  return `<div class="reader-preferences-head"><div><div class="sheet-kicker">Chapter reader</div><h2>Reader settings</h2><p>Adjust the open page live, or access chapter tools below.</p></div><button type="button" class="close-x" data-act="close-reader-preferences" aria-label="Close reader settings">${I.x}</button></div>
-  <div class="set-group"><label>Page color</label><div class="reader-theme-choices">${themes.map(([k,l])=>`<button type="button" class="reader-theme-choice ${normalizeReaderTheme(st.readerTheme)===k?'active':''}" data-set-reader-theme="${k}" aria-pressed="${normalizeReaderTheme(st.readerTheme)===k}"><span class="reader-theme-dot theme-${k}" ${k==='custom'?`style="background:${esc(st.readerCustomBg)}"`:''}></span>${l}</button>`).join("")}</div></div>
-  ${normalizeReaderTheme(st.readerTheme)==="custom"?`<div class="set-group reader-color-field"><label for="reader-custom-color">Custom background</label><div><input id="reader-custom-color" type="color" value="${esc(st.readerCustomBg)}" data-reader-custom-color><output>${esc(st.readerCustomBg.toUpperCase())}</output></div></div>`:""}
-  <div class="set-group"><label>Page brightness <span class="setting-value">${Math.round(st.readerBrightness)}%</span></label><input type="range" class="range" min="50" max="125" step="5" value="${st.readerBrightness}" data-reader-brightness></div>
-  <div class="reader-range-grid">
-    <div class="set-group"><label>Text size <span class="setting-value">${Math.round(st.fontScale*100)}%</span></label><input type="range" class="range" min="0.8" max="1.4" step="0.05" value="${st.fontScale}" data-set-range="fontScale"></div>
-    <div class="set-group"><label>Line spacing <span class="setting-value">${st.lineHeight.toFixed(2)}</span></label><input type="range" class="range" min="1.5" max="2.1" step="0.02" value="${st.lineHeight}" data-set-range="lineHeight"></div>
+
+  let bodyHtml = "";
+  if (tab === "text") {
+    bodyHtml = `<div class="rp-panel" role="tabpanel">
+      <div class="rp-stepper-row">
+        <div class="rp-stepper-label"><span>Text size</span>${fontPct !== 100 ? `<button type="button" class="rp-reset" data-step-font="reset">Reset</button>` : ""}</div>
+        <div class="rp-stepper">
+          <button type="button" data-step-font="-0.05" aria-label="Decrease text size" ${fontPct <= 80 ? "disabled" : ""}>A&minus;</button>
+          <output class="rp-val">${fontPct}%</output>
+          <button type="button" data-step-font="0.05" aria-label="Increase text size" ${fontPct >= 160 ? "disabled" : ""}>A+</button>
+        </div>
+      </div>
+      <div class="set-group rp-group"><label>Line spacing</label><div class="seg">${lineHeights.map(([v,l])=>`<button type="button" class="${closestLh===v?'active':''}" data-set-line-height="${v}">${l}</button>`).join("")}</div></div>
+      <div class="set-group rp-group"><label>Text width</label><div class="seg">${[[38,"Compact"],[46,"Medium"],[54,"Wide"],[62,"X-Wide"]].map(([k,l])=>`<button type="button" class="${st.readerWidth===k?'active':''}" data-set-width="${k}">${l}</button>`).join("")}</div></div>
+      <div class="rp-toggle-wrap">${toggleRow("dyslexiaMode","Dyslexia mode","Clearer sans-serif face with roomier spacing",st.dyslexiaMode)}</div>
+    </div>`;
+  } else if (tab === "theme") {
+    bodyHtml = `<div class="rp-panel" role="tabpanel">
+      <div class="set-group rp-group"><label>Page color</label><div class="reader-theme-choices">${themes.map(([k,l])=>`<button type="button" class="reader-theme-choice ${normalizeReaderTheme(st.readerTheme)===k?'active':''}" data-set-reader-theme="${k}" aria-pressed="${normalizeReaderTheme(st.readerTheme)===k}"><span class="reader-theme-dot theme-${k}" ${k==='custom'?`style="background:${esc(st.readerCustomBg)}"`:''}></span>${l}</button>`).join("")}</div></div>
+      ${normalizeReaderTheme(st.readerTheme)==="custom"?`<div class="set-group rp-group reader-color-field"><label for="reader-custom-color">Custom background</label><div><input id="reader-custom-color" type="color" value="${esc(st.readerCustomBg)}" data-reader-custom-color><output>${esc(st.readerCustomBg.toUpperCase())}</output></div></div>`:""}
+      <div class="rp-stepper-row">
+        <div class="rp-stepper-label"><span>Page brightness</span>${brightPct !== 100 ? `<button type="button" class="rp-reset" data-step-brightness="reset">Reset</button>` : ""}</div>
+        <div class="rp-stepper">
+          <button type="button" data-step-brightness="-10" aria-label="Decrease brightness" ${brightPct <= 50 ? "disabled" : ""}>&minus;</button>
+          <output class="rp-val">${brightPct}%</output>
+          <button type="button" data-step-brightness="10" aria-label="Increase brightness" ${brightPct >= 125 ? "disabled" : ""}>+</button>
+        </div>
+      </div>
+    </div>`;
+  } else {
+    bodyHtml = `<div class="rp-panel" role="tabpanel">
+      ${ch ? `<div class="reader-misc-grid">
+        <button type="button" class="reader-misc-btn ${bk?'active':''}" data-act="reader-bookmark">${bk?I.bookmarkFill:I.bookmark}<span>${bk?'Bookmarked':'Bookmark'}</span></button>
+        <button type="button" class="reader-misc-btn ${marked?'active':''}" data-act="reader-markread">${I.check}<span>${marked?'Marked read':'Mark read'}</span></button>
+        <button type="button" class="reader-misc-btn" data-act="reader-savequote">${I.quote}<span>Save quote</span></button>
+        <button type="button" class="reader-misc-btn" data-act="reader-comments">${I.msg}<span>Notes${cmt?` (${cmt})`:''}</span></button>
+        <button type="button" class="reader-misc-btn" data-act="share-chapter" data-chapter-id="${esc(ch.id)}">${I.share}<span>Share link</span></button>
+        <a class="reader-misc-btn" href="#/settings" data-nav="/settings">${I.cog}<span>Site settings</span></a>
+      </div>` : `<a class="reader-misc-btn" href="#/settings" data-nav="/settings">${I.cog}<span>Site settings</span></a>`}
+    </div>`;
+  }
+
+  return `<div class="reader-preferences-head"><h2>Reader settings</h2><button type="button" class="close-x" data-act="close-reader-preferences" aria-label="Close reader settings">${I.x}</button></div>
+  <div class="rp-tabs" role="tablist" aria-label="Reader settings sections">
+    <button type="button" role="tab" aria-selected="${tab==='text'}" class="${tab==='text'?'active':''}" data-reader-pref-tab="text">Text</button>
+    <button type="button" role="tab" aria-selected="${tab==='theme'}" class="${tab==='theme'?'active':''}" data-reader-pref-tab="theme">Theme</button>
+    <button type="button" role="tab" aria-selected="${tab==='tools'}" class="${tab==='tools'?'active':''}" data-reader-pref-tab="tools">Tools</button>
   </div>
-  <div class="set-group"><label>Text width</label><div class="seg">${[[38,"Compact"],[46,"Medium"],[54,"Wide"],[62,"X-Wide"]].map(([k,l])=>`<button type="button" class="${st.readerWidth===k?'active':''}" data-set-width="${k}">${l}</button>`).join("")}</div></div>
-  <div class="set-group"><label>Accessibility</label>${toggleRow("dyslexiaMode","Dyslexia mode","Use a clearer sans-serif face with roomier spacing",st.dyslexiaMode)}</div>
-  ${ch ? `<div class="set-group reader-misc-group">
-    <label>Chapter &amp; tools</label>
-    <div class="reader-misc-grid">
-      <button type="button" class="reader-misc-btn ${bk?'active':''}" data-act="reader-bookmark">${bk?I.bookmarkFill:I.bookmark}<span>${bk?'Bookmarked':'Bookmark'}</span></button>
-      <button type="button" class="reader-misc-btn ${marked?'active':''}" data-act="reader-markread">${I.check}<span>${marked?'Marked read':'Mark read'}</span></button>
-      <button type="button" class="reader-misc-btn" data-act="reader-savequote">${I.quote}<span>Save quote</span></button>
-      <button type="button" class="reader-misc-btn" data-act="reader-comments">${I.msg}<span>Notes${cmt?` (${cmt})`:''}</span></button>
-      <button type="button" class="reader-misc-btn" data-act="share-chapter" data-chapter-id="${esc(ch.id)}">${I.share}<span>Share link</span></button>
-      <a class="reader-misc-btn" href="#/settings" data-nav="/settings">${I.cog}<span>Site settings</span></a>
-    </div>
-  </div>` : ""}`;
+  ${bodyHtml}`;
 }
 function openReaderPreferences(){
   if(route?.name!=="read") return;

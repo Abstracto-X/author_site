@@ -303,7 +303,7 @@ VIEWS.read = function(){
 };
 function readerShell(themeClass, inner, settings){
   const st = store.settings;
-  const fs = (1.12*st.fontScale).toFixed(3)+"rem";
+  const fs = (0.9*st.fontScale).toFixed(3)+"rem";
   return `<div class="reader ${themeClass} ${st.dyslexiaMode?'dyslexia-mode':''}" id="reader" style="--fs:${fs};--lh:${st.lineHeight};${readerThemeStyle(st)}">
     <div class="reader-progress"><i id="rprog" style="width:0%"></i></div>
     <header class="reader-top" id="rtop">
@@ -529,15 +529,23 @@ const REACTIONS=[{k:"heart",e:"❤️",l:"Love"},{k:"gasp",e:"😮",l:"Gasp"},{k
 const REACTION_SEED={};
 
 function commentsBlock(chId){
-  const list = (store.comments[chId]||[]).filter(c=>c.para===null||c.para===undefined);
+  const all = store.comments[chId] || [];
+  const list = all.filter(c=>c.para===null||c.para===undefined);
+  const loaded = typeof communityState !== "undefined" && !!communityState.commentsLoaded[chId];
   const signedIn = !!authState.user;
   const label = signedIn ? accountLabel() : "";
+  const countLabel = loaded ? `${all.length} total` : "Loading…";
+  const listHtml = list.length
+    ? list.slice().reverse().map(c=>commentHTML(c)).join("")
+    : (loaded
+      ? `<p class="faint" style="font-size:.82rem">Be the first to leave a note.</p>`
+      : `<p class="faint" style="font-size:.82rem">Loading reader notes…</p>`);
   return `<div class="comments" id="cmtblock">
-    <div class="section-head"><h2>Reader notes</h2><span class="faint" style="font-size:.74rem">${(store.comments[chId]||[]).length} total</span></div>
+    <div class="section-head"><h2>Reader notes</h2><span class="faint" style="font-size:.74rem">${countLabel}</span></div>
     ${signedIn
       ? `<form class="cmt-form" data-cmt-form="${chId}"><div class="comment-as">Posting as <b>${esc(label)}</b></div><input name="text" placeholder="Add a note about this chapter…" required><button class="btn sm story" type="submit">${I.msg}Post</button></form>`
-      : `<div class="card" style="margin-bottom:12px"><p class="faint" style="font-size:.82rem;margin:0 0 10px">Sign in to leave reader notes synced to your account.</p><button class="btn sm story" data-sheet="persona">${I.user}Sign in to comment</button></div>`}
-    <div>${list.slice().reverse().map(c=>commentHTML(c)).join("")||`<p class="faint" style="font-size:.82rem">Be the first to leave a note.</p>`}</div>
+      : `<div class="cmt-guest-bar"><span class="faint">Reading public notes &middot; sign in to post</span><button class="btn sm story" data-sheet="persona">${I.user}Sign in</button></div>`}
+    <div>${listHtml}</div>
   </div>`;
 }
 function commentHTML(c){ return `<div class="cmt"><div class="ava" style="background:${c.color||'var(--accent)'}">${esc((c.name||"R").slice(0,1).toUpperCase())}</div><div class="body"><div class="who">${esc(c.name||"Reader")} <time>${esc(c.time||"just now")}</time></div><p>${esc(c.text)}</p></div></div>`; }

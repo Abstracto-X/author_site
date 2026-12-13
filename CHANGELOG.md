@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-14 01:14 Asia/Kolkata - Tabbed reader settings drawer, 0.9rem default text & guest comments polish
+
+Area: reader
+
+- Rebased chapter reader default text size `100%` from `1.12rem` to `0.9rem` (matching the previous `80%` size) across `story-reader.js`, `events.js`, and `styles.css`, with proportional ornate system-dialog sizing and `80%–160%` scaling.
+- Replaced the scrolling, slider-heavy `.reader-preferences` drawer with a compact, non-modal 3-tab layout (`Text`, `Theme`, `Tools`) using `A−/A+` and `−/+` steppers plus segmented line-spacing and width presets (`sheets.js`, `events.js`, `styles.css`).
+- Verified live Supabase `anon` `SELECT` access on `public.comments` and `public.chapter_reactions` (public read, login-only posting) and updated `commentsBlock()` with a loading state and compact guest sign-in bar so public comments stand out immediately.
+- Files changed: `index.html`, `styles.css`, `js/subscription/{sheets,events}.js`, `js/subscription/views/story-reader.js`, `docs/SUBSCRIPTION_FUNCTION_INDEX.md`, `CHANGELOG.md`.
+
 ## 2026-12-14 00:19 Asia/Kolkata - Chapter reader UI cleanup, chrome fix & chapter list drawer
 
 Area: reader
