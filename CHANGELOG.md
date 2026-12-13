@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-13 22:28 Asia/Kolkata - Reader access options after sign-in
+
+- Fresh Google sign-in and the welcome email form now lead to enabled provider choices, a yellow access-code button and Continue browsing. Restored sessions stay quiet. A successful code redemption closes the form and refreshes chapter access.
+- Changed `index.html`, `js/subscription/{auth,events,membership-journey,sheets}.js`, `styles/membership-journey.css`, `tests/reader-membership-journey.test.js`, `docs/CODEBASE_OVERVIEW.md`, `docs/SUBSCRIPTION_FUNCTION_INDEX.md` and `PROJECT_STATE.md`.
+
 ## 2026-12-13 22:02 Asia/Kolkata - Short Webnovel codes
 
 - Writer generates two-word codes of 6–10 letters and retries duplicate hashes. The reader accepts spaces and mixed case. Existing codes remain valid. During rollout the reader retains authorized links for legacy external chapters and Admin omits unsupported cutoff writes.
@@ -12,6 +17,64 @@ Area: Writer, Admin, reader, pending Supabase deployment
 - Added Writer's Access & publishing panel for story cutoff changes, lifetime pass generation, counts and revocation, bulk NSFW changes, and test-account selection. The index and copied announcements use effective access. Admin partial saves preserve word counts.
 - Suppressed mature previews and legacy links, restricted above-cutoff access to paid tiers, fixed gallery eligibility and guest redemption continuity, and staged conversion of paid chapters below 91. Neither SQL file has been deployed here.
 - Files changed: `writer.html`, `admin.html`, `js/subscription/{auth,backend,events,membership-journey,sheets,utils}.js`, `js/subscription/views/{home-library,media-stream,story-reader}.js`, `supabase/migrations/20261213211500_webnovel_mature_threshold_access_code.sql`, `supabase/migrations/20261213214000_webnovel_convert_before_91.sql`, `tests/{writer-access-list,writer-mature-access,reader-redesign}.test.js`, `tests/webnovel-mature-threshold-postgres.test.mjs`, `docs/{CODEBASE_OVERVIEW,ADMIN_FUNCTION_INDEX,SUBSCRIPTION_FUNCTION_INDEX,DATABASE_CONTEXT}.md`, `PROJECT_STATE.md`.
+
+## 2026-12-13 20:03 Asia/Kolkata — Close Phase 3 shadow verification with verified telemetry
+
+Area: admin / Patreon integration / Edge Functions / Cloudflare Workers
+
+- Closed Phase 3 read-only shadow verification after reviewing exported Supabase Edge Function logs (`supabase_logs.json`) and Cloudflare Worker metrics/triggers: `85 / 85` consecutive scheduled 5-minute sweeps (`23:50Z`–`06:50Z`) returned HTTP `200` with `0` errors, `0` duplicate slots, `p50 6.04s / p95 7.03s` wall time, `p50 110 ms` CPU, `12.3 MB` steady memory, exact auto-stop before `06:54:53Z` (`12:24:53 IST`), `0` Cron Triggers remaining, and `0` database mutations.
+- Files: `PROJECT_STATE.md`, `CHANGELOG.md`.
+
+## 2026-12-13 19:53 Asia/Kolkata — Complete Phase 3 Cron Trigger teardown
+
+Area: admin / Patreon integration / Cloudflare Workers
+
+- Detached the `*/5 * * * *` Cron Trigger from isolated Worker `evil-archive-patreon-shadow` by setting `crons = []` in `workers/patreon-shadow-cron/wrangler.toml` and redeploying ONLY that Worker (Version `67274d59-0ded-4fda-b185-be7a99164030`) after the `2026-12-13T06:54:53.522Z` (`12:24:53 IST`) auto-stop cutoff.
+- Confirmed zero shadow-induced database mutations across the full trial period via `scripts/database/query-ai-db.ps1` (`entitlement_audit_log` recorded only 9 normal reader manual syncs; `indefinite_patreon_grants` remained `376`).
+- Files: `workers/patreon-shadow-cron/wrangler.toml`, `PROJECT_STATE.md`, `CHANGELOG.md`.
+
+## 2026-12-13 05:13 Asia/Kolkata — Deploy Phase 3 isolated 12-hour Patreon read-only shadow verification
+
+Area: admin / Patreon integration / Edge Functions / Cloudflare Workers
+
+- Deployed isolated read-only Supabase Edge Function `patreon-reconcile-shadow` (`verify_jwt = false`, dedicated `X-Shadow-Worker-Token` constant-time HMAC auth, hard `<= 12h` window pinned to `2026-12-12T18:54:53.522Z`–`2026-12-13T06:54:53.522Z` / `12:24:53 IST`, fault injection disabled by default) while leaving `patreon-reconcile-readonly` (`verify_jwt = true`) untouched.
+- Deployed fresh isolated Cloudflare Worker `evil-archive-patreon-shadow` (`*/5 * * * *`, Cron-only HTTP `404`, strict `redirect: 'manual'`, pinned Supabase URL, best-effort per-POP slot dedup) while leaving the existing owner Cloudflare Worker untouched.
+- Verified hosted smoke checks (`401`/`401`/`400`/`200` on `patreon-reconcile-shadow`, `404` on Worker HTTP endpoint, `7,612 ms` full sweep across `710` Patreon members and `601` site links, zero database writes confirmed).
+- Files: `supabase/config.toml`, `supabase/functions/patreon-reconcile-shadow/index.ts`, `supabase/functions/patreon-reconcile-shadow/shadow-handler.mjs`, `workers/patreon-shadow-cron/wrangler.toml`, `workers/patreon-shadow-cron/src/worker.mjs`, `PROJECT_STATE.md`, `CHANGELOG.md`.
+- Validation: Hosted `401`/`401`/`400`/`200` + `404` smoke checks, `scripts/database/query-ai-db.ps1` zero-mutation check, and Agent A approved `30/30` Node + `4/4` Python test suite.
+
+## 2026-12-11 09:19 Asia/Kolkata — Deploy isolated read-only Patreon reconciler & complete Phase 2 verification
+
+Area: admin / Patreon integration / Edge Functions
+
+- Deployed isolated read-only Edge Function `patreon-reconcile-readonly` (`verify_jwt = true` in `supabase/config.toml`) implementing the simplified three-state `currently_entitled_tiers` eligibility model, 7-day freshness lease preview (`192h` lease / `169h` renew trigger), paginated exact-count DB reads, and fail-closed Patreon pagination/price validation.
+- Added standalone local-only `--live-api` three-way verification CLI (`scripts/database/run-patreon-readonly-dryrun.mjs`) and aligned `scripts/database/patreon-audit-site-snapshot.sql` with top-level `patreon_valid_until`.
+- Verified hosted authorization smoke checks exclusively on `patreon-reconcile-readonly` (`401` unauth, `401` bad bearer, `422` anon disabled, `403` non-admin `no-store`, `200` Admin `no-store` x2 with zero DB mutations confirmed) and completed live three-way comparison across `705` Patreon members and `596` linked Evil Archive accounts.
+- Files: `supabase/config.toml`, `supabase/functions/patreon-reconcile-readonly/index.ts`, `supabase/functions/patreon-reconcile-readonly/handler.mjs`, `supabase/functions/patreon-reconcile-readonly/reconcile-core.mjs`, `scripts/database/patreon-audit-site-snapshot.sql`, `scripts/database/run-patreon-readonly-dryrun.mjs`, `tests/patreon-reconcile-readonly.test.mjs`, `docs/audits/2026-11-29-patreon-remediation-plan.md`, `PROJECT_STATE.md`, `CHANGELOG.md`.
+- Validation: `node --test tests/patreon-reconcile-readonly.test.mjs` (22/22 passed), `python -B tests/patreon-membership-audit-test.py` (4/4 passed), hosted `401`/`403`/`200` smoke checks, and live three-way comparison.
+
+## 2026-11-29 — Contain profile administrator role self-assignment
+
+Area: security / database
+
+- Owner applied `20261129024500_restrict_profile_client_writes.sql` manually. Verified effective browser permissions restrict profile updates to approved fields and do not allow role changes or inserts; the expected administrator and trusted signup/maintenance privileges were preserved.
+- Files: migration above, `tests/profile-authorization.sql`, `docs/DATABASE_CONTEXT.md`, `docs/audits/2026-11-29-profile-admin-authorization-incident.md`, `PROJECT_STATE.md`. Migration-ledger reconciliation remains an owner-only follow-up.
+
+## 2026-11-28 — Read-only Patreon creator lookup in Admin
+
+Area: admin / Patreon integration
+
+- Added **Look up Patreon tier**, an admin-only read that uses the creator credential and the stored Patreon user ID to report current Patreon tiers without changing site access.
+- Files: `admin.html`, `ENV.example`, `supabase/functions/sync-provider-entitlements/`, `tests/admin-patreon-recheck.test.js`, `docs/ADMIN_FUNCTION_INDEX.md`, `docs/DATABASE_CONTEXT.md`, `PROJECT_STATE.md`.
+- Implemented locally; hosted deployment and the first lookup are pending.
+
+## 2026-11-28 20:31 Asia/Kolkata — Admin Patreon recheck
+
+Area: admin / Patreon integration
+
+- Added a confirmed **Recheck Patreon** action to active links in Reader CRM. Exact reader UUID searches find older links and grants. The Edge Function checks admin authorization, scopes the retry to the selected link, audits the actor, and returns a safe diagnostic stage and reference.
+- Files: `admin.html`, `supabase/functions/sync-provider-entitlements/`, `supabase/functions/_shared/patreon.ts`, `tests/admin-patreon-recheck.test.js`, `docs/ADMIN_FUNCTION_INDEX.md`, `docs/DATABASE_CONTEXT.md`, `PROJECT_STATE.md`.
+- Implemented locally; deployment and the live reader trial are on hold pending owner instruction.
 
 ## 2026-11-25 05:37 Asia/Kolkata — Group Writer "Copy access list" output by tier
 

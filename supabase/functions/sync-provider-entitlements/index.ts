@@ -1,6 +1,8 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { corsHeaders, json, requireEnv } from '../_shared/cors.ts';
+import { corsHeaders, json, optionalEnv, requireEnv } from '../_shared/cors.ts';
 import { refreshPatreonToken, syncPatreonEntitlements } from '../_shared/patreon.ts';
+import { handleAdminPatreonRecheck } from './admin-patreon-recheck.ts';
+import { handleAdminPatreonCreatorLookup, lookupPatreonCampaignMember } from './admin-patreon-creator-lookup.ts';
 import {
   BOOSTY_DISCORD_PROVIDER,
   refreshDiscordToken,
@@ -8,6 +10,9 @@ import {
 } from '../_shared/discord.ts';
 
 const supportedProviders = new Set(['patreon', BOOSTY_DISCORD_PROVIDER]);
+const callerClient = (authorization: string) => createClient(requireEnv('SUPABASE_URL'), requireEnv('SUPABASE_ANON_KEY'), {
+  global: { headers: { Authorization: authorization } },
+});
 
 const bearerRole = (authHeader: string) => {
   try {
@@ -27,9 +32,20 @@ Deno.serve(async (req) => {
 
   try {
     const authHeader = req.headers.get('Authorization') || '';
-    if (!authHeader) throw new Error('Sign in before syncing provider access.');
-
     const body = await req.json().catch(() => ({}));
+    if (body?.provider === 'admin_patreon_creator_lookup') {
+      return await handleAdminPatreonCreatorLookup(authHeader, body.admin_creator_lookup_connection_id, callerClient,
+        (userId) => lookupPatreonCampaignMember(optionalEnv('PATREON_CAMPAIGN_ID'), optionalEnv('PATREON_CREATOR_ACCESS_TOKEN'), userId));
+    }
+    if (body?.provider === 'admin_patreon_recheck' || (body && typeof body === 'object' && Object.hasOwn(body, 'admin_recheck_connection_id'))) {
+      return await handleAdminPatreonRecheck(authHeader, body.admin_recheck_connection_id, {
+        caller: callerClient,
+        service: () => createClient(requireEnv('SUPABASE_URL'), requireEnv('SUPABASE_SERVICE_ROLE_KEY')),
+        refreshPatreonToken,
+        syncPatreonEntitlements,
+      });
+    }
+    if (!authHeader) throw new Error('Sign in before syncing provider access.');
     const provider = typeof body.provider === 'string' ? body.provider.toLowerCase() : 'patreon';
     if (!supportedProviders.has(provider)) {
       return json({ error: `Provider sync is not implemented for ${provider}.` }, { status: 400 });

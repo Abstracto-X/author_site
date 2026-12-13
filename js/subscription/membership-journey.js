@@ -105,7 +105,7 @@ function sheetMembershipJourney(){
   const mode = membershipEmailMode;
   return `<div class="membership-journey"><button type="button" class="close-x" data-act="close-sheet" aria-label="Close">${I.x}</button><header class="membership-intro"><h2>Make the archive yours.</h2><p>Sign in once. Keep your reading access together.</p></header>
     <section class="membership-step" aria-label="Sign in or create an account"><h3>Reader account</h3><p>Use your email, or continue with Google.</p><div class="membership-auth"><form data-auth-form="${mode}"><label>Email<input class="pill-input" name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label><label>Password<input class="pill-input" name="password" type="password" autocomplete="${mode==="signup"?"new-password":"current-password"}" required placeholder="${mode==="signup"?"Create a password":"Your password"}"></label><div data-auth-status class="membership-form-status" role="status"></div><button class="btn story block" type="submit">${mode==="signup"?"Create account":"Sign in"}</button></form><div class="membership-auth-switch"><button type="button" data-act="membership-email-mode" data-mode="${mode==="signup"?"signin":"signup"}">${mode==="signup"?"Already have an account? Sign in":"Create an account"}</button>${mode==="signin"?`<button type="button" data-sheet="forgot-password">Forgot password?</button>`:""}</div>${googleEnabled()?`<div class="membership-or"><span>or</span></div><button class="btn ghost block" data-act="membership-google">Continue with Google ${I.external}</button>`:""}</div></section>
-    <section class="membership-step membership-step-locked" aria-label="Connect membership"><h3>Already a member?</h3><p>After signing in, connect the service where you subscribe.</p><div class="membership-provider-actions"><button class="btn ghost" data-act="membership-patreon" disabled>Patreon</button><button class="btn ghost" data-act="membership-boosty" disabled>Boosty via Discord</button></div></section>
+    <section class="membership-step membership-step-locked" aria-label="Connect membership"><h3>Already a member?</h3><p>After signing in, connect the service where you subscribe${accessKeysEnabled() ? " or redeem an access code" : ""}.</p><div class="membership-provider-actions"><button class="btn ghost" data-act="membership-patreon" disabled>Patreon</button><button class="btn ghost" data-act="membership-boosty" disabled>Boosty via Discord</button></div></section>
     <div class="membership-foot"><button class="membership-guest" data-act="membership-guest">Continue as guest</button><button class="membership-guest" data-act="membership-subscribe">Explore memberships</button></div></div>`;
 }
 function openMembershipJourney(){
@@ -118,7 +118,12 @@ function openMembershipJourney(){
 }
 function refreshMembershipJourney(){
   if (currentSheet?.builder !== sheetMembershipJourney) return;
-  if (authState.user) { closeSheet(); return; }
+  if (authState.user) {
+    if (authState.passwordRecovery || store.pendingAuthAction) { closeSheet(); return; }
+    if (typeof resumeChapterRedemption === "function" && resumeChapterRedemption()) return;
+    openSheet(sheetConnectProvider);
+    return;
+  }
   openMembershipJourney();
 }
 function updateMembershipWidget(){
@@ -137,7 +142,17 @@ function maybeShowMembershipWelcome(){
   updateMembershipWidget();
   if (!authState.ready || authState.authPending) return;
   if (authState.passwordRecovery) return;
-  if (authState.user) { store.membershipJourneyPending = false; saveStore(); if (typeof resumeChapterRedemption === "function") resumeChapterRedemption(); return; }
+  if (authState.user) {
+    const welcome = !!authState.accessWelcomeUserId && authState.accessWelcomeUserId === authState.user.id;
+    authState.accessWelcomeUserId = null;
+    store.membershipJourneyPending = false;
+    saveStore();
+    if (typeof resumeChapterRedemption === "function" && resumeChapterRedemption()) return;
+    if (welcome && !currentSheet && (patreonEnabled() || boostyDiscordEnabled() || accessKeysEnabled())) {
+      openMembershipJourney();
+    }
+    return;
+  }
   if (backendSetupRequired()) return;
   if (store.membershipJourneyPending || !LS.getItem(MEMBERSHIP_WELCOME_KEY)) {
     store.membershipJourneyPending = false; saveStore();

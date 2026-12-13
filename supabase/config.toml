@@ -12,3 +12,15 @@ verify_jwt = true
 
 [functions.writer-generate-summary]
 verify_jwt = true
+
+[functions.patreon-reconcile-readonly]
+verify_jwt = true
+
+[functions.patreon-reconcile-shadow]
+verify_jwt = false
+
+[functions.patreon-reconcile-updater]
+verify_jwt = false
+
+[functions.patreon-reconcile-watchdog]
+verify_jwt = false

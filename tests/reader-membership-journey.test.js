@@ -204,12 +204,96 @@ test("Resident Evil site theme is unavailable without verified Evil access and r
   assert.equal(attrs["data-theme"],"dark");
 });
 
-test("signed-in startup never opens onboarding", () => {
+test("restoring a signed-in session never opens onboarding", () => {
   const instance = journey({ user:{ email:"reader@example.com" } });
   instance.store.membershipJourneyPending = true;
   instance.openMembershipJourney = () => { throw new Error("onboarding should not open"); };
   instance.maybeShowMembershipWelcome();
   assert.equal(instance.store.membershipJourneyPending, false);
+});
+
+async function callbackJourney({ action="", recovery=false, chapter=false }={}) {
+  const instance = journey();
+  const session = { user:{ id:"fresh-reader" }, access_token:"fixture" };
+  const opened = [];
+  Object.assign(instance, {
+    URL, URLSearchParams, route:{ name:"vault" }, currentSheet:null,
+    window:{
+      location:{ href:"https://reader.example/?sub_auth=google&code=fixture" + (recovery ? "&type=recovery" : "") },
+      history:{ replaceState(){} }
+    },
+    client:{auth:{
+      exchangeCodeForSession:async code => {
+        assert.equal(code,"fixture");
+        return {data:{session}};
+      },
+      getSession:async () => ({data:{session}}),
+      onAuthStateChange(){}
+    }},
+    setTimeout(){}, openSheet:builder => opened.push(builder.name),
+    sheetConnectProvider:function sheetConnectProvider(){},
+    resumeChapterRedemption:() => { if (chapter) opened.push("redeem"); return chapter; }
+  });
+  instance.store.pendingAuthAction = action;
+  vm.runInContext(fs.readFileSync(path.join(root,"js/subscription/auth.js"),"utf8") +
+    "\ngetSupabase = () => client; refreshReaderAccountState = async () => {}; ", instance);
+  await instance.initAuth();
+  assert.equal(vm.runInContext("authState.error",instance),null);
+  return { instance, opened };
+}
+
+test("fresh Google callback opens access choices exactly once after auth settles", async () => {
+  const {instance,opened} = await callbackJourney();
+  vm.runInContext("authState.authPending = true",instance);
+  instance.maybeShowMembershipWelcome();
+  assert.deepEqual(opened,[]);
+  vm.runInContext("authState.authPending = false",instance);
+  instance.maybeShowMembershipWelcome();
+  instance.maybeShowMembershipWelcome();
+  assert.deepEqual(opened,["sheetConnectProvider"]);
+});
+
+test("chapter redemption, recovery and explicit provider handoffs take priority", async () => {
+  for (const options of [{chapter:true},{recovery:true},{action:"connect-patreon"},{action:"connect-boosty-discord"}]) {
+    const {instance,opened} = await callbackJourney(options);
+    instance.maybeShowMembershipWelcome();
+    assert.deepEqual(opened,options.chapter ? ["redeem"] : []);
+  }
+});
+
+test("signed-in welcome offers enabled providers, code entry and a way to skip", () => {
+  const instance = journey({user:{id:"reader"}});
+  const sheets = fs.readFileSync(path.join(root,"js/subscription/sheets.js"),"utf8");
+  vm.runInContext(sheets.slice(sheets.indexOf("function sheetRedeem()"),sheets.indexOf("function sheetConnectBoosty()")), instance);
+  instance.currentSheet = {builder:instance.sheetMembershipJourney};
+  let html;
+  instance.openSheet = builder => { html = builder(); };
+  instance.refreshMembershipJourney();
+  assert.match(html,/data-sheet="connect-patreon"/);
+  assert.match(html,/data-sheet="connect-boosty"/);
+  assert.match(html,/membership-code" data-sheet="redeem".*Have an access code\?/);
+  assert.match(html,/Continue browsing/);
+  assert.match(instance.sheetRedeem(),/data-redeem-form/);
+  instance.accessKeysEnabled = () => false;
+  instance.boostyDiscordEnabled = () => false;
+  assert.doesNotMatch(instance.sheetConnectProvider(),/membership-code|connect-boosty/);
+});
+
+test("standalone redemption refreshes access and finishes without reopening provider choices", async () => {
+  const events = fs.readFileSync(path.join(root,"js/subscription/events.js"),"utf8");
+  const calls = [];
+  const ctx = journey({user:{id:"reader"}});
+  Object.assign(ctx,{
+    route:{name:"vault"},
+    getSupabase:()=>({rpc:async (name,args) => {calls.push(name,args.submitted_code);return {error:null};}}),
+    refreshEntitlements:async()=>calls.push("grants"),
+    refreshBackendChapterAccess:async()=>calls.push("chapters"),
+    closeSheet:()=>calls.push("close"), toast(){}, render:()=>calls.push("render"),
+    openMembershipJourney:()=>calls.push("unexpected")
+  });
+  vm.runInContext(events.slice(events.indexOf("async function redeemKey("),events.indexOf("async function copyText(")),ctx);
+  assert.equal(await ctx.redeemKey(" Blue Moon "),true);
+  assert.deepEqual(calls,["redeem_access_key","BLUEMOON","grants","chapters","close","render"]);
 });
 
 test("account shortcuts remain available in signed-in Profile", () => {

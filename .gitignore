@@ -2,3 +2,10 @@
 /.codegraph
 NEW_PROJECT_AI_PROMPT.md
 INDEPENDENCE_REQUIREMENTS.md
+/.agents/skills
+/reference
+/.codex
+/.impeccable
+database/patreon_rm_exports/
+.wrangler/
+**/.wrangler/

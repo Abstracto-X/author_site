@@ -1,6 +1,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { corsHeaders, json, requireEnv, verifyState } from '../_shared/cors.ts';
-import { exchangePatreonCode, syncPatreonEntitlements } from '../_shared/patreon.ts';
+import { corsHeaders, json, optionalEnv, requireEnv, verifyState } from '../_shared/cors.ts';
+import { exchangePatreonCode, fetchPatreonIdentity, syncPatreonEntitlements } from '../_shared/patreon.ts';
+import { handleReconcilerOAuthHandoff } from './handoff.mjs';
 
 const callbackStatuses = new Set([
   'linked',
@@ -80,7 +81,20 @@ Deno.serve(async (req) => {
     }
 
     const admin = createClient(requireEnv('SUPABASE_URL'), requireEnv('SUPABASE_SERVICE_ROLE_KEY'));
+    const handoffMode = optionalEnv('PATREON_OAUTH_HANDOFF_MODE', 'legacy').trim().toLowerCase();
     try {
+      if (handoffMode === 'reconciler') {
+        const identity = await fetchPatreonIdentity(token.access_token);
+        const result = await handleReconcilerOAuthHandoff({
+          adminClient: admin,
+          userId: decoded.userId,
+          identity,
+          updaterUrl: requireEnv('PATREON_UPDATER_URL'),
+          workerSecret: requireEnv('PATREON_RECONCILER_WORKER_SECRET'),
+          campaignIdFilter: optionalEnv('PATREON_CAMPAIGN_ID') || null,
+        });
+        return redirectWithStatus(returnTo, result.status, result.grants);
+      }
       const result = await syncPatreonEntitlements(admin, decoded.userId, token, 'patreon_oauth_grant');
       return redirectWithStatus(returnTo, result.grants > 0 ? 'linked' : 'no_matching_tier', result.grants);
     } catch {

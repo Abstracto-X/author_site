@@ -225,8 +225,16 @@ function sheetLock(chId){
   </div>`;
 }
 function sheetRedeem(){
-  return `<button type="button" class="close-x" data-act="close-sheet" aria-label="Close">${I.x}</button><h2>Redeem an access key</h2><p class="sheet-sub">Keys unlock beta, reviewer, gift &amp; campaign content. Access binds to your account.</p>
-  <form data-redeem-form><div class="col-flex"><input id="key-input-sheet" class="pill-input" name="key" style="text-align:left;letter-spacing:.1em" placeholder="Enter your code, e.g. BlueMoon" autocomplete="off"><div id="key-error" class="faint" style="font-size:.76rem;min-height:1em"></div><button class="btn story block" type="submit">${I.key}Redeem key</button></div></form>`;
+  return `<button type="button" class="close-x" data-act="close-sheet" aria-label="Close">${I.x}</button>
+  <h2>Redeem an access code</h2>
+  <p class="sheet-sub">Enter the code you received. Spaces and capital letters don’t matter.</p>
+  <form data-redeem-form><div class="col-flex">
+    <label for="key-input-sheet">Access code</label>
+    <input id="key-input-sheet" class="pill-input" name="key" style="text-align:left;letter-spacing:.05em" placeholder="For example, BlueMoon" autocomplete="off" spellcheck="false" required aria-describedby="key-error">
+    <div id="key-error" class="faint" role="status" style="font-size:.8rem;min-height:1em"></div>
+    <button class="btn story block" type="submit">${I.key}Redeem code</button>
+    ${authState.user ? '<button class="btn ghost block" type="button" data-sheet="connect-provider">Back to access options</button>' : ''}
+  </div></form>`;
 }
 function sheetConnectPatreon(){
   return `<button type="button" class="close-x" data-act="close-sheet" aria-label="Close">${I.x}</button><h2>Activate with Patreon</h2><p class="sheet-sub">Patreon verifies membership; your reader account keeps access, keys, progress, and provider links together.</p>
@@ -235,11 +243,16 @@ function sheetConnectPatreon(){
 }
 function sheetConnectProvider(){
   const choices = [
-    patreonEnabled()?`<button class="btn story block" data-sheet="connect-patreon">${I.vault}Patreon membership</button>`:"",
-    boostyDiscordEnabled()?`<button class="btn story block" data-sheet="connect-boosty">${I.msg}Boosty through Discord</button>`:""
-  ].filter(Boolean).join("");
-  return `<button type="button" class="close-x" data-act="close-sheet" aria-label="Close">${I.x}</button><h2>Choose your membership provider</h2><p class="sheet-sub">Connect the service where your active subscription lives. Provider access stays attached to this reader account.</p>
-  <div class="col-flex" style="gap:9px">${choices||`<div class="card"><p class="faint" style="margin:0">No membership providers are enabled.</p></div>`}<button class="btn ghost block" data-sheet="redeem">${I.key}I have an access key</button></div>`;
+    patreonEnabled() ? `<button class="btn story block" data-sheet="connect-patreon">${I.vault}Connect Patreon</button>` : "",
+    boostyDiscordEnabled() ? `<button class="btn story block" data-sheet="connect-boosty">${I.msg}Connect Boosty via Discord</button>` : "",
+    accessKeysEnabled() ? `<button class="btn block membership-code" data-sheet="redeem">${I.key}Have an access code?</button>` : ""
+  ].join("");
+  return `<button type="button" class="close-x" data-act="close-sheet" aria-label="Close">${I.x}</button>
+    <h2>${authState.user ? "You’re signed in" : "Your reading access"}</h2>
+    <p class="sheet-sub">Choose how to unlock chapters. You can always come back to these options in the Vault.</p>
+    <div class="col-flex" style="gap:10px">${choices}
+      <button class="btn ghost block" data-act="close-sheet">Continue browsing</button>
+    </div>`;
 }
 function sheetConnectBoosty(){
   const siteName = typeof SITE_NAME !== "undefined" && String(SITE_NAME || "").trim() ? String(SITE_NAME).trim() : "this site";

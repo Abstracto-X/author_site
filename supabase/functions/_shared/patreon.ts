@@ -116,6 +116,8 @@ export const exchangePatreonCode = async (code: string) => {
   return token;
 };
 
+export class PatreonRefreshRejected extends Error {}
+
 export const refreshPatreonToken = async (refreshToken: string) => {
   const body = new URLSearchParams({
     grant_type: 'refresh_token',
@@ -128,7 +130,13 @@ export const refreshPatreonToken = async (refreshToken: string) => {
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', ...appHeaders() },
     body,
   });
-  if (!res.ok) throw new Error(`Patreon token refresh failed: ${await res.text()}`);
+  if (!res.ok) {
+    const payload = await res.json().catch(() => null);
+    if ((res.status === 400 || res.status === 401) && payload?.error === 'invalid_grant') {
+      throw new PatreonRefreshRejected('Patreon rejected the saved authorization.');
+    }
+    throw new Error('Patreon token refresh failed.');
+  }
   const token = await res.json() as TokenPayload;
   if (!token.access_token) throw new Error('Patreon did not return a refreshed access token.');
   return token;
@@ -231,47 +239,62 @@ export const syncPatreonEntitlements = async (
   userId: string,
   token: TokenPayload,
   action = 'patreon_sync',
+  options: {
+    expectedConnection?: { id: string; providerUserId: string; updatedAt: string };
+    onStage?: (stage: 'membership_lookup' | 'save_access') => void;
+  } = {},
 ) => {
+  options.onStage?.('membership_lookup');
   const identity = await fetchPatreonIdentity(token.access_token);
+  const expected = options.expectedConnection;
+  if (expected && identity.patreonUserId !== expected.providerUserId) {
+    throw new Error('Patreon identity did not match the selected connection.');
+  }
+  options.onStage?.('save_access');
   const now = new Date().toISOString();
 
-  const { data: connection, error: connectionError } = await admin
-    .from('provider_connections')
-    .upsert({
-      user_id: userId,
-      provider: 'patreon',
-      provider_user_id: identity.patreonUserId,
-      provider_account_label: identity.accountLabel,
-      status: 'active',
-      metadata: {
-        patreon_user: identity.userAttributes,
-        tier_ids: identity.tierIds,
-        tiers: identity.tiers,
-        membership_period_ends_at: latestIso(...identity.tiers.map((tier) => tier.access_expires_at)),
-        campaign_id_filter: optionalEnv('PATREON_CAMPAIGN_ID') || null,
-      },
-      last_synced_at: now,
-    }, { onConflict: 'user_id,provider' })
-    .select()
-    .single();
-  if (connectionError) throw connectionError;
-
-  const tokenRow = {
+  const connectionValues = {
     user_id: userId,
     provider: 'patreon',
-    provider_connection_id: connection.id,
     provider_user_id: identity.patreonUserId,
-    access_token: token.access_token,
-    refresh_token: token.refresh_token || null,
-    token_type: token.token_type || 'Bearer',
-    scopes: token.scope ? String(token.scope).split(/\s+/).filter(Boolean) : [],
-    expires_at: expiresAtFromToken(token),
+    provider_account_label: identity.accountLabel,
+    status: 'active',
+    metadata: {
+      patreon_user: identity.userAttributes,
+      tier_ids: identity.tierIds,
+      tiers: identity.tiers,
+      membership_period_ends_at: latestIso(...identity.tiers.map((tier) => tier.access_expires_at)),
+      campaign_id_filter: optionalEnv('PATREON_CAMPAIGN_ID') || null,
+    },
+    last_synced_at: now,
     updated_at: now,
   };
-  const { error: tokenError } = await admin
-    .from('provider_oauth_tokens')
-    .upsert(tokenRow, { onConflict: 'user_id,provider' });
-  if (tokenError) throw new Error(`Could not store Patreon OAuth token. Run the provider_oauth_tokens migration if needed. ${tokenError.message}`);
+  const connections = admin.from('provider_connections');
+  const writeConnection = expected
+    ? connections.update(connectionValues).eq('id', expected.id).eq('user_id', userId)
+      .eq('provider', 'patreon').eq('provider_user_id', expected.providerUserId)
+      .eq('status', 'active').eq('updated_at', expected.updatedAt)
+    : connections.upsert(connectionValues, { onConflict: 'user_id,provider' });
+  const { data: connection, error: connectionError } = await writeConnection.select().single();
+  if (connectionError) throw connectionError;
+
+  // The targeted admin path already checkpointed any rotated credentials.
+  if (!expected) {
+    const tokenRow = {
+      user_id: userId,
+      provider: 'patreon',
+      provider_connection_id: connection.id,
+      provider_user_id: identity.patreonUserId,
+      access_token: token.access_token,
+      refresh_token: token.refresh_token || null,
+      token_type: token.token_type || 'Bearer',
+      scopes: token.scope ? String(token.scope).split(/\s+/).filter(Boolean) : [],
+      expires_at: expiresAtFromToken(token),
+      updated_at: now,
+    };
+    const { error: tokenError } = await admin.from('provider_oauth_tokens').upsert(tokenRow, { onConflict: 'user_id,provider' });
+    if (tokenError) throw new Error(`Could not store Patreon OAuth token. Run the provider_oauth_tokens migration if needed. ${tokenError.message}`);
+  }
 
   const { data: previousActive, error: previousError } = await admin
     .from('user_entitlements')
@@ -363,7 +386,7 @@ export const syncPatreonEntitlements = async (
   };
 
   for (const { mapping, tier, mappingId } of desiredMappings) {
-    const sameTierActive = (previousActive || [])
+    const sameTierActive = ((previousActive || []) as Array<{ tier_id: string; created_at: string }>)
       .filter((previous) => String(previous.tier_id) === String(mapping.tier_id))
       .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
     if (sameTierActive[0]) {

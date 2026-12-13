@@ -123,17 +123,18 @@ function resumeChapterRedemption(){
   if (!request?.id || Date.now() > request.until || !byId(request.id)) return;
   rememberReturn(request.id);
   openSheet(sheetRedeem);
+  return true;
 }
 async function redeemKey(code){
   if (!accessKeysEnabled()) return false;
   code=(code||"").replace(/\s+/g,"").toUpperCase();
   const err=document.getElementById("key-error");
-  if(!code){ if(err)err.textContent=""; return false; }
+  if(!code){ if(err)err.textContent="Enter your access code."; return false; }
   if(!authState.user){ if(err){err.style.color="var(--bad)";err.textContent="Sign in before redeeming a key.";} openMembershipJourney(); return false; }
   const client = getSupabase();
   if (client) {
     try {
-      if(err){err.style.color="var(--text-dim)";err.textContent="Checking your key...";}
+      if(err){err.style.color="var(--text-dim)";err.textContent="Checking your code...";}
       const { error } = await client.rpc("redeem_access_key", { submitted_code: code });
       if (error) throw error;
       await refreshEntitlements();
@@ -141,7 +142,7 @@ async function redeemKey(code){
         await refreshBackendChapterAccess().catch(err => console.warn("Chapter access refresh after key redeem skipped", err));
       }
       closeSheet();
-      toast("Access key redeemed", "Your reading access has been updated.", {icon:"key", ms:5500});
+      toast("Access code redeemed", "Your reading access has been updated.", {icon:"key", ms:5500});
       const returnChapterId = store.pendingReturn || (route.name === "read" ? route.params?.id : "");
       if (returnChapterId && byId(returnChapterId) && isReadable(chapterResolved(byId(returnChapterId).ch))) {
         store.pendingReturn = "";
@@ -151,11 +152,10 @@ async function redeemKey(code){
         return true;
       }
       render();
-      openMembershipJourney();
       return true;
     } catch (rpcErr) {
       console.warn("Access key redemption failed", rpcErr);
-      if(err){err.style.color="var(--warn)";err.textContent="This key could not be redeemed. Check it and try again.";}
+      if(err){err.style.color="var(--warn)";err.textContent="This code could not be redeemed. Check it and try again.";}
       return false;
     }
   }
@@ -434,7 +434,15 @@ function delegate(){
       catch(err){ toast("Note not posted", err.message || "Please try again.", {icon:"alert", kind:"bad"}); }
       return;
     }
-    if(f.dataset.redeemForm!=null){ e.preventDefault(); const v=f.querySelector("[name=key]").value; const ok=await redeemKey(v); if(ok===false){ /* error shown */ } return; }
+    if(f.dataset.redeemForm!=null){
+      e.preventDefault();
+      const submit = f.querySelector('[type="submit"]');
+      if (submit.disabled) return;
+      submit.disabled = true;
+      try { await redeemKey(f.querySelector("[name=key]").value); }
+      finally { submit.disabled = false; }
+      return;
+    }
     if(f.id==="mp-comment-form"){
       e.preventDefault();
       const inp=f.querySelector("#mp-comment-input");

@@ -1,0 +1,25 @@
+# Fresh, isolated Cloudflare Worker for Phase 3 12-hour read-only shadow verification.
+# Does NOT touch the owner's existing Worker script.
+# STAGED LOCALLY — do NOT deploy until Agent A completes the authorization boundary review.
+
+name = "evil-archive-patreon-shadow"
+main = "src/worker.mjs"
+compatibility_date = "2026-12-01"
+
+[triggers]
+# Teardown completed after the 12-hour Phase 3 trial window (2026-12-12T18:54:53.522Z -> 2026-12-13T06:54:53.522Z).
+# Set `crons = []` so 0 Cron Triggers remain attached to this isolated Worker.
+crons = []
+
+[vars]
+SUPABASE_SHADOW_URL = "https://cqgrulawpwkrdvxagzez.supabase.co/functions/v1/patreon-reconcile-shadow"
+# Set BOTH to exact UTC ISO timestamps immediately before deployment:
+#   SHADOW_WINDOW_STARTED_AT = deploy_time (UTC ISO)
+#   SHADOW_WINDOW_EXPIRES_AT = deploy_time + <= 12 hours (UTC ISO)
+# Leave empty locally so accidental deploy fails closed as misconfigured_window.
+SHADOW_WINDOW_STARTED_AT = "2026-12-12T18:54:53.522Z"
+SHADOW_WINDOW_EXPIRES_AT = "2026-12-13T06:54:53.522Z"
+
+# Required Cloudflare Worker secret (set via `wrangler secret put PATREON_SHADOW_WORKER_SECRET` ONLY after review):
+#   PATREON_SHADOW_WORKER_SECRET  (>= 32 random bytes, shared ONLY with patreon-reconcile-shadow)
+# NEVER store Admin JWTs, Patreon tokens, or Supabase service_role keys in this Worker.

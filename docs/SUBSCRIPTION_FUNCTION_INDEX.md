@@ -1,5 +1,10 @@
 # Subscription Reader Function Index
 
+## 2026-12-13 - Access after sign-in
+
+- `initAuth()` marks a completed sign-in callback in memory for the current account. Restored sessions, password recovery and explicit provider connections bypass this step. `maybeShowMembershipWelcome()` consumes the marker after startup.
+- `resumeChapterRedemption()` returns true when it opens the requested code form. This takes priority over the general choices. `sheetRedeem()` provides a way back. `redeemKey()` refreshes access and closes on success without reopening the provider sheet.
+
 ## 2026-12-13 — Hosted `is_nsfw` mature-threshold gating & access-code flow
 
 - `js/subscription/backend.js`: `loadReaderChapterFromBackend()` removes the legacy `if (found.ch.is_nsfw)` short-circuit so authorized mature chapters render hosted prose from `get_reader_chapter()`.
@@ -444,9 +449,9 @@ Recent reader notification/profile changes:
 | `availableProfileFrames` / `selectedProfileFrame` / `shiftProfileFrame` | Offer only the current verified membership tier's and lower-tier portrait frames; default to the current tier and persist the selected art per user in local browser storage. |
 | `loadProfileFrameArt` / `renderProfileFrame` | Cache the original transparent PNGs and draw the selected portrait frame to a high-quality canvas at its displayed pixel size, avoiding CSS sprite downscale aliasing; CSS art remains a load/error fallback. |
 | `sheetMembershipJourney` | Render guest sign-in/create-account with a locked provider preview and guest choice. |
-| `openMembershipJourney` / `refreshMembershipJourney` | Open guest account entry or route signed-in readers to provider connection; close guest onboarding when authentication succeeds. |
+| `openMembershipJourney` / `refreshMembershipJourney` | Open guest account entry and transition the sign-in form to access choices on success. |
 | `updateMembershipWidget` | Keep the fixed account reopen control on guest reader routes only, hidden until session verification ends. |
-| `maybeShowMembershipWelcome` | Open onboarding after startup for first-time guests only, after auth resolution and outside recovery flows. |
+| `maybeShowMembershipWelcome` | Show guest onboarding or one-time access choices after a fresh sign-in, outside recovery flows. |
 | `showMembershipGuestNotice` | Explain guest limitations without blocking free reading. |
 | `openMembershipSubscribe` | Open the styled subscription-choice dialog. |
 | `sheetMembershipSubscribe` | Show four tier previews and configured Patreon/Boosty subscription choices. |
@@ -475,7 +480,7 @@ Recent reader notification/profile changes:
 | 69 | `sheetLock(chId)` | Builds or controls bottom-sheet/modal content. |
 | 82 | `sheetRedeem()` | Builds or controls bottom-sheet/modal content. |
 | 86 | `sheetConnectPatreon()` | Builds or controls bottom-sheet/modal content. |
-| n/a | `sheetConnectProvider()` | Lets readers choose between enabled membership providers before connecting access. |
+| n/a | `sheetConnectProvider()` | Offers enabled Patreon, Boosty and access-code actions plus Continue browsing. |
 | n/a | `sheetConnectBoosty()` | Explains the Boosty-to-Discord role prerequisites and starts role verification. |
 | 92 | `sheetContext()` | Builds or controls bottom-sheet/modal content. |
 | 108 | `sheetParaComments(chId, p)` | Builds or controls bottom-sheet/modal content. |

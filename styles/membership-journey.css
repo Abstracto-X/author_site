@@ -107,3 +107,12 @@
 @media(max-width:700px){.membership-sheet.sheet{left:0;right:0;top:auto;bottom:0;width:100%;max-height:90dvh;border-radius:12px 12px 0 0!important;transform:translateY(100%)}.membership-sheet.sheet.open{transform:translateY(0)}.membership-journey,.membership-subscribe,.membership-guest-notice{padding:27px 22px calc(25px + env(safe-area-inset-bottom))}#membership-widget{bottom:calc(82px + env(safe-area-inset-bottom))}}
 @media(max-width:430px){.membership-tier-list,.membership-subscribe-actions,.membership-provider-actions{grid-template-columns:1fr}.membership-tier-list{gap:0}}
 @media(prefers-reduced-motion:reduce){.membership-sheet.sheet,#membership-widget{transition:none}}
+
+.sheet .btn.membership-code {
+  background: #ffda65;
+  color: #302205;
+  border-color: #d6a62b;
+  font-weight: 700;
+}
+.sheet .btn.membership-code:hover { background: #ffe58e; }
+.sheet .btn.membership-code:focus-visible { outline: 3px solid currentColor; outline-offset: -5px; }

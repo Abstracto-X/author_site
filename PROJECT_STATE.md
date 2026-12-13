@@ -1,6 +1,20 @@
 # Project State
 
-## 2026-12-13 21:49 Asia/Kolkata - Webnovel access review resolved locally, owner deployment pending
+## 2026-12-13 22:28 Asia/Kolkata - Reader access after sign-in
+
+Status: NEEDS REVIEW
+
+Area: reader
+
+Files touched: See the 22:28 changelog entry.
+
+Summary: Local change shows a one-time access menu after fresh sign-in. A requested chapter code form takes priority. Regular session restores skip the prompt.
+
+Remaining work and verification: After deployment, sign in with Google from the guest sheet, verify both providers and the yellow code button, redeem a valid code, then reload. Confirm the choices remain dismissed and the unlocked chapters are available.
+
+Risks / notes: Google OAuth and redemption covered by simulated callbacks and RPC responses. No live account used or database change required.
+
+## 2026-12-13 21:49 Asia/Kolkata - Webnovel access rollout, live verification pending
 
 Status: NEEDS REVIEW
 
@@ -13,9 +27,7 @@ Summary:
 - Fixed the review findings and added Writer access management. All 147 targeted JS tests, inline scripts, reader syntax checks and the disposable PostgreSQL integration test passed. Production hostname resolution failed twice through the restricted query script. No live data changed or live schema verified during this review.
 
 Remaining work:
-- The isolated Webnovel commit passed 143 JS tests and the disposable PostgreSQL suite. GitHub rejected writes with HTTP 403 and direct Git DNS failed. Verify the remote branch and frontend deployment after pushing the bundle.
-- Review and execute `supabase/migrations/20261213211500_webnovel_mature_threshold_access_code.sql` first. Check hosted chapter content for legacy external-only rows before frontend deployment.
-- Review and execute `supabase/migrations/20261213214000_webnovel_convert_before_91.sql` second. Check the returned story IDs and chapter numbers. Deploy the matching frontend and generate the lifetime code in Writer → Access & publishing.
+- GitHub main and local main verified at be9eee4. Owner reports running both SQL migrations. The restricted DB query still fails DNS resolution. Verify the deployed reader and actual chapter flags and thresholds using the pass-only test account. A retained subscription tier in the Writer dropdown is expected.
 
 Risks / notes:
 - The conversion covers all published stories. It preserves paid tiers, skips drafts, already-mature rows and publicly released chapters, and raises affected cutoffs to at least 90. This also includes existing mature chapters through 90 in the pass. A scheduled future public release no longer makes a converted chapter public. No Patreon entitlement changes.
@@ -23,6 +35,612 @@ Risks / notes:
 
 Verification needed:
 - Check live conversion results and verify chapter 90 vs 91, guest sign-in and redemption from the index, rank-5 gallery denial, paid access, code counts, bulk edits and announcement copying in a browser. Test overrides affect the configured test account, not the admin session.
+
+## 2026-12-13 21:01 Asia/Kolkata — Webnovel mature-threshold spec sheet written & Phase 4 staging prep completed locally
+
+Status: READY FOR CONTROLLED STAGING / HANDOFF (Webnovel mature-threshold spec written to `docs/specs/webnovel-mature-threshold-access-code.md` for independent agent handoff; local `patreon-oauth-callback` initial-grant handoff + Phase 4 staging verification runbook completed and verified locally: `31/31` Node + RLS-enabled disposable PostgreSQL tests & `4/4` Python tests passing; zero production deployments, migrations, or entitlement writes performed)
+
+Area:
+- Phase 4 staging prep (`patreon-oauth-callback` handoff + staging verification runbook)
+- Independent product spec (`docs/specs/webnovel-mature-threshold-access-code.md`)
+
+Files touched:
+- `docs/specs/webnovel-mature-threshold-access-code.md` (repo-verified spec for separate-agent handoff: rank-`5` lifetime Webnovel access-code pass, `stories.mature_code_max_chapter` dynamic threshold, `has_active_gallery_subscription()` tightened to `tier_rank >= 10`, hosted `is_nsfw` gating + reader banner, `chapters_public_free_select` RLS guard, and inline chapter-list `NSFW` toggle)
+- `supabase/functions/patreon-oauth-callback/handoff.mjs` (new testable module: saves `provider_connections` identity link only without touching `user_entitlements`, triggers pinned HTTPS `patreon-reconcile-updater` with `redirect: 'manual'` and `X-Reconciler-Worker-Token`, gracefully defers on `409`/paused/timeout so link is never lost)
+- `supabase/functions/patreon-oauth-callback/index.ts` (wired `PATREON_OAUTH_HANDOFF_MODE=reconciler` flag; defaults to `'legacy'` until cutover)
+- `docs/audits/2026-12-13-phase4-staging-verification-runbook.md` (step-by-step staging verification gates A–D + production cutover prerequisites)
+- `tests/patreon-shadow-and-updater.test.mjs` (added OAuth initial-grant handoff regression tests)
+- `PROJECT_STATE.md`
+
+Verification completed:
+- `node --check supabase/functions/patreon-oauth-callback/handoff.mjs`: exit 0.
+- `node --test tests/patreon-reconcile-readonly.test.mjs tests/patreon-shadow-and-updater.test.mjs tests/patreon-phase4-postgres-integration.test.mjs`: **31 / 31 passed** (including real disposable PostgreSQL with RLS enabled).
+- `python -B tests/patreon-membership-audit-test.py`: **4 / 4 passed**.
+
+Remaining work:
+- **Webnovel mature-threshold feature:** Hand `docs/specs/webnovel-mature-threshold-access-code.md` to a separate agent/session to implement and test independently.
+- **Phase 4 controlled staging:** Execute Gates A–D in `docs/audits/2026-12-13-phase4-staging-verification-runbook.md` on an isolated staging Supabase project/branch, then obtain owner approval for the legacy indefinite-grant transition policy and production cutover.
+
+## 2026-12-13 20:03 Asia/Kolkata — Phase 3 12-hour shadow verification PASSED & CLOSED; ready for Phase 4 staging prep
+
+Status: PHASE 3 DONE / READY FOR PHASE 4 STAGING PREP (Phase 3 telemetry verified from `supabase_logs.json` + Cloudflare Triggers/Metrics; 0 Cron Triggers remain; 0 shadow DB mutations; Phase 4 local & PostgreSQL gates verified by Agent A)
+
+Area:
+- Phase 3 shadow verification closure / Phase 4 staging readiness
+
+Files touched:
+- `workers/patreon-shadow-cron/wrangler.toml` (`crons = []`, redeployed Version `67274d59-0ded-4fda-b185-be7a99164030`)
+- `PROJECT_STATE.md`, `CHANGELOG.md`
+
+Phase 3 final telemetry (`supabase_logs.json` + Cloudflare):
+- **Active scheduled sweeps:** `85 / 85` consecutive 5-minute slots (`2026-12-12T23:50Z` -> `2026-12-13T06:50Z`) returned HTTP `200` (`0` errors, `0` Patreon throttling/5xx, `0` duplicate slots; `85` distinct slots = `85` scans; initial `23:45Z` slot skipped during normal first-deploy Cron propagation).
+- **Auto-stop verified:** Last Edge call completed at `2026-12-13T06:50:48Z` (`12:20:48 IST`), right before the `06:54:53Z` (`12:24:53 IST`) cutoff; zero Edge calls occurred after cutoff. Cloudflare recorded `177` total Worker invocations (`~85` active + `~91` post-cutoff local auto-stops + `1` HTTP `404` check) with `0` errors and now confirms `0` Cron Triggers attached.
+- **Latency & compute:** Wall time `min 4.93s / p50 6.04s / p95 7.03s / max 7.22s`; Edge CPU `69–149 ms` (`p50 110 ms`); Edge memory steady `12.2–12.3 MB`.
+- **Live eligibility validation:** Observed a real UTC-midnight transition (`23:41Z` `entitled 293` -> `00:00Z` `entitled 292 / unknown 64` -> `00:40Z` `not_entitled 245 / unknown 63 / revoke_preview 110` -> `03:55Z` `revoke_preview 109`), confirming fail-closed `unknown` handling during intermediate Patreon state transitions with `0` anomalies across all 86 completed runs.
+- **Zero shadow DB writes:** Confirmed via `scripts/database/query-ai-db.ps1` (`indefinite_patreon_grants = 376`; only 9 normal reader manual syncs in `entitlement_audit_log`).
+
+Remaining work (Phase 4):
+- Await owner authorization to proceed with Phase 4 staging prep:
+  1. Implement local `patreon-oauth-callback` initial-grant handoff (so new links/reconnects work cleanly once the legacy writer fence is enabled).
+  2. Prepare the Phase 4 controlled staging verification runbook (hosted PostgREST JWT role switching for `patreon_reconciler_worker` & `patreon_reconciler_watchdog`, real Supabase Vault rotation & interrupted-refresh recovery, and independent watchdog alert delivery).
+  3. Define owner-approved one-time transition policy for unresolved legacy indefinite grants before any production cutover.
+
+## 2026-12-13 19:53 Asia/Kolkata — Phase 3 Cron Trigger teardown completed; awaiting dashboard telemetry review
+
+Status: AWAITING TELEMETRY REVIEW (Phase 3 12-hour trial auto-stopped at `2026-12-13T06:54:53.522Z` / `12:24:53 IST`; Cron Trigger detached via `crons = []` redeploy at `2026-12-13T14:23:07Z`; zero shadow DB mutations confirmed; Phase 4 local & PostgreSQL gates remain cleared for controlled staging)
+
+Area:
+- Phase 3 12-hour shadow verification teardown (`evil-archive-patreon-shadow`)
+
+Files touched:
+- `workers/patreon-shadow-cron/wrangler.toml` (`crons = []`)
+- `PROJECT_STATE.md`, `CHANGELOG.md`
+
+Verification completed:
+- Redeployed ONLY `evil-archive-patreon-shadow` with `crons = []` (Version `67274d59-0ded-4fda-b185-be7a99164030`, `2026-12-13T14:23:07.747Z`); deployment output shows `0` Cron Triggers attached. Existing owner Cloudflare Worker untouched.
+- `scripts/database/query-ai-db.ps1` confirmed zero shadow DB mutations across the entire 15-hour period (`entitlement_audit_log` since `2026-12-12 23:35:00Z` contains only `7` `patreon_manual_sync_no_matching_tier` and `2` `patreon_manual_sync` reader-triggered entries; `indefinite_patreon_grants = 376`).
+
+Remaining work:
+- Review Cloudflare (`evil-archive-patreon-shadow` Metrics/Triggers) and Supabase (`patreon-reconcile-shadow` Edge Function Logs/Metrics) telemetry from the trial window (`2026-12-12T23:41:45Z` -> `2026-12-13T06:54:53Z`, ~86 active 5-minute slots, plus post-cutoff auto-stop confirmation).
+- Proceed to Phase 4 staging prep (`patreon-oauth-callback` initial-grant handoff + staging verification runbook for hosted JWT role switching, real Vault rotation/recovery, and independent watchdog alerting) once owner approves.
+
+## 2026-12-13 05:13 Asia/Kolkata — Phase 3 12-hour automated shadow verification deployed & live; Phase 4 local gates cleared
+
+Status: IN PROGRESS (Phase 3 12-hour read-only shadow trial is LIVE and running every 5 minutes until `2026-12-13T06:54:53.522Z` / `2026-12-13 12:24:53 IST`; Phase 4 local & PostgreSQL gates verified by Agent A and ready for controlled staging — zero production DB migrations or entitlement writes performed)
+
+Area:
+- Phase 3 12-hour shadow verification (`patreon-reconcile-shadow` + `evil-archive-patreon-shadow`)
+- Phase 4 entitlement updater & watchdog (local ready for staging)
+
+Files touched:
+- `supabase/config.toml` (`verify_jwt = false` for `patreon-reconcile-shadow`; `patreon-reconcile-readonly` unchanged at `verify_jwt = true`)
+- `supabase/functions/patreon-reconcile-shadow/` (`index.ts`, `shadow-handler.mjs`) — deployed `ACTIVE`
+- `workers/patreon-shadow-cron/` (`wrangler.toml`, `src/worker.mjs`) — deployed as `evil-archive-patreon-shadow` (Version `8f1bea5c-9b50-4661-917c-008cc4a8b591`, `schedule: */5 * * * *`)
+- `PROJECT_STATE.md`, `CHANGELOG.md`
+
+Live deployment & verification completed:
+- **Trial window pinned on both sides:** `2026-12-12T18:54:53.522Z` -> `2026-12-13T06:54:53.522Z` (exact 12.00 hours; ends `2026-12-13 12:24:53 IST`).
+- **Supabase `patreon-reconcile-shadow` smoke checks:**
+  - Missing `X-Shadow-Worker-Token` -> `401 unauthorized`.
+  - Wrong `X-Shadow-Worker-Token` -> `401 unauthorized`.
+  - `X-Shadow-Test-Fault: upstream_503` -> `400 fault_test_not_allowed` (fault injection confirmed OFF).
+  - Valid token -> `200`, `Cache-Control: no-store`, `ok: true`, `mode: "shadow_read_only"`, **`total_duration_ms: 7612`** (`db: 399 ms`, `6` queries, `84,305` assembled bytes; `patreon: 7150 ms`, `8` pages, `292,985` bytes, `710` members). Snapshot at `2026-12-12T23:41:02Z`: `601` links, `293` linked entitled (`292` exact + `1` independent grant, `0` lockouts/under/above), `7` unlinked entitled, `244` not_entitled (`135` no grant, `109` revokes), `63` unknown_review, `376` indefinite grants, `74` multi-tier members, `0` unrecognized tiers / conflicting prices / status anomalies.
+- **Cloudflare `evil-archive-patreon-shadow` check:** Direct HTTP `GET` returns `404` (`Cache-Control: no-store`, `{"ok":false,"error_code":"not_found"}`), confirming Cron-only surface. Existing owner Cloudflare Worker untouched.
+- **Zero DB mutations confirmed:** `max(user_entitlements.updated_at) = 2026-12-12 23:37:36.578+00` and `max(entitlement_audit_log.created_at) = 2026-12-12 23:27:57.36595+00` (both strictly before the `23:41:02Z` live shadow smoke run); `indefinite_patreon_grants = 376`.
+- Local temporary secret file (`shadow-secret.txt`) deleted.
+
+Remaining work:
+- **Mandatory Phase 3 post-trial teardown (after `2026-12-13 12:24:53 IST`):** Expiry stops scans automatically on both sides, but does not detach the Cron Trigger. Set `crons = []` in `workers/patreon-shadow-cron/wrangler.toml`, redeploy ONLY `evil-archive-patreon-shadow`, verify `0` Cron Triggers remain, and review 12-hour operational telemetry (counting distinct 5-minute slots separately from total scans).
+- **Phase 4 controlled staging prerequisites:** Prepare local `patreon-oauth-callback` initial-grant handoff + staging verification runbook for (1) hosted PostgREST JWT role switching (`patreon_reconciler_worker` / `patreon_reconciler_watchdog`), (2) real Supabase Vault rotation & interrupted-refresh recovery, and (3) independent watchdog alert delivery before any production migration or cutover fence activation.
+
+## 2026-12-12 16:47 Asia/Kolkata — Phase 4 microsecond timestamp passthrough & mandatory provider_tier_id fixed and verified
+
+Status: NEEDS REVIEW (both local Phase 4 blockers resolved and verified end-to-end through real `buildUpdatePlan()` -> disposable PostgreSQL with `.309542` microseconds: 30/30 Node + 4/4 Python tests passing; Phase 3 remains APPROVED awaiting `npx wrangler login`)
+
+Area:
+- Phase 4 entitlement updater & PostgreSQL apply RPC
+
+Files touched:
+- `supabase/functions/patreon-reconcile-updater/updater-core.mjs` (passes `patreon_updated_at` and `expired_patreon_updated_at` verbatim as opaque trimmed strings instead of truncating microseconds via JS `Date`)
+- `supabase/migrations/20261211120000_patreon_reconciler_write_foundation.sql` (requires non-null `provider_tier_id` on all `grant`/`renew`/`upgrade`/`downgrade` ops with exact `(provider = 'patreon', provider_tier_id, tier_id)` match; raises `missing_provider_tier_id` if omitted)
+- `tests/patreon-phase4-postgres-integration.test.mjs` (forces `.309542` microseconds on `u5`'s expired active row, feeds real `buildUpdatePlan()` output directly into `patreon_reconciler_apply_batch`, and verifies both omitted and mismatched `provider_tier_id` rejections)
+- `PROJECT_STATE.md`
+
+Verification completed:
+- `node --test tests/patreon-reconcile-readonly.test.mjs tests/patreon-shadow-and-updater.test.mjs tests/patreon-phase4-postgres-integration.test.mjs`: 30/30 passed.
+- `python -B tests/patreon-membership-audit-test.py`: 4/4 passed.
+
+## 2026-12-12 16:21 Asia/Kolkata — Phase 4 returning-member expired-row recovery & exact mapping revalidation fixed and verified
+
+Status: NEEDS REVIEW (Phase 4 local pilot blocker resolved and verified on RLS-enabled disposable PostgreSQL: 30/30 Node + 4/4 Python tests passing; Phase 3 remains APPROVED and ready to deploy once `npx wrangler login` completes; zero production migrations or entitlement writes performed)
+
+Area:
+- Phase 4 entitlement updater & PostgreSQL apply RPC
+
+Files touched:
+- `supabase/functions/patreon-reconcile-updater/updater-handler.mjs` (tracks `expired_patreon_updated_at` separately from effective `patreon_rank` / `patreon_updated_at`)
+- `supabase/functions/patreon-reconcile-updater/updater-core.mjs` (passes `expired_patreon_updated_at` as `expected_updated_at` on `grant` and includes exact `provider_tier_id` on every positive/downgrade op)
+- `supabase/migrations/20261211120000_patreon_reconciler_write_foundation.sql` (saves `v_existing_found := FOUND` and `v_existing_effective`; allows `grant` to reactivate an exact still-expired `status = 'active'` row matching `expected_updated_at` while still rejecting concurrent effective rows; revalidates exact `(provider_tier_id, tier_id)` pair in `provider_tier_mappings`)
+- `tests/patreon-phase4-postgres-integration.test.mjs` (added returning-member expired-row reactivation, effective-row duplicate-grant conflict, and `(provider_tier_id, tier_id)` mapping-drift rejection tests)
+- `tests/patreon-shadow-and-updater.test.mjs` (verified `expired_patreon_updated_at` and `provider_tier_id` propagation)
+- `PROJECT_STATE.md`
+
+Verification completed:
+- `node --test tests/patreon-reconcile-readonly.test.mjs tests/patreon-shadow-and-updater.test.mjs tests/patreon-phase4-postgres-integration.test.mjs`: 30/30 passed.
+- `python -B tests/patreon-membership-audit-test.py`: 4/4 passed.
+
+## 2026-12-12 16:08 Asia/Kolkata — Phase 3 approved (ready to launch after wrangler login) & Phase 4 RLS/role/confirmation/2-session blockers resolved
+
+Status: NEEDS REVIEW / READY TO LAUNCH PHASE 3 (Phase 3 approved by Agent A + Cache API error follow-up fixed; awaiting `npx wrangler login` to deploy the 12-hour trial cleanly at T=0; Phase 4 all 5 blockers fixed and verified against RLS-enabled + 2-session disposable PostgreSQL: 30/30 Node + 4/4 Python tests passing; zero production migrations or entitlement writes performed)
+
+Area:
+- Phase 3 12-hour shadow verification / Phase 4 entitlement updater & watchdog
+
+Files touched:
+- Phase 3 follow-up:
+  - `workers/patreon-shadow-cron/src/worker.mjs` (caught Cache API exceptions safely so `inFlightSlots` never leaks; documented best-effort per-POP deduplication)
+- Phase 4 remediation:
+  - `supabase/config.toml` (added staged `verify_jwt = false` entries for `patreon-reconcile-updater` and `patreon-reconcile-watchdog`)
+  - `supabase/migrations/20261211120000_patreon_reconciler_write_foundation.sql` (added narrow `TO patreon_reconciler_internal` RLS policies on all 7 existing tables without `BYPASSRLS`; added separate `patreon_reconciler_watchdog` role; granted both narrow roles to PostgREST `authenticator`; moved `clock_timestamp()` AFTER `FOR UPDATE` control lock; made `expected_updated_at` mandatory on mutations and `NOT FOUND` mandatory on `grant`; enforced `<= p_observed_at + interval '192 hours'` upper lease ceiling in SQL)
+  - `supabase/functions/patreon-reconcile-updater/updater-core.mjs` (`confirmDestructiveOperations` verifying exact identity + exact transition; closed allowlist for outward watchdog reason/error codes)
+  - `supabase/functions/patreon-reconcile-updater/updater-handler.mjs` (wired live two-pass targeted confirmation by default)
+  - `supabase/functions/patreon-reconcile-watchdog/watchdog-handler.mjs` (returns HTTP `502 alert_delivery_failed` when alert webhook delivery fails)
+  - `supabase/functions/patreon-reconcile-watchdog/index.ts` (switched to dedicated `PATREON_WATCHDOG_DB_JWT` with role `patreon_reconciler_watchdog`)
+  - `tests/patreon-phase4-postgres-integration.test.mjs` (enabled RLS on all 7 existing tables, added PostgREST `authenticator` role-switching checks, `>192h` lease rejection, and real 2-session lock-wait lease expiration test)
+  - `tests/patreon-shadow-and-updater.test.mjs` (added Phase 3 Cache API throw test, Phase 4 two-pass targeted confirmation test, and watchdog allowlist + 502 delivery failure test)
+  - `PROJECT_STATE.md`
+
+Verification completed:
+- `node --test tests/patreon-reconcile-readonly.test.mjs tests/patreon-shadow-and-updater.test.mjs tests/patreon-phase4-postgres-integration.test.mjs`: 30/30 passed (real disposable PostgreSQL with full RLS enabled + 2-session lock-wait test).
+- `python -B tests/patreon-membership-audit-test.py`: 4/4 passed.
+
+Remaining work:
+- **Phase 3 launch:** Run `npx wrangler login` so we can set the 12-hour `STARTED_AT`/`EXPIRES_AT` window at `T=0`, set `PATREON_SHADOW_WORKER_SECRET` on Supabase & Cloudflare, deploy `patreon-reconcile-shadow` + `evil-archive-patreon-shadow`, and verify the 12-hour (~144 runs) read-only shadow trial + teardown.
+- **Phase 4 verification:** Hand Phase 4 back to Agent A for final verification of the 5 resolved blockers.
+
+## 2026-12-11 11:47 Asia/Kolkata — Phase 4 write-path blockers resolved & verified against disposable PostgreSQL
+
+Status: NEEDS REVIEW (Phase 4 remediation complete and verified locally against real disposable PostgreSQL + Node unit suite: 30/30 Node tests + 4/4 Python tests passing; zero production migrations, deployments, credential changes, or entitlement writes performed)
+
+Area:
+- Phase 4 entitlement updater / database migrations / Vault credentials / independent watchdog
+
+Files touched:
+- `supabase/migrations/20261211120000_patreon_reconciler_write_foundation.sql` (rewritten as Migration 1 of 2: inert install, real DB-identity fence, narrow worker role, lease/observation/version/breaker fixes, safe rollback, Vault read/commit, cascade-safe ledger)
+- `supabase/migrations/20261211121000_patreon_reconciler_enable_write_fence.sql` (new Migration 2 of 2: separate cutover fence activation)
+- `supabase/functions/patreon-reconcile-updater/updater-core.mjs`
+- `supabase/functions/patreon-reconcile-updater/updater-handler.mjs`
+- `supabase/functions/patreon-reconcile-updater/index.ts` (staged deployable Deno entrypoint)
+- `supabase/functions/patreon-reconcile-watchdog/watchdog-handler.mjs`
+- `supabase/functions/patreon-reconcile-watchdog/index.ts`
+- `tests/patreon-phase4-postgres-integration.test.mjs` (new disposable local PostgreSQL integration suite)
+- `tests/patreon-shadow-and-updater.test.mjs`
+- `PROJECT_STATE.md`
+
+Summary:
+- Addressed every Phase 4 blocker from Agent A's review:
+  1. **Staged inert install vs cutover fence:** Split into Migration 1 (`fence_enabled = false`, `is_paused = true`; legacy `service_role` writes stay functional during staging) and Migration 2 (`fence_enabled = true` at cutover).
+  2. **Real DB-identity fence & narrow role isolation:** Replaced caller-settable GUC with dedicated non-login roles (`patreon_reconciler_internal` owning `SECURITY DEFINER` RPCs; `patreon_reconciler_worker` granted `EXECUTE` on reconciler RPCs — revoked from `PUBLIC`, `anon`, `authenticated`, and broad `service_role`). Trigger checks BOTH `OLD.provider = 'patreon'` and `NEW.provider = 'patreon'` using `current_user <> 'patreon_reconciler_internal'`, blocking cross-provider smuggling while leaving Boosty, manual, `access_key`, and Writer override untouched.
+  3. **Expired runs, stale observations, run mode & commit-time re-verification:** `apply_batch` now enforces `run_lease_expires_at > clock_timestamp()`, `run.mode = 'apply'`, `p_observed_at` within 15m, no duplicate `user_id` in batch, active link/Patreon ID recheck, admin/override exclusion recheck, active tier mapping recheck, optimistic `expected_updated_at` check, and honest action labels (`renew` cannot change tier; `upgrade` must increase rank).
+  4. **DB-derived circuit breakers & no routine bulk override:** Removed `p_allow_bulk_override` and caller-supplied `p_active_denominator` from `apply_batch`. Denominator, rolling 24h adverse count (by `patreon_reconciler_mutations.created_at`), and true adverse rank impact are all computed strictly from locked DB rows. Planner supports `requireTargetedConfirmation` for destructive candidates.
+  5. **Safe rollback:** `rollback_run` immediately sets `is_paused = true`, bumps `current_generation`, invalidates any in-flight run, revokes newly inserted grants, restores only finite still-valid prior grants (`prior_valid_until > clock_timestamp()`), and routes legacy `NULL` or expired prior rows to `patreon_reconcile_rollback_manual_review` without minting fresh 192h grants.
+  6. **Cascade-safe ledger FKs:** `patreon_reconciler_mutations` uses `ON DELETE SET NULL` for `user_id`, `entitlement_id`, `prior_tier_id`, and `new_tier_id` alongside `user_id_snapshot`, verified by deleting a mutated user in PostgreSQL.
+  7. **End-to-end Vault credential refresh & independent watchdog:** Added `patreon_credential_read_runtime_state()` (read on every run), enforced non-null matching unexpired lease in `patreon_credential_commit_refresh()`, bounded OAuth refresh POST with `redirect: 'manual'`, added deployable `patreon-reconcile-updater/index.ts`, and added standalone `patreon-reconcile-watchdog` handler/entrypoint alerting on missed applies, repeated failures, credential blocks, circuit-breaker halts, and nearing grant expiry (`< 144h` cushion) decoupled from `reader_email_queue`.
+
+Verification completed:
+- `node --check` on all Phase 4 `.mjs` files: exit 0.
+- `node --test tests/patreon-reconcile-readonly.test.mjs tests/patreon-shadow-and-updater.test.mjs tests/patreon-phase4-postgres-integration.test.mjs`: 30/30 passed (including real disposable PostgreSQL cluster test).
+- `python -B tests/patreon-membership-audit-test.py`: 4/4 passed.
+
+## 2026-12-11 11:34 Asia/Kolkata — Phase 3 blockers resolved & returned for Agent A verification (Phase 4 remediation queued next)
+
+Status: NEEDS REVIEW (Phase 3 ready for immediate Agent A re-verification; Phase 4 blockers queued for next pass with disposable PostgreSQL integration tests; zero production deployments, migrations, or writes performed)
+
+Area:
+- Phase 3 shadow verification (Cloudflare Worker + Edge Function) / Phase 4 updater
+
+Files touched:
+- `supabase/functions/patreon-reconcile-shadow/shadow-handler.mjs`
+- `supabase/functions/patreon-reconcile-shadow/index.ts`
+- `workers/patreon-shadow-cron/src/worker.mjs`
+- `workers/patreon-shadow-cron/wrangler.toml`
+- `docs/audits/2026-11-29-patreon-remediation-plan.md`
+- `tests/patreon-shadow-and-updater.test.mjs`
+- `PROJECT_STATE.md`
+
+Summary:
+- **Phase 3 (all 3 Agent A blockers fixed and tested locally):**
+  1. Hard `<= 12`-hour window enforcement (`MAX_SHADOW_WINDOW_MS`) on BOTH sides using explicit `STARTED_AT` + `EXPIRES_AT` timestamps (`SHADOW_WINDOW_STARTED_AT`/`SHADOW_WINDOW_EXPIRES_AT` on Worker, `PATREON_SHADOW_STARTED_AT`/`PATREON_SHADOW_EXPIRES_AT` on Edge Function), rejecting 24h windows (`shadow_window_exceeds_max_duration` / `window_exceeds_max_12h`) and rechecking window expiry AFTER slow DB reads before starting Patreon fetches.
+  2. Duplicate-tick and stale-tick deduplication with zero DB writes: Worker checks `event.scheduledTime` (rejects ticks older than 4m as `stale_tick_skipped`), claims each 5-minute slot once via in-memory single-flight + Cloudflare Cache API (`duplicate_slot_skipped`), and sends `X-Shadow-Slot` to the Edge Function which enforces a read-only in-memory per-isolate slot guard (`409 duplicate_slot_skipped`).
+  3. Redirect & log hardening: Worker pins exact Supabase origin + path (`https://cqgrulawpwkrdvxagzez.supabase.co/functions/v1/patreon-reconcile-shadow`), sets `redirect: 'manual'` and blocks all `3xx` responses (`redirect_blocked`) so `X-Shadow-Worker-Token` can never be forwarded cross-origin, and strictly validates UUID/allowlist/boolean/non-negative-int types on all logged response fields.
+  4. Updated `docs/audits/2026-11-29-patreon-remediation-plan.md` to replace older 48-72h wording with the authorized 12-hour (~144 runs) trial and added the explicit post-trial Cron Trigger teardown runbook (`crons = []` redeploy of ONLY `evil-archive-patreon-shadow`).
+- **Phase 4:** All Agent A PostgreSQL & updater blockers acknowledged and queued for the next pass (split inert install vs fence enablement, DB-enforced execution identity + checking both `OLD.provider` and `NEW.provider`, lease-expiry/mode/observation-age/re-verification inside `apply_batch`, DB-derived breaker counts & removal of `p_allow_bulk_override` from routine RPC, safe rollback pausing in-flight runs without minting fresh 192h grants for obsolete/NULL rows, end-to-end Vault credential reading + lease expiry enforcement, cascade-safe ledger FKs, deployable entrypoint, and disposable PostgreSQL integration tests).
+
+Verification completed:
+- `node --check` on `shadow-handler.mjs`, `worker.mjs`, and `patreon-shadow-and-updater.test.mjs`: exit 0.
+- `node --test tests/patreon-reconcile-readonly.test.mjs tests/patreon-shadow-and-updater.test.mjs`: 29/29 passed.
+- `python -B tests/patreon-membership-audit-test.py`: 4/4 passed.
+
+## 2026-12-11 11:02 Asia/Kolkata — Phase 3 shadow infrastructure ready for Agent A auth review & Phase 4 local updater implemented
+
+Status: NEEDS REVIEW (Phase 3 staged locally awaiting Agent A authorization review before deployment/schedule activation; Phase 4 migration, updater engine, credential manager, watchdog, and tests implemented locally with 29/29 Node + 4/4 Python tests passing; zero production writes, migrations, or deployments performed)
+
+Area:
+- reader / database / Edge Functions / Cloudflare Worker / Patreon integration
+
+Files touched:
+- Phase 3 (staged locally, NOT deployed):
+  - `supabase/config.toml` (`[functions.patreon-reconcile-shadow] verify_jwt = false`; `patreon-reconcile-readonly` unchanged at `verify_jwt = true`)
+  - `supabase/functions/patreon-reconcile-shadow/shadow-handler.mjs`
+  - `supabase/functions/patreon-reconcile-shadow/index.ts`
+  - `workers/patreon-shadow-cron/wrangler.toml`
+  - `workers/patreon-shadow-cron/src/worker.mjs`
+- Phase 4 (staged locally ONLY, NOT applied/deployed):
+  - `supabase/migrations/20261211120000_patreon_reconciler_write_foundation.sql`
+  - `supabase/functions/patreon-reconcile-updater/updater-core.mjs`
+  - `supabase/functions/patreon-reconcile-updater/updater-handler.mjs`
+- Shared tests & state:
+  - `tests/patreon-shadow-and-updater.test.mjs` (7 new tests; 29/29 total Node tests passing)
+  - `PROJECT_STATE.md`
+
+Summary:
+- **Phase 3 (12-hour automated read-only shadow verification):**
+  - Built separate `patreon-reconcile-shadow` Edge Function reusing `loadCompactSiteSnapshot`, `fetchCampaignRoster`, and `reconcileReadOnly` without touching the verified Admin endpoint (`patreon-reconcile-readonly`).
+  - Narrow Worker auth via constant-time HMAC-SHA256 verification of `X-Shadow-Worker-Token` against `PATREON_SHADOW_WORKER_SECRET` (`>= 32` chars); rejects Admin JWTs, wrong tokens, and non-POST requests before DB/Patreon.
+  - Double-enforced 12-hour auto-stop (`SHADOW_WINDOW_EXPIRES_AT` on the fresh isolated Cloudflare Worker + `PATREON_SHADOW_EXPIRES_AT` on the Edge Function returning `410 shadow_window_expired`); Cron-only Worker (`fetch()` returns `404`), holding ONLY `PATREON_SHADOW_WORKER_SECRET` (zero Admin JWTs, Patreon tokens, or Supabase `service_role` keys).
+  - Includes disabled-by-default controlled fault-injection test hook (`X-Shadow-Test-Fault`) for testing transient `503`/`429`/`timeout` recovery without disrupting readers.
+- **Phase 4 (local entitlement updater foundation):**
+  - Staged idempotent migration `20261211120000_patreon_reconciler_write_foundation.sql` containing: `patreon_reconciler_control` (starts paused), `patreon_reconciler_runs`, `patreon_reconciler_mutations` (version-checked rollback ledger), `patreon_creator_credential_state` (committed DB refresh lease + Vault secret references), DB-enforced legacy Patreon write fence trigger on `user_entitlements` (strictly scoped to `provider = 'patreon'`; leaves Boosty, manual, `access_key`, and Writer test override untouched; bans new/updated indefinite `valid_until IS NULL` active Patreon grants), and atomic `SECURITY DEFINER` RPCs (`begin_run`, `finish_run`, `apply_batch`, `set_pause`, `rollback_run`, `credential_acquire_refresh_lease`, `credential_commit_refresh`, `credential_mark_refresh_failure`).
+  - Built `updater-core.mjs` (`buildUpdatePlan`, `refreshCreatorCredentialsIfNeeded`, `evaluateWatchdogHealth`) and `updater-handler.mjs` orchestrating narrow worker auth, generation fencing, lease renewal/grant/upgrade/downgrade/revoke planning, Vault credential refresh, and decoupled watchdog alerting.
+
+Remaining work:
+- **Phase 3 gate:** Agent A independent review of the Phase 3 authorization boundary (`shadow-handler.mjs` + `workers/patreon-shadow-cron/src/worker.mjs`), followed by setting `PATREON_SHADOW_WORKER_SECRET` + `PATREON_SHADOW_EXPIRES_AT` (+12h), deploying `patreon-reconcile-shadow` + `evil-archive-patreon-shadow`, and running the 12-hour (~144 runs) shadow observation + fault-recovery test.
+- **Phase 4 gate:** Agent A review of `20261211120000_patreon_reconciler_write_foundation.sql`, `updater-core.mjs`, and `updater-handler.mjs`, plus owner review before any future production migration, legacy-writer code retirement, or historical cleanup batch.
+
+Verification completed:
+- `node --check` on all new Phase 3 & Phase 4 `.mjs` files: exit 0.
+- `node --test tests/patreon-reconcile-readonly.test.mjs tests/patreon-shadow-and-updater.test.mjs`: 29/29 passed.
+- `python -B tests/patreon-membership-audit-test.py`: 4/4 passed.
+
+## 2026-12-11 09:19 Asia/Kolkata — Phase 2 hosted read-only deployment & live three-way verification COMPLETE
+
+Status: DONE (Phase 2 closed; ready for owner approval of Phase 3 48-72h 5-minute shadow mode)
+
+Area:
+- reader / database / Patreon integration
+
+Files touched:
+- `supabase/config.toml` (pinned `[functions.patreon-reconcile-readonly] verify_jwt = true`)
+- `supabase/functions/patreon-reconcile-readonly/index.ts`
+- `supabase/functions/patreon-reconcile-readonly/reconcile-core.mjs`
+- `supabase/functions/patreon-reconcile-readonly/handler.mjs`
+- `scripts/database/patreon-audit-site-snapshot.sql`
+- `scripts/database/run-patreon-readonly-dryrun.mjs`
+- `tests/patreon-reconcile-readonly.test.mjs` (22 automated tests passing)
+- `CHANGELOG.md`
+- `PROJECT_STATE.md`
+
+Summary:
+- Deployed ONLY `patreon-reconcile-readonly` (`ACTIVE`, `version: 1`, `verify_jwt: true`).
+- All hosted authorization checks verified end-to-end exclusively against `patreon-reconcile-readonly`:
+  - Unauthenticated `POST` -> `401` (`UNAUTHORIZED_NO_AUTH_HEADER`)
+  - Bad Bearer `POST` -> `401` (`UNAUTHORIZED_INVALID_JWT_FORMAT`)
+  - Anonymous Auth signup -> `422 anonymous_provider_disabled`
+  - Ordinary non-admin reader `POST` -> `403`, `Cache-Control: no-store` (`580 ms`)
+  - Signed-in Admin `POST` (2 consecutive runs at `03:46:33Z`) -> `200`, `Cache-Control: no-store` on both runs; confirmed zero DB mutations (`latest_patreon_update` & `latest_audit_row` unchanged at `03:42:44Z`, `indefinite_patreon_grants = 375`).
+- Completed live three-way verification (`2026-12-11T03:37:31Z`) across fresh RM CSV (`705` rows), fresh DB snapshot (`596` links, `47s` skew), and live Patreon V2 API (`705` members, `8` pages, `290,030` bytes, `7,079 ms`, `0` roster delta vs CSV):
+  - Linked active non-excluded `entitled`: `285` (`283` exact, `1` under-tier `30->40`, `1` missing Patreon grant covered by independent rank `40`, `0` lockouts); unlinked `entitled`: `8`.
+  - Linked active non-excluded `not_entitled`: `246` (`134` correctly no grant, `112` confirmed former/declined retaining Patreon grants with `0` independent grants).
+  - Linked active non-excluded `unknown_review`: `64` (100% `missing_from_roster`: `59` no grant, `5` holding grants including `3` `NULL` and `2` dated).
+  - Indefinite (`valid_until = NULL`) Patreon grants: `375` total (`374` active non-excluded linked + `1` excluded).
+  - Live API edge cases observed: `53` members with `>1` entitled tier ID, `0` unrecognized tier IDs, `0` conflicting tier prices, `0` paid tiers with unusual `patron_status`.
+
+Remaining work:
+- Phase 3 (requires explicit owner approval): 48-72h 5-minute read-only shadow mode with dedicated narrow worker auth + actual metered Supabase egress verification in Organization -> Usage.
+- Phases 4-6 (separately approved): Vault-backed creator credential management, DB-level fencing of all 5 legacy Patreon writers, atomic provider-scoped RPC (generation fencing, DB-enforced pause, per-run + 24h circuit breakers, version-checked rollback), one-time transition policy for legacy `NULL` grants stuck in `unknown`, controlled containment batch, native Patreon webhooks, and relaxation to 15-minute fallback sweeps.
+
+Verification completed:
+- `node --test tests/patreon-reconcile-readonly.test.mjs`: 22/22 passed.
+- `python -B tests/patreon-membership-audit-test.py`: 4/4 passed.
+- Hosted `401` / `401` / `403` / `200` (x2) verified live with zero DB mutations; live `--live-api` three-way verification completed with exit 0.
+
+## 2026-12-07 01:45 Asia/Kolkata — Targeted fixes for Agent A verification blockers & behavioral contract tests
+
+Status: NEEDS REVIEW (all 6 targeted fixes from Agent A's review and Agent C's 9-row behavioral contract implemented and verified locally; 19/19 Node + 4/4 Python tests passing; zero production deployments, migrations, credential changes, or writes performed)
+
+Area:
+- reader / database / Patreon integration
+
+Files touched:
+- `supabase/functions/patreon-reconcile-readonly/reconcile-core.mjs`
+- `supabase/functions/patreon-reconcile-readonly/handler.mjs`
+- `scripts/database/run-patreon-readonly-dryrun.mjs`
+- `tests/patreon-reconcile-readonly.test.mjs` (expanded to 19 automated tests)
+- `docs/audits/2026-11-29-patreon-remediation-plan.md`
+- `PROJECT_STATE.md`
+
+Summary:
+- Resolved all 6 narrow findings from Agent A's targeted review:
+  1. Free-tier identification (`reconcile-core.mjs`): removed title-based matching (`normalizeLabel(t.title) === 'free'`); free tiers now require verified `$0` catalog `amount_cents === 0` only, so an unmapped 900-cent tier titled `"Free"` stays in `unknown_review` and never enters `revoke`.
+  2. Malformed `currently_entitled_amount_cents` (`reconcile-core.mjs`): `parsePatreonApiMember` now distinguishes `amount_evidence` (`'valid' | 'null' | 'missing' | 'malformed'`); malformed values (e.g. `"900"` string with `declined_patron` and empty tiers) stay `unknown` (`malformed_entitled_amount`) and never enter `revoke`.
+  3. Mapped paid tier authority over `patron_status` (`reconcile-core.mjs`): verified mapped paid tiers in `currently_entitled_tiers` now qualify as `entitled` (enabling grants, upgrades, and lease renewals) even alongside `declined_patron`, `former_patron`, `null`, or unrecognized status, while logging the status anomaly separately in `anomalies.status_anomalies` + `anomaly_summary` and blocking uncertain downgrades (`downgrade_blocked_by_status_anomaly`).
+  4. Minimum floor preservation for mapped + unmapped tiers (`reconcile-core.mjs`): preserves `known_lower_bound_rank` for positive grants/upgrades/renewals, flags `unmapped_tier_ids` in `anomalies.unmapped_tier_with_confirmed_floor`, and blocks uncertain downgrades (`downgrade_blocked_by_unmapped_tier`).
+  5. Closed allowlist on every abort/error exit path (`reconcile-core.mjs`, `handler.mjs`, `run-patreon-readonly-dryrun.mjs`): added `ALLOWED_ABORT_REASONS` + `sanitizeAbortReason()` so untrusted `roster.error.code` strings can never bypass CLI or handler allowlists.
+  6. Local-only reproducible live three-way capture (`run-patreon-readonly-dryrun.mjs`): added `--live-api` mode calling `fetchCampaignRoster()` in memory via local env vars (`PATREON_CAMPAIGN_ID` + `PATREON_CREATOR_ACCESS_TOKEN`, never CLI argv), validating input shapes and ISO capture timestamps (`capture_alignment` + optional `--enforce-max-skew`), joining privately in memory, and outputting only pseudonymized JSON (keeping raw IDs strictly out of hosted responses).
+- Documented the exact pagination `total` rule (at least one usable `total` required; present totals must agree and equal `members.length`) and added write-phase notes for measuring apply-to-apply gap, narrow shadow-run worker auth, and a one-time owner-approved transition policy for legacy `valid_until = NULL` grants stuck in `unknown`.
+
+Remaining work:
+- Agent A verification of the 6 targeted fixes and 19-test suite to clear the Phase 2 hosted read-only gate.
+- Owner approval for Phase 2 ONLY (pin `verify_jwt = true`, deploy `patreon-reconcile-readonly`, run `401`/`401`/`403`/`200` checks on `patreon-reconcile-readonly` only, and run live three-way verification).
+
+Verification completed:
+- `node --check` on `reconcile-core.mjs`, `handler.mjs`, `run-patreon-readonly-dryrun.mjs`, and `tests/patreon-reconcile-readonly.test.mjs`: exit 0.
+- `node --test tests/patreon-reconcile-readonly.test.mjs`: 19/19 passed.
+- `python -B tests/patreon-membership-audit-test.py`: 4/4 passed.
+
+Verification needed:
+- Agent A re-run of the targeted fixtures + Phase 2 hosted Deno runtime and `401`/`403`/`200` smoke checks.
+
+## 2026-12-06 23:59 Asia/Kolkata — Simplified Patreon live-API read-only reconciler & three-way verification CLI
+
+Status: NEEDS REVIEW (local simplification, Agent A hardening items, three-way CLI, and 17/17 Node + 4/4 Python tests complete; zero production deployments, migrations, credential changes, or writes performed)
+
+Area:
+- reader / database / Patreon integration
+
+Files touched:
+- `supabase/functions/patreon-reconcile-readonly/reconcile-core.mjs`
+- `supabase/functions/patreon-reconcile-readonly/handler.mjs`
+- `supabase/functions/patreon-reconcile-readonly/index.ts` (unchanged; staged, not deployed)
+- `scripts/database/run-patreon-readonly-dryrun.mjs`
+- `tests/patreon-reconcile-readonly.test.mjs` (rewritten and expanded to 17 automated tests)
+- `docs/audits/2026-11-29-patreon-remediation-plan.md` (updated for finalized simplified architecture and 5m -> 15m rollout plan)
+- `PROJECT_STATE.md`
+
+Summary:
+- Simplified `reconcile-core.mjs` to the finalized owner-approved provider-eligibility architecture:
+  - Removed all billing-cycle, charge-date, cadence, and expiration-date reconstruction (`safeAddMonthsUtc`, `evaluateMemberPeriod`, `parseUnzonedCsvDate`, `last_charge_date`, `next_charge_date`, `pledge_cadence`, `will_pay_amount_cents`, `last_charge_status`, stored paid-through date heuristics, and all CSV branching).
+  - Reduced `PATREON_MEMBER_FIELDS` strictly to `['patron_status', 'currently_entitled_amount_cents']` + `include=user,currently_entitled_tiers`.
+  - Implemented the three-state model (`entitled`, `not_entitled`, `unknown` with `reason` and `observed_at`) where all conflicting tier/status/amount evidence resolves strictly to `unknown`.
+  - Implemented the owner-approved 7-day outage cushion freshness lease (`FRESHNESS_LEASE_HOURS = 192`, `FRESHNESS_RENEW_BELOW_HOURS = 169`), guaranteeing `>= 168h 55m` (7.04d) at 5m sweeps and `>= 168h 45m` (7.03d) at 15m sweeps, `192h` (8.00d) max, ~1 write per active subscriber every ~23h, immediate negative transitions, and zero indefinite (`valid_until = NULL`) Patreon grants.
+  - Closed remaining Agent A findings: fail closed on missing/malformed `meta.pagination.total` (`missing_pagination_total` / `malformed_pagination_total`), count mismatches inside `reconcileReadOnly()`, all conflicting tier/status/amount cases, duplicate CSV headers (`csv_duplicate_header_column`), and closed allowlisted CLI error codes (zero raw CSV/JSON/path disclosure on malformed input).
+- Simplified `handler.mjs` `loadCompactSiteSnapshot()` to drop `metadata` and `last_synced_at` reads while retaining fail-closed auth order (`405`/`401`/anon `401`/`403`) and paginated exact-count DB reads (`fetchAllRows`, `HTTP 502` on null/missing count/truncation/drift/duplicates).
+- Rewrote `scripts/database/run-patreon-readonly-dryrun.mjs` as a standalone, strictly separated three-way verification CLI (`--csv` + `--api-roster-json` + `--site-json` + `--mappings-json`) that neutrally explains discrepancy buckets across live API, site snapshot, and Relationship Manager CSV without assuming either site or CSV is always right.
+
+Remaining work:
+- Agent A independent review of the simplified reconciler, three-way CLI, and 17 tests.
+- Owner approval for Phase 2 ONLY: pin `verify_jwt = true` for `patreon-reconcile-readonly`, deploy it read-only, run `401`/`403`/`200` checks exclusively on `patreon-reconcile-readonly`, and execute live three-way verification against a fresh CSV + fresh site snapshot + live API roster.
+- Subsequent separately approved phases: 48–72h 5m shadow mode + real Supabase egress measurement, Vault-backed creator credential management + DB-level fencing of all 5 legacy writers + atomic generation/pause/breaker/rollback RPC, controlled discrepancy correction, native Patreon webhooks, and relaxation to 15m fallback sweeps.
+
+Risks / notes:
+- At 5-minute full sweeps (`8,640`/mo), Edge invocations (`1.73%`) and Patreon API requests (`1.4%`) have large free-tier headroom, but actual metered Supabase DB transfer must be observed in Supabase Organization -> Usage during the 48–72h shadow run before locking in long-term 5m polling (15m post-webhook cuts sweep volume 3x).
+- `deno` is not installed locally; Node 20 executed all `.mjs` production modules directly (`17/17` passed), while Deno type-check / hosted Edge runtime verification happens in Phase 2.
+- No live sync/reader files, Boosty code, `admin.html`, `send-reader-email-queue`, or Agent A's emergency profile migration were modified.
+
+Verification completed:
+- `node --check` on `reconcile-core.mjs`, `handler.mjs`, `run-patreon-readonly-dryrun.mjs`, and `tests/patreon-reconcile-readonly.test.mjs`: passed.
+- `node --test tests/patreon-reconcile-readonly.test.mjs`: 17/17 passed.
+- `python -B tests/patreon-membership-audit-test.py`: 4/4 passed.
+
+Verification needed:
+- Agent A re-review + Phase 2 hosted Deno runtime and `401`/`403`/`200` auth checks on `patreon-reconcile-readonly` only + live three-way verification run.
+
+## 2026-12-06 — Two Patreon reader access complaints
+
+Status: NEEDS REVIEW (current membership and grants verified; account recovery and reader-side reachability unconfirmed)
+
+Area: reader / Patreon integration
+
+Files touched: `PROJECT_STATE.md` only.
+
+Summary: Restricted production SQL and the creator-side Patreon API confirmed both reported readers currently have Resident Nemesis. One has an effective grant on the original linked profile and a separate, unlinked site profile associated with the supplied email in historical site records. The other has an effective grant on the correctly linked profile; the audit shows no matching tier at two checks around renewal, temporary expiry of the old grant, and restoration after a later successful sync. This is consistent with a renewal gap, but does not establish the exact upstream behavior or explain reported failure to reach the public pages. Both public pages returned HTTP 200 from the review connection.
+
+Remaining work: Help the first reader recover access to the existing linked account through a trusted account-recovery flow; do not transfer or grant access to the other profile without verified ownership and separate approval. No duplicate grant is needed for the second reader; if the symptom persists, obtain the URL, approximate time and visible error for reachability or chapter-specific diagnosis.
+
+Verification: Supabase Management API and replacement `/analytics/endpoints/logs` worked with existing read scopes. Edge logs did not establish the account-specific cause of the two complaints. The locally updated creator credential returned a complete seven-page read and both exact Patreon identity matches. No production writes, credential changes, entitlement changes or deployments performed during review.
+
+## 2026-11-29 — Emergency profile administrator boundary
+
+Status: CONTAINED (owner applied; production privileges verified; migration ledger entry remains pending)
+
+Historical privileges allowed a reader to change their authorization role. At 05:39 IST on Nov 29 the live effective ACLs matched the narrow allowlist, including no inherited broad writes or browser inserts; Abstracto was the sole expected admin and trusted maintenance and signup trigger permissions remained intact. The read-only Management API did not show migration 20261129024500 in the ledger after the manual SQL Editor apply. Owner can record only that version separately; no further production writes were authorized or made during verification. The role-boundary blocker for Agent B is closed; report-specific blockers remain separate. No evidence establishes historical exploitation. See `docs/audits/2026-11-29-profile-admin-authorization-incident.md`.
+
+## 2026-11-29 05:45 Asia/Kolkata — Local read-only Patreon reconciler hardened against all 10 Agent A review findings
+
+Status: NEEDS REVIEW (all 10 Agent A implementation-review corrections complete and tested locally; ready for Agent A re-review and explicit owner approval for hosted read-only deployment)
+
+Area:
+- reader / database / Patreon integration
+
+Files touched:
+- `supabase/functions/patreon-reconcile-readonly/reconcile-core.mjs`
+- `supabase/functions/patreon-reconcile-readonly/handler.mjs`
+- `supabase/functions/patreon-reconcile-readonly/index.ts` (unchanged; staged, not deployed)
+- `scripts/database/run-patreon-readonly-dryrun.mjs`
+- `tests/patreon-reconcile-readonly.test.mjs` (expanded to 11 automated tests)
+- `docs/audits/2026-11-29-patreon-remediation-plan.md`
+- `PROJECT_STATE.md`
+
+Summary:
+- Resolved all 10 findings from Agent A's implementation review:
+  1. Complete retrieval & fail-closed validation on BOTH inputs: `handler.mjs` (`fetchAllRows`) now paginates all 5 PostgREST reads with `.range()` + `{ count: 'exact' }`, rejecting `null` data, missing exact counts, truncation, count drift, duplicate PKs, and malformed rows (`HTTP 502`); `fetchCampaignRoster` now rejects changing totals across pages and fetched counts both below and above final reported totals (`inconsistent_roster_total`).
+  2. Eliminated all 3 unsafe `clear_revoke` classifications: requires positive past expiration evidence (`past` / `inferred_paid_past`); undated former patrons (`ambiguous_undated_expiration_review`), declined patrons with future uncertain billing (`ambiguous_uncertain_future_billing_review`), and unmapped tiers with zero amount (`unmapped_tier_review`) never enter `clear_revoke`.
+  3. Preserved stored paid-through metadata (`patreon_access_expires_at`, `patreon_period_ends_at`, `patreon_access_preserved_until`, `provider_valid_until`) in both `loadCompactSiteSnapshot` and the local CLI; any future stored date blocks `clear_revoke`.
+  4. Added strict CSV schema validation (10 required columns, row width, unique numeric User IDs) and explicit `evidence_grade: "provisional_csv_only"` + `provisional_notice` labeling.
+  5. Allowlisted upstream `patron_status` and `last_charge_status`, redacted non-numeric unmapped tier strings, minimized member-level billing timestamps in candidate rows, labeled output `admin_only_pseudonymized_not_anonymous`, sanitized CLI errors, and ensured CLI exits nonzero on aborted comparisons.
+  6. Removed the suspected mid-cycle downgrade (`review_only_downgrades: 1`) from actionable destructive-transition counts (`proposed_single_run_adverse: 98`, not `99`), with explicit simulation note for read-only rolling counts.
+  7. Reclassified the 17 dated canceled grants from `dated_ok` to `canceled_paid_through_dated_cutoff_unverified`.
+  8. Corrected 30-day scheduled Edge invocation share to `0.288%` (`1,440 / 500,000`; `0.488%` labeled as the illustrative +1,000 extra example) and renamed `assembled_projection_bytes` (`135,393 bytes`) with an explicit note that it is not metered DB egress.
+  9. Added full regression tests (`11/11` Node tests + `4/4` Python tests passing) covering DB truncation/null/drift/duplicates, inconsistent Patreon totals, all 3 unsafe revokes, stored paid-through conflict, Apple/gifted CSV rows, missing CSV columns, CLI nonzero exit, and report sanitization.
+  10. Restricted hosted authorization smoke checks strictly to `patreon-reconcile-readonly` (`401`/`403`/`200`); removed any instruction to probe write-capable `admin_patreon_recheck` against real subscribers.
+
+Remaining work:
+- Agent A re-review of these corrections and confirmation that the hosted read-only gate is clear.
+- Owner approval for Phase 2 hosted read-only deployment ONLY (`verify_jwt = true` for `patreon-reconcile-readonly`, live `401`/`403`/`200` checks on `patreon-reconcile-readonly` only, and ≥2 live Admin read-only sweeps). No production deployment, migration, entitlement change, or legacy sync edit performed.
+
+Verification completed:
+- `node --test tests/patreon-reconcile-readonly.test.mjs`: 10/10 passed.
+- `python -B tests/patreon-membership-audit-test.py`: 4/4 passed.
+- Reproducible dry-run CLI verified against both pre-remediation baseline (`2026-11-28T17:11:14Z`) and post-Aqua-grant (`2026-11-28T18:43:43Z`) read-only snapshots.
+
+Verification needed:
+- Hosted Edge Function runtime/Deno check, live `401`/`403`/`200` authorization smoke tests, and owner dashboard verification of Supabase billing headroom and Cloudflare free Cron Trigger slots.
+
+## 2026-11-29 01:40 Asia/Kolkata — Follow-up: Public mature-gallery storage delivery risk
+
+Status: TODO (separate follow-up investigation; intentionally out of scope for Patreon reconciler)
+
+Area:
+- reader / storage / security
+
+Files touched:
+- `PROJECT_STATE.md` only
+
+Summary:
+- `character_gallery_images` RLS (`gallery_published_subscription_read`) gates table row discovery for mature-tagged rows (`r18`, `mature`, `nsfw`, `18+`), but the underlying `characters` storage bucket is public. Sixteen published mature-tagged rows use that public route, and a credential-free `HEAD` on a known mature object returned HTTP `200` (verified in Agent A's adversarial review).
+- Membership revocation therefore hides row discovery via PostgREST, but does **not** revoke access to previously known public object URLs.
+
+Remaining work:
+- Decide whether mature gallery assets require private storage + entitlement-checked short-lived signed URLs (and retirement/migration of existing public objects), separate from the Patreon reconciliation rollout.
+
+Risks / notes:
+- Do not claim that revoking a Patreon entitlement closes already-known public `characters` bucket URLs.
+
+Verification needed:
+- Scope review with owner before designing any bucket/URL migration.
+
+## 2026-11-29 01:40 Asia/Kolkata — Follow-up: Dormant reader email queue authorization & stale-entitlement risk
+
+Status: TODO (separate follow-up investigation; do NOT activate email queue until hardened)
+
+Area:
+- database / Edge Functions / notifications
+
+Files touched:
+- `PROJECT_STATE.md` only
+
+Summary:
+- `public.reader_email_queue` currently holds **23,873** queued rows (`10,676` tiered, `1,743` failing a conservative current-rank screen; `98` of the `101` flagged lapsed Patreon accounts have post-expiry queued rows), because `enqueue_chapter_publish_notifications()` checks entitlement only at enqueue time and `supabase/functions/send-reader-email-queue/index.ts` does not recheck current entitlement or notification preferences at send time.
+- Scoped secret inventory did not show `READER_EMAIL_QUEUE_SECRET`, `RESEND_API_KEY`, or `READER_EMAIL_FROM` configured; if `READER_EMAIL_QUEUE_SECRET` is unset, `send-reader-email-queue` skips its extra header check (`if (adminSecret && ...)`).
+
+Remaining work:
+- Before ever activating or scheduling `send-reader-email-queue`: (1) enforce fail-closed worker-specific authentication, (2) recheck current entitlement and notification preferences at send time, (3) claim/lock rows atomically so concurrent invocations cannot double-send, and (4) purge/suppress stale historical queued rows. Keep operational billing/reconciler alerts completely separate from `reader_email_queue`.
+
+Risks / notes:
+- Do not invoke `send-reader-email-queue` as a test while queued backlog and missing send-time rechecks exist.
+
+Verification needed:
+- Dedicated hardening migration/Edge Function review before enabling email delivery.
+
+## 2026-11-28 — Independent review of the Patreon CSV audit
+
+Status: NEEDS REVIEW (systemic excess access independently reproduced; no production remediation authorized or performed in this review)
+
+Area: reader / database / Patreon integration.
+
+Files touched: `PROJECT_STATE.md` only.
+
+Summary: Owner-side Patreon Relationship Manager CSV has 675 rows with unique populated user IDs; matched locally to a fresh restricted, read-only site snapshot by the exact linked Patreon user ID. Of 253 CSV Active patrons on a paid tier, 245 are linked non-test/non-admin readers, 7 have no link and 1 is excluded. Of the 245, 243 had the exact expected site tier, 1 had a higher Patreon tier, 1 had no effective paid tier, and none were under-tiered while retaining some paid access. This snapshot does not prove which readers opened paid content or the exact state at the other lead's earlier timestamp.
+
+Finding: 92 former plus 7 declined members had a CSV access expiration before the export/snapshot date and effective Patreon access with no independent paid grant. One of those declined cases has conflicting local future paid-through metadata and a finite grant; 98 show a prior-day expiration without that conflict. Two additional records, one former and one declined, show a midnight expiration on the snapshot calendar day without a timezone. Including them reproduces 101; 100 grants have no expiry. Recheck the three boundary/conflict cases before acting. Separately, 27 Active/Free rows with future CSV expiration retained Patreon grants (10 without expiry); five active Patreon grants matched no CSV member. These groups are not automatically revocable based on the export alone.
+
+Historical review: The July 7 change (`e27879d`) explicitly bounded non-renewing access but retained indefinite grants for renewing membership; its preceding Patreon insert omitted `valid_until`. No evidence identifies the original reason for the incident reader's invalid refresh authorization, or the specific gateway rule behind local HTML HTTP 403. Token-loss and concurrent-refresh paths are real failure modes, not proven causes for all discrepancies.
+
+Remaining work: Reproduce a fresh report immediately before any approved remediation. Separate reader sync hardening (single-writer refresh plus early checkpoint, terminal status, safe diagnostics, verified privileged caller) from expiry-policy changes. Require healthy creator-side renewal before introducing bounded recurring leases; define evidence and grace explicitly. Stage creator-side report-only, then separately authorize restoring eligible access and retiring confirmed stale Patreon-only grants. No production writes, runtime code, authentication, or changelog changes in this review.
+
+## 2026-11-28 — Full Patreon roster audit and rollout proposal
+
+Status: BLOCKED for exact discrepancy counts until an owner-exported creator roster is available; site-side audit and plan are ready for review.
+
+Area: reader / database / Patreon integration.
+
+Files touched: `scripts/database/export-patreon-audit.py`, `scripts/database/patreon-audit-site-snapshot.sql`, `scripts/database/compare-patreon-audit.py`, `tests/patreon-membership-audit-test.py`, `docs/audits/2026-11-28-patreon-membership-reliability.md`, `PROJECT_STATE.md`.
+
+Summary: Current links, live authorization predicates, Patreon tier mappings and entitlement evidence were inspected via the restricted read-only role. Vault is installed; `pg_cron` and `pg_net` are not. The existing generic webhook does not accept native Patreon event signatures/payloads; no Patreon webhook/resync grant or revoke audit entries appeared in 90 days. The read-only Admin lookup is single-account. Production OAuth, Edge Functions, scheduler configuration, credentials and entitlements were not changed.
+
+Remaining work: Owner runs the hidden-prompt roster exporter. Compare it promptly with the site snapshot and report actual discrepancy counts, preserving unlinked and indeterminate cases separately. Review the proposed creator-based design before any production implementation.
+
+Export attempt: The first local owner run received HTTP 403; a second run with diagnostic output confirmed an HTML gateway response, not Patreon's structured API error. No roster was saved. Do not retry locally or rotate the known-working hosted creator token based on this response. Next, inspect the headers of an unfiltered local Patreon Relationship Manager CSV for stable Patreon user IDs and sufficient membership fields. Do not treat unsupported CSV fields, names, or emails as an exact identity join. If the CSV cannot support the exact audit, request separate approval for a hosted read-only roster export before deploying anything.
+
+Verification: Three offline fixture tests passed. Site snapshot returned 568 linked accounts, four active mappings and zero orphan effective Patreon grants. No complete creator roster has been obtained yet.
+
+## 2026-11-28 — Patreon entitlement reliability review
+
+Status: NEEDS REVIEW (systemic defect confirmed; exposure measured, actual mismatch count unknown)
+
+Area: reader / database / Patreon integration
+
+Files touched: `PROJECT_STATE.md` only.
+
+Summary: A verified active paid Patreon member had zero effective site access because normal verification requires the linked reader's OAuth refresh credential. The observed `invalid_grant` prevented membership lookup; the cause of the original credential invalidation is unknown. The normal path is largely reader-triggered and retries terminal Patreon refresh errors as generic unavailable failures. The hosted creator lookup verified the account independently, but is read-only. No Patreon webhook/resync audit events were found in the past 90 days and no `cron.job` relation was present; this is not proof that no external scheduler exists.
+
+Exposure: Restricted read-only production snapshot found 568 active Patreon links. Of these, 190 had no effective Patreon grant; 114 of those had no successful sync in 30 days. A separate 135 had an effective non-expiring Patreon grant with no successful sync in 30 days. These are stale/unverified groups, not counts of paying readers wrongly denied access or former readers wrongly retaining it. Individual access-token expiry is normal and does not prove refresh-token failure.
+
+Remaining work: Compare a complete creator-side campaign snapshot to effective Patreon grants in report-only mode. Define scheduled reconciliation by linked Patreon user ID, secure creator credential renewal and health alerts, and retain verified paid-through access on verification errors. Stage/test before granting, changing tiers, or revoking anything automatically. Fix ordinary sync's terminal error classification and review credential rotation: it currently persists refreshed credentials only after identity lookup, a possible failure mode but not a proven cause of this incident.
+
+Verification needed: Validate returning/renewing, canceled-but-paid-through, downgraded, declined, and expired accounts; check failed creator auth, rate-limited/partial fetches, and overlapping updates. Confirm mismatch reporting and alerts before enabling writes. This investigation made no production writes or runtime changes.
+
+## 2026-11-28 20:54 Asia/Kolkata — Creator-side Patreon lookup verified
+
+Status: DONE for the read-only pilot; access recovery and automation are separate follow-ups.
+
+Area: admin / Patreon integration
+
+Files touched: `admin.html`, `supabase/functions/sync-provider-entitlements/`, Admin/Edge tests, and project docs.
+
+Summary: The owner reported adding `PATREON_CREATOR_ACCESS_TOKEN` in Supabase. The new **Look up Patreon tier** action uses that server-only credential, not the reader's rejected authorization. It uses signed-in admin RLS to read the selected Patreon link and reports the exact campaign member's tier. No database write, reader reconnect, auto-grant, or bulk scan with writes is in scope.
+
+Pilot: At 20:50 IST, hosted function version 17 (JWT verification enabled) returned `creator_access_denied`. After the owner refreshed the creator credential, the 20:53 IST Admin result reported Resident Nemesis and active patron, matched by a successful `member_found` Edge console record. A live read-only database check confirmed the last reader sync remained unchanged and no effective entitlement was added.
+
+Remaining work: Use a time-bounded manual Resident Nemesis grant if the verified paid-through date is known. Add creator-backed entitlement reconciliation and a creator credential renewal/alert strategy only in separately approved work. The new lookup itself must stay read-only.
+
+Verification needed: Hosted non-admin denial remains untested. If a manual grant is made, verify the effective tier and a tier-eligible chapter. No grant or code change was made as part of this verification.
+
+## 2026-11-28 20:37 Asia/Kolkata — Admin Patreon recheck trial diagnosed refresh rejection
+
+Status: DONE for the diagnostic trial; reader access recovery still pending.
+
+Area: admin / database
+
+Files touched: `admin.html`, `supabase/functions/sync-provider-entitlements/`, `supabase/functions/_shared/patreon.ts`, local tests, and project docs.
+
+Summary: Reader CRM → Provider Links has an explicit, operator-confirmed **Recheck Patreon** button for active Patreon links. The Edge Function verifies admin access, audits the actor, targets the exact linked credential, and reports a safe result/stage/reference. It may rotate the saved authorization and update access; it is not a dry run. Production read-only checks verified the existing schema and the incident connection's credential links, not the new function.
+
+Trial result: The owner deployed `sync-provider-entitlements`; the read-only Management API shows version 15 active with JWT verification enabled. At 20:37 IST the owner ran the recheck once from local Admin. The request matched one audited admin attempt on the intended connection and one Edge console record: `connect_required` at `token_refresh`, which this code returns only when Patreon responds `invalid_grant` at that step. The function never reached membership lookup or access updates. The last successful sync remained August 31 and the reader still had no effective entitlement.
+
+Remaining work: Do not repeat the same check with the rejected credential. Use a separate, bounded manual Resident Nemesis grant if the paid period is still verified, and then confirm an eligible chapter opens. Restore ongoing verification either through fresh reader authorization or by implementing creator-side membership reconciliation for the already-linked account. A hosted non-admin denial test remains outstanding; the owner trial verified the authorized path only. No entitlement change was made by the trial.
+
+## 2026-11-28 20:05 Asia/Kolkata — Patreon sync failure follow-up
+
+Status: NEEDS REVIEW (support workaround available; reconnect not yet verified)
+
+Area: reader / database
+
+Files touched: `PROJECT_STATE.md` only.
+
+Summary: The reader reported that Vault shows Patreon connected without an active tier and that Check membership returns a generic sync failure. Restricted read-only queries still show the August 31 last sync and expired previous grant. The stored OAuth access token's expiry was September 28 (metadata only); other Patreon connections have synced recently. The failure is before the connection sync timestamp is updated; the evidence does not distinguish a token refresh rejection, identity request failure, or another early request failure.
+
+Log follow-up (Nov 28): Read-only Supabase Management API logs matched the reader's authenticated ID directly, without needing a timezone from the reader. On Nov 27 the sync endpoint returned 203 HTTP 200 responses and 19 HTTP 500 responses; all 19 failures matched this account. The corresponding function logs contain only worker boot/shutdown messages, and the invocation records do not contain a response body. The handler catches errors and returns them without logging the failed stage. A new read-only database query confirmed the last successful sync and ineffective entitlement are unchanged.
+
+Admin retry follow-up: The sync function accepts a targeted retry from a trusted server-side service caller, but the existing Admin UI has no such action and the scoped logs credential cannot invoke it for another reader. A restricted read-only check confirmed a refresh credential exists and the access token is expired; no token value was retrieved. This narrows the next diagnostic to the refresh path and subsequent steps but does not prove the refresh was rejected. Prefer an owner-authorized, admin-checked server-side retry with sanitized failure details over asking the reader to retry again.
+
+Remaining work: Owner can bridge verified paid access through Admin > Access Tools > Manual Grant for the matched profile, with Resident Nemesis and a bounded expiry; do not extend or overwrite the existing Patreon row. Use Vault > Find the right account > Reconnect Patreon to try fresh authorization. For an owner-approved code follow-up, log sanitized stage/error codes for sync failures and show Reconnect for positively identified invalid or revoked refresh credentials; preserve retry on transient failures. Never log tokens or raw provider responses. Keep credentials and reader identifiers out of repository notes.
+
+Verification needed: Confirm that a tier-eligible chapter opens after any manual grant. Separately confirm fresh OAuth, a recent Patreon sync and an effective Patreon entitlement before considering verification restored. No production write, grant, or deployment performed in this check.
+
+## 2026-11-26 20:45 Asia/Kolkata — Returning Patreon member access check
+
+Status: NEEDS REVIEW (waiting for member-side verification)
+
+Area: reader / database
+
+Files touched: `PROJECT_STATE.md` only.
+
+Summary: The Patreon dashboard shows a Nov 25 Resident Nemesis renewal. A restricted, read-only production lookup matched the existing connection by Patreon display name and corroborating August payment history. Evil Archive last synced that connection Aug 31; its old Resident Nemesis entitlement still has status `active` but ended Oct 1 and is no longer effective. The Resident Nemesis mapping and site tier are enabled. No production writes or access grants were made.
+
+Remaining work: Have the reader sign in to the original Evil Archive account, open Vault, and check membership or reconnect with the paying Patreon account if prompted. If it still fails, obtain the exact Vault message and retry time privately. The database shows no completed sync since August for that connection; it does not establish why the latest attempt did not complete.
+
+Verification needed: Confirm a new successful sync and an effective Resident Nemesis entitlement, then have the reader open a chapter permitted by that tier.
 
 ## 2026-11-24 17:07 Asia/Kolkata ? Media-first Studio awaits staging acceptance
 

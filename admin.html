@@ -1230,7 +1230,8 @@
             writerPanel: AppStorage.getItem('ea-admin-last-writer-panel') || 'write',
             writerSidebarCollapsed: AppStorage.getItem('ea-admin-writer-sidebar-collapsed') === 'true',
             readerSearch: '',
-            readerCrmTab: 'readers'
+            readerCrmTab: 'readers',
+            patreonRechecksPending: new Set()
         };
 
         const State = new Proxy(_State, {
@@ -2481,11 +2482,12 @@
                 if (error) throw error;
                 return data;
             },
-            getEntitlements: async () => {
-                const { data, error } = await supabaseClient
+            getEntitlements: async (readerId = '') => {
+                let query = supabaseClient
                     .from('user_entitlements')
-                    .select('*, profiles(id, username, display_name), reader_access_tiers(name, slug, tier_rank)')
-                    .order('created_at', { ascending: false });
+                    .select('*, profiles(id, username, display_name), reader_access_tiers(name, slug, tier_rank)');
+                if (/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(readerId)) query = query.eq('user_id', readerId);
+                const { data, error } = await query.order('created_at', { ascending: false });
                 if (error) throw error;
                 return data || [];
             },
@@ -2666,8 +2668,10 @@
                 if (error) throw error;
                 return data || [];
             },
-            getProviderConnections: async () => {
-                const { data, error } = await supabaseClient.from('provider_connections').select('*, profiles(display_name, username)').order('updated_at', { ascending: false }).limit(100);
+            getProviderConnections: async (readerId = '') => {
+                let query = supabaseClient.from('provider_connections').select('*, profiles(display_name, username)');
+                if (/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(readerId)) query = query.eq('user_id', readerId);
+                const { data, error } = await query.order('updated_at', { ascending: false }).limit(100);
                 if (error) throw error;
                 return data || [];
             },
@@ -3274,6 +3278,95 @@
                     Views.render('access');
                 } catch (err) { UI.showToast(err.message, 'error'); }
                 finally { UI.hideLoading(); }
+            },
+
+            lookupPatreonTier: async (button) => {
+                const connectionId = button?.dataset.connectionId;
+                if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(connectionId || '') || State.patreonRechecksPending.has(connectionId)) return;
+                const output = button.parentElement?.querySelector('output');
+                const report = (message, type) => {
+                    if (output) output.textContent = message;
+                    UI.showToast(message, type);
+                };
+                State.patreonRechecksPending.add(connectionId);
+                button.disabled = true;
+                button.textContent = 'Looking up…';
+                if (output) output.textContent = '';
+                try {
+                    const { data, error } = await supabaseClient.functions.invoke('sync-provider-entitlements', {
+                        body: { provider: 'admin_patreon_creator_lookup', admin_creator_lookup_connection_id: connectionId },
+                        timeout: 30000
+                    });
+                    const result = error ? await error.context?.clone?.().json().catch(() => null) : data;
+                    const reference = /^[0-9a-f-]{36}$/i.test(result?.request_id || '') ? ` Reference: ${result.request_id}.` : '';
+                    if (!error && result?.status === 'member_found' && Array.isArray(result.tiers)) {
+                        const names = result.tiers.map(tier => tier.title || `Tier #${tier.id}`).join(', ');
+                        const labels = new Map([['active_patron', 'Active patron'], ['declined_patron', 'Payment declined'], ['former_patron', 'Former patron']]);
+                        const status = labels.get(result.patron_status) || 'No paid patron status reported';
+                        report(`Patreon reports: ${names || 'no currently entitled tier'}. ${status}. No access changed.` + reference, 'success');
+                        return;
+                    }
+                    const messages = new Map([
+                        ['member_not_found', 'Patreon did not list this linked account in the campaign. This lookup does not change access.'],
+                        ['creator_not_configured', 'The creator token or campaign ID is not configured in Supabase.'],
+                        ['creator_access_denied', 'Patreon rejected the creator token or denied access to this campaign.'],
+                        ['patreon_unavailable', 'Patreon did not return membership data.'],
+                        ['lookup_incomplete', 'Patreon’s response could not verify this membership. No access changed.'],
+                        ['connection_not_found', 'This active Patreon connection was not found. Refresh the CRM.'],
+                        ['unauthorized', 'An active admin session is required.'],
+                        ['forbidden', 'An active admin session is required.'],
+                    ]);
+                    report((messages.get(result?.status) || 'The creator lookup could not be verified. Check the Edge Function deployment or logs.') + reference, error ? 'error' : 'info');
+                } catch {
+                    report('The creator lookup could not be verified. No access changed.', 'error');
+                } finally {
+                    State.patreonRechecksPending.delete(connectionId);
+                    button.textContent = 'Look up Patreon tier';
+                    button.disabled = false;
+                }
+            },
+
+            recheckPatreon: async (button) => {
+                const connectionId = button?.dataset.connectionId;
+                if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(connectionId || '') || State.patreonRechecksPending.has(connectionId)) return;
+                const output = button.parentElement?.querySelector('output');
+                const report = (message, type) => {
+                    if (output) output.textContent = message;
+                    UI.showToast(message, type);
+                };
+                State.patreonRechecksPending.add(connectionId);
+                button.disabled = true;
+                try {
+                    const account = button.dataset.accountLabel || 'this linked account';
+                    if (!window.confirm(`Recheck Patreon for ${account}? If Patreon responds, this may update this reader’s Patreon access.`)) return;
+                    button.textContent = 'Checking…';
+                    if (output) output.textContent = '';
+                    const { data, error } = await supabaseClient.functions.invoke('sync-provider-entitlements', {
+                        body: { provider: 'admin_patreon_recheck', admin_recheck_connection_id: connectionId },
+                        timeout: 30000
+                    });
+                    const result = error ? await error.context?.clone?.().json().catch(() => null) : data;
+                    const reference = /^[0-9a-f-]{36}$/i.test(result?.request_id || '') ? ` Reference: ${result.request_id}.` : '';
+                    const stages = new Map([
+                        ['authorization', 'admin authorization'], ['load_connection', 'connection lookup'],
+                        ['load_credentials', 'credential lookup'], ['audit', 'recording the admin action'],
+                        ['token_refresh', 'token refresh'], ['save_credentials', 'saving refreshed authorization'],
+                        ['membership_lookup', 'membership lookup'], ['save_access', 'saving access']
+                    ]);
+                    if (!error && result?.status === 'matched_tier') report('Patreon reported a mapped tier. Access sync completed; refresh the CRM to review the grant.' + reference, 'success');
+                    else if (!error && result?.status === 'no_matching_tier') report('Check completed. No current Patreon tier matched a site access tier.' + reference, 'info');
+                    else if (result?.status === 'connect_required') report((result.stage === 'token_refresh' ? 'Patreon rejected the saved authorization.' : 'No saved authorization matches this connection.') + reference, 'error');
+                    else if (result?.status === 'connection_not_found') report('This active Patreon connection was not found. Refresh the CRM before trying again.' + reference, 'error');
+                    else if (result?.status === 'forbidden' || result?.status === 'unauthorized') report('An active admin session is required.' + reference, 'error');
+                    else if (result?.status === 'failed' && stages.has(result.stage)) report(`Patreon recheck failed during ${stages.get(result.stage)}.` + reference, 'error');
+                    else report('Patreon recheck could not be confirmed. Check the CRM and Edge Function logs before retrying.', 'error');
+                } catch {
+                    report('Patreon recheck could not be confirmed. Check the CRM and Edge Function logs before retrying.', 'error');
+                } finally {
+                    State.patreonRechecksPending.delete(connectionId);
+                    button.textContent = 'Recheck Patreon';
+                    button.disabled = false;
+                }
             },
 
             revokeEntitlement: async (id) => {
@@ -5565,9 +5658,9 @@
         };
 
         Views.readers = async (container) => {
-            const [profiles, entitlements, connections, redemptions, audit] = await Promise.all([DB.getReaderProfiles(), DB.getEntitlements().catch(()=>[]), DB.getProviderConnections().catch(()=>[]), DB.getAccessRedemptions().catch(()=>[]), DB.getEntitlementAuditLog().catch(()=>[])]);
-            const readers = profiles.filter(p => p.role !== 'admin');
             const query = (State.readerSearch || '').toLowerCase().trim();
+            const [profiles, entitlements, connections, redemptions, audit] = await Promise.all([DB.getReaderProfiles(), DB.getEntitlements(query).catch(()=>[]), DB.getProviderConnections(query).catch(()=>[]), DB.getAccessRedemptions().catch(()=>[]), DB.getEntitlementAuditLog().catch(()=>[])]);
+            const readers = profiles.filter(p => p.role !== 'admin');
             const activeTab = ['readers', 'providers', 'redemptions', 'audit'].includes(State.readerCrmTab) ? State.readerCrmTab : 'readers';
             State.readerCrmTab = activeTab;
             const matchesReaderQuery = (id, extra = []) => {
@@ -5595,7 +5688,7 @@
             const readersPanel = `
                 <div class="glass-card"><div class="card-header"><h3 class="card-title">Reader Profiles</h3><span class="admin-pill">${filteredReaders.length} shown</span></div><p class="crm-panel-note">Search narrows profiles and related grant rows without forcing every CRM table onto the page at once.</p>${tableShell(`<table class="data-table"><thead><tr><th>Name</th><th>Username</th><th>User ID</th><th>Joined</th><th>Actions</th></tr></thead><tbody>${filteredReaders.map(p=>`<tr id="reader-${p.id}"><td><strong>${Utils.escapeHtml(p.display_name || p.id)}</strong></td><td>${Utils.escapeHtml(p.username || '-')}</td><td><code>${Utils.escapeHtml(p.id)}</code></td><td>${Utils.formatRelativeDate(p.created_at)}</td><td><button class="btn btn-secondary btn-sm" onclick="State.readerSearch='${p.id}'; State.readerCrmTab='readers'; Views.render('readers')"><i class="fas fa-filter"></i> Focus</button></td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:#666">No matching reader profiles.</td></tr>'}</tbody></table>`)}</div>
                 <div class="glass-card"><div class="card-header"><h3 class="card-title">Entitlements / Grants</h3><button class="btn btn-primary btn-sm" onclick="Forms.manualGrantForm()"><i class="fas fa-user-check"></i> Manual Grant</button></div>${tableShell(`<table class="data-table"><thead><tr><th>Reader</th><th>Tier</th><th>Source</th><th>Status</th><th>Valid Until</th><th>Actions</th></tr></thead><tbody>${filteredEntitlements.map(e=>`<tr><td><a href="#reader-${e.user_id}" onclick="State.readerSearch='${e.user_id}'; State.readerCrmTab='readers'; Views.render('readers')" style="color:var(--accent-color)">${Utils.escapeHtml(e.profiles?.display_name || e.profiles?.username || profileLabel(e.user_id))}</a></td><td>${Utils.escapeHtml(e.reader_access_tiers?.name || 'Unknown tier')}</td><td>${Utils.escapeHtml(e.provider || e.source || 'manual')}</td><td><span class="status-badge ${e.status === 'active' ? 'status-published' : 'status-draft'}">${Utils.escapeHtml(e.status || 'active')}</span></td><td>${Utils.formatRelativeDate(e.valid_until)}</td><td>${e.status === 'active' ? `<button class="btn btn-danger btn-sm" onclick="Forms.revokeEntitlement('${e.id}')"><i class="fas fa-user-slash"></i> Revoke</button>` : '-'}</td></tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:#666">No entitlements found.</td></tr>'}</tbody></table>`)}</div>`;
-            const providersPanel = `<div class="glass-card"><div class="card-header"><h3 class="card-title">Provider Connections</h3><span class="admin-pill">${filteredConnections.length} shown</span></div><p class="crm-panel-note">External account links, sync status, and provider account labels.</p>${tableShell(`<table class="data-table"><thead><tr><th>Reader</th><th>Provider</th><th>Account</th><th>Status</th><th>Synced</th></tr></thead><tbody>${filteredConnections.map(c=>`<tr><td><a href="#reader-${c.user_id}" onclick="State.readerSearch='${c.user_id}'; State.readerCrmTab='readers'; Views.render('readers')" style="color:var(--accent-color)">${Utils.escapeHtml(c.profiles?.display_name || profileLabel(c.user_id))}</a></td><td>${Utils.escapeHtml(c.provider)}</td><td>${Utils.escapeHtml(c.provider_account_label || c.provider_user_id || '-')}</td><td>${Utils.escapeHtml(c.status)}</td><td>${Utils.formatRelativeDate(c.last_synced_at || c.updated_at)}</td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:#666">No provider connections.</td></tr>'}</tbody></table>`)}</div>`;
+            const providersPanel = `<div class="glass-card"><div class="card-header"><h3 class="card-title">Provider Connections</h3><span class="admin-pill">${filteredConnections.length} shown</span></div><p class="crm-panel-note">External account links, sync status, and provider account labels.</p>${tableShell(`<table class="data-table"><thead><tr><th>Reader</th><th>Provider</th><th>Account</th><th>Status</th><th>Synced</th><th>Actions</th></tr></thead><tbody>${filteredConnections.map(c=>`<tr><td><a href="#reader-${c.user_id}" onclick="State.readerSearch='${c.user_id}'; State.readerCrmTab='readers'; Views.render('readers')" style="color:var(--accent-color)">${Utils.escapeHtml(c.profiles?.display_name || profileLabel(c.user_id))}</a></td><td>${Utils.escapeHtml(c.provider)}</td><td>${Utils.escapeHtml(c.provider_account_label || c.provider_user_id || '-')}</td><td>${Utils.escapeHtml(c.status)}</td><td>${Utils.formatRelativeDate(c.last_synced_at || c.updated_at)}</td><td>${c.provider === 'patreon' && c.status === 'active' ? `<button type="button" class="btn btn-secondary btn-sm" data-connection-id="${Utils.escapeAttr(c.id)}" data-account-label="${Utils.escapeAttr(c.provider_account_label || c.provider_user_id || '')}" onclick="Forms.recheckPatreon(this)">Recheck Patreon</button> <button type="button" class="btn btn-secondary btn-sm" data-connection-id="${Utils.escapeAttr(c.id)}" onclick="Forms.lookupPatreonTier(this)">Look up Patreon tier</button><output class="crm-panel-note" aria-live="polite" style="display:block"></output>` : '—'}</td></tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:#666">No provider connections.</td></tr>'}</tbody></table>`)}</div>`;
             const redemptionsPanel = `<div class="glass-card"><div class="card-header"><h3 class="card-title">Access Key Redemptions</h3><span class="admin-pill">${filteredRedemptions.length} shown</span></div><p class="crm-panel-note">Recent key claims and the entitlement IDs they created.</p>${tableShell(`<table class="data-table"><thead><tr><th>When</th><th>Reader</th><th>Key</th><th>Campaign</th><th>Entitlement</th></tr></thead><tbody>${filteredRedemptions.map(r=>`<tr><td>${Utils.formatRelativeDate(r.redeemed_at)}</td><td><a href="#reader-${r.user_id}" onclick="State.readerSearch='${r.user_id}'; State.readerCrmTab='readers'; Views.render('readers')" style="color:var(--accent-color)">${Utils.escapeHtml(profileLabel(r.user_id))}</a></td><td><code>${Utils.escapeHtml(r.access_keys?.key_prefix || r.key_id || '-')}</code></td><td>${Utils.escapeHtml(r.access_keys?.campaign || r.access_keys?.label || '-')}</td><td><code>${Utils.escapeHtml(r.entitlement_id || '-')}</code></td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:#666">No key redemptions.</td></tr>'}</tbody></table>`)}</div>`;
             const auditPanel = `<div class="glass-card"><div class="card-header"><h3 class="card-title">Entitlement Audit Log</h3><span class="admin-pill">${filteredAudit.length} shown</span></div><p class="crm-panel-note">Entitlement mutations and provider/key details. Long JSON details wrap inside the scroll-safe table.</p>${tableShell(`<table class="data-table"><thead><tr><th>When</th><th>User</th><th>Action</th><th>Source</th><th>Details</th></tr></thead><tbody>${filteredAudit.map(a=>`<tr><td>${Utils.formatRelativeDate(a.created_at)}</td><td><a href="#reader-${a.user_id}" onclick="State.readerSearch='${a.user_id || ''}'; State.readerCrmTab='readers'; Views.render('readers')" style="color:var(--accent-color)">${Utils.escapeHtml(profileLabel(a.user_id))}</a></td><td>${Utils.escapeHtml(a.action)}</td><td>${Utils.escapeHtml(a.provider || a.source || '-')}</td><td><code>${Utils.escapeHtml(JSON.stringify(a.details || {}))}</code></td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:#666">No audit events.</td></tr>'}</tbody></table>`)}</div>`;
             const panels = { readers: readersPanel, providers: providersPanel, redemptions: redemptionsPanel, audit: auditPanel };

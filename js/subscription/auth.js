@@ -360,6 +360,10 @@ async function initAuth(){
     authState.anonymousUser = isAnonymousSession(initRawUser) ? initRawUser : null;
     authState.user = isAnonymousSession(initRawUser) ? null : initRawUser;
     if (typeof switchReaderAccount === "function") switchReaderAccount(authState.user?.id);
+    // Only a completed sign-in callback should open access choices on startup.
+    // Restored sessions, provider handoffs and recovery have their own flow.
+    authState.accessWelcomeUserId = callbackSession && authState.user && !authState.passwordRecovery &&
+      !patreonCallback && !boostyCallback && !store.pendingAuthAction ? authState.user.id : null;
     if (!authState.user) authState.passwordRecovery = false;
     store.email = authState.user?.email || "";
     await refreshReaderAccountState();
@@ -408,6 +412,7 @@ async function initAuth(){
       authState.user = effectiveUser;
       if (typeof switchReaderAccount === "function") switchReaderAccount(authState.user?.id);
       if (previousUserId !== authState.user?.id) {
+        authState.accessWelcomeUserId = null;
         authState.profile = null;
         authState.entitlements = [];
         authState.providerConnections = [];
