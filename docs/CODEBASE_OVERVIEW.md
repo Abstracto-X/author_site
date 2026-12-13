@@ -1,5 +1,9 @@
 # Codebase Overview
 
+## Writer access management (2026-12-13, pending owner SQL rollout)
+
+Writer → Access & publishing manages the current story's Webnovel cutoff, bulk changes for selected published chapters, site-wide lifetime codes and the existing fixed reader test account. Writer shows the effective audience in the chapter index and clipboard. The reader uses the Supabase catalog and chapter RPC for authorization. A mature chapter within a positive cutoff requires rank 5 or higher. Above it a qualifying paid assignment is required. Mature gallery access remains paid-only for readers. See DATABASE_CONTEXT.md for deployment order.
+
 ## 2026-11-09 — Bounded multi-site pilot
 
 Boosty connection/recovery support copy now uses current runtime SITE_NAME with neutral missing-name fallback and sink-appropriate escaping. Existing identity-loading precedence is otherwise unchanged. js/subscription/site-settings.js introduces window.SiteSettings.resolve(deployment, profiles), a standalone allowlisted repository-settings resolver with explicit HTTPS Supabase pairing and neutral failures. It is deliberately NOT referenced by any entrypoint yet; current CONFIG/DB settings still drive the applications. See docs/audits/2026-11-09-delegation-pilot.md for scope and verification; the full multi-site plan remains unfinished.

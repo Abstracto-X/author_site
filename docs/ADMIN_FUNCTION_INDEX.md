@@ -4,6 +4,9 @@ Generated from the current codebase. One-line descriptions are intentionally con
 
 ## `admin.html`
 
+- **Webnovel mature threshold & hosted NSFW toggles (2026-12-13):** `Forms.storyForm()` / `Forms.saveStory()` expose `stories.mature_code_max_chapter`. `Forms.quickToggleChapterNsfw(id, nextIsNsfw)` and `Forms.quickClearChapterTier(id)` provide one-click chapter-list `NSFW` toggling and tier-clearing in both the chapters table and embedded Writer sidebar. Legacy `if (isNsfw && !externalUrl)` validation was removed from `Forms.saveChapter()` and `Forms.saveInlineChapter()`. `DB.saveChapter()` recalculates word counts only on writes containing content. Mature chapters no longer auto-generate public previews. The pass is excluded from provider, chapter and rolling tier choices.
+- In `writer.html`, `AccessPanel.open()` loads the current story and site-wide pass codes. `step()` and `save()` use `DB.updateStoryMatureThreshold()`. `bulk()` updates selected published rows under the save lock. `keys()`, `generate()`, `copy()` and `revoke()` handle code management. `wordCode()` generates two words totaling 6–10 letters. Writer retries duplicate hashes up to four times. `TestAccount.open()` includes the pass. `App.quickToggleChapterNsfw()` edits one row. `writerAudience()` drives index labels, warnings and `chapterAccessListEntries()`, which refuses to announce unavailable chapters.
+
 | Line | Function | Purpose |
 |---:|---|---|
 | n/a | `Utils.htmlToPlainText(html)` | Extracts text for editor word counts and previews. |

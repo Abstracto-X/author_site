@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-13 22:02 Asia/Kolkata - Short Webnovel codes
+
+- Writer generates two-word codes of 6–10 letters and retries duplicate hashes. The reader accepts spaces and mixed case. Existing codes remain valid. During rollout the reader retains authorized links for legacy external chapters and Admin omits unsupported cutoff writes.
+- Files changed include `writer.html`, `admin.html`, `js/subscription/{backend,events,sheets,views/story-reader}.js`, `tests/writer-mature-access.test.js`, `tests/webnovel-mature-threshold-postgres.test.mjs`, both function indexes and `PROJECT_STATE.md`.
+
+## 2026-12-13 21:49 Asia/Kolkata - Writer mature access management and reader gating
+
+Area: Writer, Admin, reader, pending Supabase deployment
+
+- Added Writer's Access & publishing panel for story cutoff changes, lifetime pass generation, counts and revocation, bulk NSFW changes, and test-account selection. The index and copied announcements use effective access. Admin partial saves preserve word counts.
+- Suppressed mature previews and legacy links, restricted above-cutoff access to paid tiers, fixed gallery eligibility and guest redemption continuity, and staged conversion of paid chapters below 91. Neither SQL file has been deployed here.
+- Files changed: `writer.html`, `admin.html`, `js/subscription/{auth,backend,events,membership-journey,sheets,utils}.js`, `js/subscription/views/{home-library,media-stream,story-reader}.js`, `supabase/migrations/20261213211500_webnovel_mature_threshold_access_code.sql`, `supabase/migrations/20261213214000_webnovel_convert_before_91.sql`, `tests/{writer-access-list,writer-mature-access,reader-redesign}.test.js`, `tests/webnovel-mature-threshold-postgres.test.mjs`, `docs/{CODEBASE_OVERVIEW,ADMIN_FUNCTION_INDEX,SUBSCRIPTION_FUNCTION_INDEX,DATABASE_CONTEXT}.md`, `PROJECT_STATE.md`.
+
 ## 2026-11-25 05:37 Asia/Kolkata — Group Writer "Copy access list" output by tier
 
 Area: writer

@@ -205,20 +205,28 @@ function sheetUpdatePassword(){
 }
 function sheetLock(chId){
   const f=byId(chId); if(!f) return "<p>Not found.</p>"; const {ch,story}=f; const r=chapterResolved(ch);
+  const isMatureCodeGate = ch.access_state_backend === "locked_mature_code";
+  if (ch.is_nsfw && !ch.required_tier_id && !isMatureCodeGate && !isReadable(r)) {
+    return `<div class="locked-fallback"><h2>${esc(ch.title)}</h2><p class="muted">${esc(reasonFor(ch,r))}</p>
+      <button class="btn ghost" data-act="close-sheet">Close</button></div>`;
+  }
   return `<button type="button" class="close-x" data-act="close-sheet" aria-label="Close">${I.x}</button>
-  <div style="display:flex;gap:12px;align-items:center;margin-bottom:6px"><span class="ax ${accessTag(r)[0]}" style="font-size:1.5rem"><span class="ic" style="width:28px;height:28px">${accessTag(r)[2]}</span></span><div><h2>${ch.title}</h2><div class="sheet-sub" style="margin:0">${story.title} · Chapter ${ch.n}</div></div></div>
+  <div style="display:flex;gap:12px;align-items:center;margin-bottom:6px"><span class="ax ${accessTag(r)[0]}" style="font-size:1.5rem"><span class="ic" style="width:28px;height:28px">${isMatureCodeGate?I.key:accessTag(r)[2]}</span></span><div><h2>${ch.title}</h2><div class="sheet-sub" style="margin:0">${story.title} · Chapter ${ch.n}</div></div></div>
   <div class="card" style="margin-bottom:14px"><p class="muted" style="font-size:.86rem;margin:0">${reasonFor(ch,r)}</p></div>
   <div class="col-flex" style="gap:9px">
     ${ch.state==='preview'?`<button class="btn story block" data-preview="${ch.id}" data-act="close-sheet">${I.eye}Read the preview</button>`:""}
-    ${r.state==='expired'?`<button class="btn story block" data-act="open-membership">${I.sync}Renew membership access</button>`:`<button class="btn ${ch.state==='preview'?'ghost':'story'} block" data-act="open-membership">${I.vault}Unlock this chapter</button>`}
-    <button class="btn ghost block" data-sheet="redeem">${I.key}Redeem an access key</button>
+    ${isMatureCodeGate
+      ? `<button class="btn story block" data-act="open-membership">${I.vault}Subscribe</button>
+         <button class="btn ghost block" data-act="redeem-access-code" data-chapter-id="${esc(ch.id)}">${I.key}Redeem Access Code</button>`
+      : `${r.state==='expired'?`<button class="btn story block" data-act="open-membership">${I.sync}Renew membership access</button>`:`<button class="btn ${ch.state==='preview'?'ghost':'story'} block" data-act="open-membership">${I.vault}Unlock this chapter</button>`}
+         <button class="btn ghost block" data-sheet="redeem">${I.key}Redeem an access key</button>`}
     <a class="btn ghost block" data-nav="/benefits">${I.spark}See what access unlocks</a>
     <a class="btn ghost block" data-nav="/support/check-access">${I.shield}Why is this locked?</a>
   </div>`;
 }
 function sheetRedeem(){
   return `<button type="button" class="close-x" data-act="close-sheet" aria-label="Close">${I.x}</button><h2>Redeem an access key</h2><p class="sheet-sub">Keys unlock beta, reviewer, gift &amp; campaign content. Access binds to your account.</p>
-  <form data-redeem-form><div class="col-flex"><input id="key-input-sheet" class="pill-input" name="key" style="text-align:left;letter-spacing:.1em" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off"><div id="key-error" class="faint" style="font-size:.76rem;min-height:1em"></div><button class="btn story block" type="submit">${I.key}Redeem key</button></div></form>`;
+  <form data-redeem-form><div class="col-flex"><input id="key-input-sheet" class="pill-input" name="key" style="text-align:left;letter-spacing:.1em" placeholder="Enter your code, e.g. BlueMoon" autocomplete="off"><div id="key-error" class="faint" style="font-size:.76rem;min-height:1em"></div><button class="btn story block" type="submit">${I.key}Redeem key</button></div></form>`;
 }
 function sheetConnectPatreon(){
   return `<button type="button" class="close-x" data-act="close-sheet" aria-label="Close">${I.x}</button><h2>Activate with Patreon</h2><p class="sheet-sub">Patreon verifies membership; your reader account keeps access, keys, progress, and provider links together.</p>

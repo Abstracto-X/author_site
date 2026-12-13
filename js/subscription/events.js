@@ -15,7 +15,11 @@ async function setReaction(chId,k){
 function toggleBookmark(){ const f=currentChapter; if(!f) return; const id=f.ch.id; const i=store.bookmarks.findIndex(b=>b.chapterId===id); if(i>=0){ store.bookmarks.splice(i,1); toast("Bookmark removed"); } else { store.bookmarks.unshift({chapterId:id, storyId:f.story.id, label:"A passage in "+f.ch.title, when:"just now"}); toast("Bookmarked", f.ch.title, {icon:'bookmarkFill'}); } saveStore(); updateReaderBar(); }
 function toggleMarkRead(){ const f=currentChapter; if(!f) return; const id=f.ch.id; store.readMarked[id]=!store.readMarked[id]; saveStore(); if(store.readMarked[id]){ const exists=store.history.find(h=>h.chapterId===id&&h.kind==='completed'); if(!exists) store.history.unshift({chapterId:id, storyId:f.story.id, title:f.ch.title, when:"just now", kind:"completed"}); saveStore(); toast("Marked as read"); } updateReaderBar(); }
 function saveQuote(){ const sel=window.getSelection(); const text=sel?sel.toString().trim():""; if(text.length<4){ toast("Select some text first","Highlight a line in the chapter, then save.",{kind:"bad",icon:"quote",ms:3000}); return; } const f=currentChapter; store.quotes.unshift({id:"q"+now(), chapterId:f.ch.id, story:f.story.id, text, when:"just now"}); saveStore(); sel.removeAllRanges(); toast("Quote saved", text.slice(0,50)+(text.length>50?"…":""), {icon:"quoteFill" in I?"quote":"quote"}); }
-function rememberReturn(){ if(currentChapter) store.pendingReturn=currentChapter.ch.id; saveStore(); }
+function rememberReturn(chapterId){
+  const targetId = chapterId || currentChapter?.ch?.id || "";
+  if(targetId) store.pendingReturn = targetId;
+  saveStore();
+}
 let chapterAccessAttempt = 0;
 async function openChapterAccess(chapterId){
   const attempt = ++chapterAccessAttempt;
@@ -38,7 +42,7 @@ async function openChapterAccess(chapterId){
   if (checkingSheet && currentSheet !== checkingSheet) return;
   const current = byId(chapterId);
   if (current && isReadable(chapterResolved(current.ch))) { closeSheet(); nav("/read/" + chapterId); return; }
-  rememberReturn();
+  rememberReturn(chapterId);
   openSheet(() => sheetLock(chapterId));
 }
 async function repairReaderAssets(){
@@ -106,9 +110,23 @@ async function connectBoostyDiscordGo(){
     render();
   }
 }
+// One tab, one guest sign-in, and no plaintext keys in storage.
+function resumeChapterRedemption(){
+  if (!authState.user || authState.passwordRecovery || !accessKeysEnabled()) return;
+  let request;
+  try {
+    const key = "redeem-chapter:" + CONFIG.siteKey;
+    request = JSON.parse(sessionStorage.getItem(key));
+    if (request?.id && Date.now() <= request.until && !byId(request.id)) return;
+    sessionStorage.removeItem(key);
+  } catch { return; }
+  if (!request?.id || Date.now() > request.until || !byId(request.id)) return;
+  rememberReturn(request.id);
+  openSheet(sheetRedeem);
+}
 async function redeemKey(code){
   if (!accessKeysEnabled()) return false;
-  code=(code||"").trim().toUpperCase();
+  code=(code||"").replace(/\s+/g,"").toUpperCase();
   const err=document.getElementById("key-error");
   if(!code){ if(err)err.textContent=""; return false; }
   if(!authState.user){ if(err){err.style.color="var(--bad)";err.textContent="Sign in before redeeming a key.";} openMembershipJourney(); return false; }
@@ -119,8 +137,19 @@ async function redeemKey(code){
       const { error } = await client.rpc("redeem_access_key", { submitted_code: code });
       if (error) throw error;
       await refreshEntitlements();
+      if (typeof refreshBackendChapterAccess === "function") {
+        await refreshBackendChapterAccess().catch(err => console.warn("Chapter access refresh after key redeem skipped", err));
+      }
       closeSheet();
       toast("Access key redeemed", "Your reading access has been updated.", {icon:"key", ms:5500});
+      const returnChapterId = store.pendingReturn || (route.name === "read" ? route.params?.id : "");
+      if (returnChapterId && byId(returnChapterId) && isReadable(chapterResolved(byId(returnChapterId).ch))) {
+        store.pendingReturn = "";
+        saveStore();
+        if (route.name === "read" && route.params?.id === returnChapterId) render();
+        else nav("/read/" + returnChapterId);
+        return true;
+      }
       render();
       openMembershipJourney();
       return true;
@@ -494,7 +523,8 @@ function delegate(){
         }
         if (signupData?.session) await refreshReaderAccountState();
         if (inMembershipJourney) refreshMembershipJourney();
-        else closeSheet();
+        else if (currentSheet?.builder !== sheetRedeem) closeSheet();
+        resumeChapterRedemption();
         toast(f.dataset.authForm==="signup"?"Account created":"Signed in", "Your reader account is ready.", {icon:"checkCirc", ms:4500});
         render();
       } catch (err) {
@@ -546,6 +576,19 @@ function handleAct(act, el){
       break;
     }
     case "open-membership": openMembershipJourney(); break;
+    case "redeem-access-code": {
+      rememberReturn(el.dataset.chapterId || "");
+      if (!authState.user) {
+        try {
+          sessionStorage.setItem("redeem-chapter:" + CONFIG.siteKey, JSON.stringify({id:el.dataset.chapterId, until:Date.now()+600000}));
+        } catch {}
+        toast("Sign in required", "Sign in first to redeem your access code.", {icon:"key", ms:4500});
+        openMembershipJourney();
+      } else {
+        openSheet(sheetRedeem);
+      }
+      break;
+    }
     case "membership-email-mode": membershipEmailMode = el.dataset.mode === "signup" ? "signup" : "signin"; refreshMembershipJourney(); break;
     case "membership-google": store.membershipJourneyPending=true; saveStore(); signInWithGoogle().catch(err=>{store.membershipJourneyPending=false;saveStore();toast("Google sign-in failed",err.message||"Please try again.",{icon:"alert",kind:"bad"});}); break;
     case "membership-patreon": connectPatreonGo(); break;

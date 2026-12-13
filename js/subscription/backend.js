@@ -75,6 +75,7 @@ function normalizeBackendStory(row, index){
   return {
     id: row.id,
     slug: row.slug || row.id,
+    mature_code_max_chapter: row.mature_code_max_chapter == null ? null : Number(row.mature_code_max_chapter),
     title: row.title || "Untitled story",
     author: row.author || row.author_name || SITE_NAME,
     tagline: row.short_description || row.tagline || row.subtitle || "Open the member chapter shelf.",
@@ -99,6 +100,7 @@ function normalizeBackendStory(row, index){
 function backendStateToAether(row){
   if (row.can_read && row.access_state !== "free") return "unlocked";
   if (row.access_state === "free") return "free";
+  if (row.is_nsfw || row.access_state === "locked_mature_code") return "locked";
   if (row.access_state === "early_access") return row.preview_text ? "preview" : "early";
   if (row.access_state === "key_locked") return "key";
   if (row.preview_text) return "preview";
@@ -177,7 +179,7 @@ function textToBlocks(value){
 }
 function normalizeBackendChapter(row, story){
   const state = backendStateToAether(row);
-  const preview = row.preview_text ? textToBlocks(row.preview_text) : [];
+  const preview = !row.is_nsfw && row.preview_text ? textToBlocks(row.preview_text) : [];
   const wordCount = Number(row.word_count || row.words || 0);
   return {
     id: row.id,
@@ -193,11 +195,13 @@ function normalizeBackendChapter(row, story){
     publicDate: row.public_release_at || row.public_release_date || "",
     readTime: estimateReadTime(row),
     wordCount,
-    excerpt: row.preview_text || "",
+    excerpt: row.is_nsfw ? "" : row.preview_text || "",
     preview,
     content: null,
     feed_images: [],
     is_nsfw: !!row.is_nsfw,
+    maturePassWindow: !!row.is_nsfw && (row.access_state === "locked_mature_code" ||
+      (row.can_read && story.mature_code_max_chapter > 0 && row.chapter_order != null && row.chapter_order <= story.mature_code_max_chapter)),
     external_url: row.external_url || "",
     views: Number(row.views || 0),
     can_read_backend: !!row.can_read,
@@ -351,8 +355,8 @@ async function loadPublicAccessTiers(){
   if (!client) return [];
   try {
     const rows = await runBackendRequest('membership tier catalog', () => client.from('reader_access_tiers')
-      .select('id,name,tier_rank,is_active').eq('is_active',true).order('tier_rank',{ascending:true}), { retries:0 });
-    D.ACCESS_TIERS = (rows || []).filter(tier => tier.is_active === true);
+      .select('id,slug,name,tier_rank,is_active').eq('is_active',true).order('tier_rank',{ascending:true}), { retries:0 });
+    D.ACCESS_TIERS = (rows || []).filter(tier => tier.is_active === true && tier.slug !== 'webnovel-pass');
   } catch (err) { console.warn('Membership options unavailable; use configured provider page.', err); }
   return D.ACCESS_TIERS;
 }
@@ -744,9 +748,10 @@ async function refreshBackendChapterAccess(){
     story.chapters.forEach(ch => {
       const row = rows.get(ch.id);
       const next = row ? normalizeBackendChapter(row, story) : { state:"unavailable", can_read_backend:false, access_state_backend:"unavailable" };
-      const keys = ["state", "can_read_backend", "access_state_backend", "required_tier_id", "required_tier_name", "tier"];
+      const keys = ["state", "is_nsfw", "maturePassWindow", "can_read_backend", "access_state_backend", "required_tier_id", "required_tier_name", "tier"];
       if (keys.some(key => ch[key] !== next[key])) changed = true;
       keys.forEach(key => { ch[key] = next[key]; });
+      if (ch.is_nsfw) { ch.preview = []; ch.excerpt = ""; ch.external_url = next.external_url || ""; }
       if (!next.can_read_backend) ch.content = null;
     });
   });
@@ -788,16 +793,11 @@ async function loadReaderChapterFromBackend(chapterId){
     found.ch.is_nsfw = !!row.is_nsfw;
     found.ch.external_url = row.external_url || found.ch.external_url || "";
     found.ch.views = Number(row.views || found.ch.views || 0);
-    if (found.ch.is_nsfw) {
-      found.ch.content = [];
-      found.ch.state = row.access_state === "free" ? "free" : "unlocked";
-      found.ch.can_read_backend = true;
-      return true;
-    }
     if (!row.content) throw new Error("This chapter is still locked for this account.");
     found.ch.content = textToBlocks(row.content);
     found.ch.state = row.access_state === "free" ? "free" : "unlocked";
     found.ch.can_read_backend = true;
+    found.ch.access_state_backend = row.access_state || "unlocked";
     return true;
   } catch (err) {
     if (store !== requestStore || found.ch.contentRevision !== contentRevision || (authState.user?.id || null) !== userId) return false;

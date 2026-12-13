@@ -115,8 +115,13 @@ function gateDisplay(ch){
   return "locked";
 }
 function reasonFor(ch, r) {
-  if (ch.is_nsfw) return "External-only chapter; opens on the author-provided site.";
   if (r.admin) return "Unlocked by your admin reader override.";
+  if (!isReadable(r) && ch.access_state_backend === "locked_mature_code") {
+    return "You do not have access to this chapter. Please subscribe or use an access code to access this chapter.";
+  }
+  if (!isReadable(r) && ch.is_nsfw && !ch.required_tier_id) {
+    return "This mature chapter is not available yet. Check back after the next release.";
+  }
   if (r.state === "pending") return "Verifying your access with Patreon — usually a moment.";
   if (r.state === "expired") return "Your member access has expired. Renew to continue.";
   if (r.noTier) return "Your provider tier does not include this library.";

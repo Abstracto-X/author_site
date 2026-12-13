@@ -27,7 +27,7 @@ function harness() {
     let testEntitled = false;
     const authState = {user:null};
     function isAdmin(){ return false; }
-    function activeEntitlements(){ return testEntitled ? [{id:'entitlement'}] : []; }
+    function activeEntitlements(){ return testEntitled ? [{id:'entitlement',tier_rank:10}] : []; }
     function expiredEntitlements(){ return []; }
     function providerConnection(){ return null; }
     function providerIsConnected(){ return false; }
@@ -311,4 +311,12 @@ test('the unified media stream includes posts beyond the primary story while hom
   const h=harness();
   const result=h.run(`D.GALLERY_IMAGES=[];D.MEDIA_POSTS=[{id:'primary',story_id:'s1',title:'Primary',items:[{id:'one',media_url:'https://example.com/a.jpg'}]},{id:'secondary',story_id:'s2',title:'Secondary',items:[{id:'two',media_url:'https://example.com/b.jpg'}]}]; [window.buildHomeMediaPosts(D.STORIES[0]).length,window.buildHomeMediaPosts(null,true).length]`);
   assert.deepEqual(Array.from(result),[1,2]);
+});
+
+test('Webnovel pass alone keeps mature gallery and Home artwork hidden', () => {
+  const h = harness();
+  h.run('activeEntitlements = () => [{tier_rank:5}]');
+  assert.equal(h.run('homeCanViewMatureGallery()'), false);
+  assert.equal(h.run('homeGalleryItems(D.STORIES[0]).length'), 1);
+  assert.equal(h.run('filterGalleryImages(D.GALLERY_IMAGES).length'), 1);
 });

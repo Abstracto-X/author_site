@@ -94,7 +94,7 @@ function updateRow(u){
   const s=bySlug(u.story); if(!s) return "";
   const found=u.chapter?byId(u.chapter):null;
   const ch=found?.ch || null;
-  const tierLabel=ch?(!ch.required_tier_id ? "Free Access" : (ch.required_tier_name || ch.tier || "Member Access")):"";
+  const tierLabel=ch?(chapterTierVisual(ch).label):"";
   const kindLabel=tierLabel || {early:"Early access","public-unlock":"Public release","newly-available":"Newly unlocked",note:"Author note",schedule:"Schedule",campaign:"Key campaign"}[u.kind]||"Update";
   const kColor={early:"early","public-unlock":"free","newly-available":"gold","member-drop":"key",note:"",schedule:"",campaign:"key"}[u.kind]||"";
   const tierStyle=ch && typeof chapterTierStyle==="function" ? chapterTierStyle(ch) : "";
@@ -113,7 +113,7 @@ function homeChapterAccessRow(ch, story){
   const progress = Number(store.progress[ch.id]?.pct || 0);
   const isRead = store.readMarked[ch.id] || progress >= 100;
   const readClass = isRead ? "is-read" : "is-unread";
-  const tierName=!ch.required_tier_id ? "Free Access" : (ch.required_tier_name || ch.tier || "Member Access");
+  const tierName=chapterTierVisual(ch).label;
   const accessLabel=isRead ? "Read ✓" : readable ? "Available" : r.state==="preview" ? "Preview" : r.state==="unavailable" ? "Unavailable" : "Locked";
   const accessIcon=isRead ? I.check : readable ? I.checkCirc : r.state==="preview" ? I.eye : I.lock;
   const action=readable || r.state==="preview" ? `data-read="${ch.id}"` : `data-lock="${ch.id}"`;
@@ -439,7 +439,7 @@ function homeThumbnailFailed(image){
   return false;
 }
 function homeCanViewMatureGallery(){
-  return isAdmin() || activeEntitlements().length > 0;
+  return isAdmin() || activeEntitlements().some(grant => Number(grant.tier_rank) >= 10);
 }
 function homeIsMatureGalleryImage(image){
   const mature = new Set(["r18", "mature", "nsfw", "18+"]);
@@ -581,7 +581,7 @@ function homeFeedChapterCard(item, index){
   const resolved = chapterResolved(ch);
   const readable = isReadable(resolved);
   const action = readable || resolved.state === "preview" ? `data-read="${ch.id}"` : `data-lock="${ch.id}"`;
-  const tierName = !ch.required_tier_id ? "Free Access" : (ch.required_tier_name || ch.tier || "Member Access");
+  const tierName = chapterTierVisual(ch).label;
   const accessLabel = readable ? "Available" : resolved.state === "preview" ? "Preview" : "Locked";
   const rawTitle = String(ch.title || "").trim();
   const hasChapterPrefix = /^chapter\b/i.test(rawTitle);
@@ -653,7 +653,7 @@ function homeTraditionalChapterRow(item){
   const resolved = chapterResolved(ch);
   const readable = isReadable(resolved);
   const action = readable || resolved.state === "preview" ? `data-read="${ch.id}"` : `data-lock="${ch.id}"`;
-  const tierName = !ch.required_tier_id ? "Free Access" : (ch.required_tier_name || ch.tier || "Member Access");
+  const tierName = chapterTierVisual(ch).label;
   const accessLabel = readable ? "Read" : resolved.state === "preview" ? "Preview" : "Locked";
   const rawTitle = String(ch.title || "").trim();
   const displayTitle = /^chapter\b/i.test(rawTitle) ? rawTitle : (ch.n ? `Chapter ${ch.n}: ${rawTitle}` : rawTitle);
@@ -773,9 +773,10 @@ VIEWS.home = function(){
   const mediaPostLimit = Math.max(4, Number(State.homeMediaPostLimit || 4));
   const chapterItems = homeFeedItems(primary).filter(item => item.type === "chapter");
   const tierMap = new Map();
-  chapterItems.forEach(({chapter:ch}) => tierMap.set(ch.required_tier_id || "free", !ch.required_tier_id ? "Free access" : (ch.required_tier_name || ch.tier || "Member access")));
+  const tierKey = ch => ch.maturePassWindow || (ch.is_nsfw && !ch.required_tier_id) ? (ch.access_state_backend === "locked_tier" ? "unavailable" : "mature") : ch.required_tier_id || "free";
+  chapterItems.forEach(({chapter:ch}) => tierMap.set(tierKey(ch), chapterTierVisual(ch).label));
   const tier = store.filters.homeTier || "all";
-  const chapters = chapterItems.filter(({chapter:ch}) => tier === "all" || (ch.required_tier_id || "free") === tier);
+  const chapters = chapterItems.filter(({chapter:ch}) => tier === "all" || tierKey(ch) === tier);
   const layout = store.homeLayout === "multigrid" ? "multigrid" : "traditional";
   const mobileTab = State.homeMobileTab === "gallery" ? "gallery" : "chapters";
   const limit = Math.max(8,Number(store.homeFeedLimit || 8));
@@ -848,7 +849,7 @@ function homeReferenceChapterCard(item,index,context){
   const pct = Math.min(100,Math.max(0,Number(store.progress[ch.id]?.pct || 0)));
   const read = !!store.readMarked[ch.id] || pct>=100;
   const status = read ? "Read" : pct>0 ? `Continue · ${Math.round(pct)}%` : "Unread";
-  const tier = !ch.required_tier_id ? "Free access" : (ch.required_tier_name || ch.tier || "Member access");
+  const tier = chapterTierVisual(ch).label;
   const numbered = String(ch.title || "").match(/^chapter\s+(\d+(?:\s*\+\s*\d+)?)\s*[:.\-–—]?\s*/i);
   const title = numbered ? String(ch.title).slice(numbered[0].length) || ch.title : ch.title;
   const displayNumber = numbered ? numbered[1].replace(/\s/g,"") : ch.n || "—";

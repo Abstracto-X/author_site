@@ -137,7 +137,7 @@ function maybeShowMembershipWelcome(){
   updateMembershipWidget();
   if (!authState.ready || authState.authPending) return;
   if (authState.passwordRecovery) return;
-  if (authState.user) { store.membershipJourneyPending = false; saveStore(); return; }
+  if (authState.user) { store.membershipJourneyPending = false; saveStore(); if (typeof resumeChapterRedemption === "function") resumeChapterRedemption(); return; }
   if (backendSetupRequired()) return;
   if (store.membershipJourneyPending || !LS.getItem(MEMBERSHIP_WELCOME_KEY)) {
     store.membershipJourneyPending = false; saveStore();

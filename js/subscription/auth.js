@@ -437,6 +437,7 @@ async function initAuth(){
         saveStore();
         render();
         if (typeof refreshMembershipJourney === "function") refreshMembershipJourney();
+        if (typeof resumeChapterRedemption === "function") resumeChapterRedemption();
         if (pendingAction === "connect-patreon") setTimeout(() => connectPatreonGo(), 450);
         if (pendingAction === "connect-boosty-discord") setTimeout(() => connectBoostyDiscordGo(), 450);
       })().catch(err => { authState.error = err; console.warn("Reader session refresh failed", err.code || "reader_request_failed"); }), 0);

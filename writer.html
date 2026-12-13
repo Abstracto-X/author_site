@@ -1866,6 +1866,7 @@
                             >
                         </div>
 
+                        <button type="button" onclick="AccessPanel.open()" class="bg-zinc-800 hover:bg-zinc-700 text-zinc-100 px-4 py-2 rounded-full text-sm whitespace-nowrap"><i class="fa-solid fa-key mr-2"></i>Access &amp; publishing</button>
                         <button
                             id="dash-copy-access-list"
                             type="button"
@@ -1887,6 +1888,46 @@
                     </div>
                 </header>
 
+                <dialog id="writer-access" aria-labelledby="access-heading" class="bg-zinc-900 text-zinc-100 border border-zinc-700 rounded-2xl p-6 m-auto backdrop:bg-black/70" style="width:min(94vw,36rem);max-height:88dvh;overflow:auto;color-scheme:dark">
+                    <div class="flex justify-between items-center">
+                        <h2 id="access-heading" class="text-xl font-bold">Access &amp; publishing</h2>
+                        <button type="button" onclick="AccessPanel.close()" class="text-sm text-zinc-300">Close</button>
+                    </div>
+                    <p id="access-story" class="text-sm text-zinc-400 mt-1"></p>
+                    <fieldset class="mt-5 space-y-2">
+                        <legend class="font-semibold">Webnovel release</legend>
+                        <label for="dash-mature-threshold" class="text-sm text-zinc-300">Last chapter included in the Mature Access Pass</label>
+                        <div class="flex gap-2 items-center">
+                            <button type="button" aria-label="Decrease threshold" onclick="AccessPanel.step(-1)" class="bg-zinc-800 rounded-lg w-9 h-9">−</button>
+                            <input id="dash-mature-threshold" required type="number" min="0" max="2147483647" step="1" class="w-24 bg-zinc-950 rounded-lg p-2 text-center">
+                            <button type="button" aria-label="Increase threshold" onclick="AccessPanel.step(1)" class="bg-zinc-800 rounded-lg w-9 h-9">+</button>
+                            <button type="button" onclick="AccessPanel.save()" class="bg-primary-600 rounded-lg px-4 py-2">Save</button>
+                        </div>
+                        <p class="text-xs text-zinc-400">Zero disables pass access. Above the cutoff, mature chapters require an assigned paid tier. Without one they stay unavailable.</p>
+                        <p id="access-warning" class="text-sm text-amber-300"></p>
+                        <div id="access-bulk" class="flex flex-wrap gap-2 text-sm">
+                            <button onclick="AccessPanel.bulk(true)" class="bg-zinc-800 rounded-lg px-3 py-2">Mark selected NSFW</button>
+                            <button onclick="AccessPanel.bulk(false)" class="bg-zinc-800 rounded-lg px-3 py-2">Clear selected NSFW</button>
+                        </div>
+                    </fieldset>
+                    <fieldset class="border-t border-zinc-700 mt-5 pt-4 space-y-3">
+                        <h3 class="font-semibold">Lifetime codes · All stories</h3>
+                        <p class="text-xs text-zinc-400">Codes use two words, like BlueMoon. Each reader can redeem once. Revoking a code stops new redemptions. Existing readers keep their access.</p>
+                        <div class="flex flex-wrap gap-2 items-center text-sm">
+                            <label for="access-uses">Max uses</label>
+                            <input type="number" id="access-uses" required min="1" max="2147483647" value="10000" class="w-24 bg-zinc-950 rounded-lg p-2">
+                            <button onclick="AccessPanel.generate()" class="bg-primary-600 px-4 py-2 rounded-lg">Generate code</button>
+                        </div>
+                        <div id="access-output" hidden>
+                            <p class="text-amber-300 text-xs">Copy before closing. Only the hash is stored.</p>
+                            <input id="access-code" readonly autocomplete="off" aria-label="New access code" class="bg-zinc-950 font-mono text-sm mt-2 p-2 w-full">
+                            <button class="text-sm underline" onclick="AccessPanel.copy()">Copy code</button>
+                        </div>
+                        <div id="access-keys" class="text-sm space-y-2"></div>
+                    </fieldset>
+                    <p id="access-status" role="status" class="text-sm text-amber-200 mt-3"></p>
+                    <button id="access-test" onclick="if(AccessPanel.close()) TestAccount.open()" class="mt-4 text-sm underline">Preview as reader · Set test account tier</button>
+                </dialog>
                 <section id="dashboard-stats-region" class="px-8 pt-6">
                     <div id="dash-stats" class="stat-grid"></div>
                 </section>
@@ -2278,15 +2319,15 @@
                                     </div>
 
                                     <div>
-                                        <span class="text-sm text-zinc-200 font-medium block">NSFW / External-Only</span>
+                                        <span class="text-sm text-zinc-200 font-medium block">Mature chapter (NSFW)</span>
                                         <span class="text-xs text-zinc-500 mt-0.5 block leading-relaxed">
-                                            Local content is hidden from reader API.
+                                            Hosted on site. The story cutoff applies first, then the paid tier.
                                         </span>
                                     </div>
                                 </label>
 
                                 <div id="ed-external-wrap" class="transition-all duration-300 opacity-50 pointer-events-none pl-12">
-                                    <label class="text-xs text-zinc-400 block mb-1 font-medium">External URL Fallback</label>
+                                    <label class="text-xs text-zinc-400 block mb-1 font-medium">Legacy external URL (optional)</label>
                                     <input
                                         type="url"
                                         id="ed-external-url"
@@ -2495,32 +2536,31 @@
         const MockDB = { tiers: [], stories: [], chapters: [], scratchpads: [] };
 
         function rankOf(tier) { return Number(tier?.tier_rank ?? tier?.rank ?? 0); }
-        function chapterAccessListEntries(chapters, tiers, readerBaseUrl) {
-            const tierById = new Map(tiers.map(tier => [tier.id, tier]));
+        function writerAudience(chapter, tiers, threshold) {
+            if (chapter.is_nsfw && threshold > 0 && chapter.chapter_order != null && chapter.chapter_order <= threshold)
+                return { audience:'Mature Access Pass and paid tiers', tierRank:5, groupKey:'__mature__' };
+            if (!chapter.is_nsfw && (!chapter.required_tier_id || Date.parse(chapter.public_release_at) <= Date.now()))
+                return { audience:'everyone', tierRank:-Infinity, groupKey:'__free__' };
+            const tier = tiers.find(t => t.id === chapter.required_tier_id);
+            if (!tier || tier.is_active === false || (chapter.is_nsfw && rankOf(tier) < 10))
+                return { blocked:true, audience:'Unavailable' };
+            const higher = tiers.some(other => other.is_active !== false && rankOf(other) > rankOf(tier));
+            return { audience:tier.name + (higher ? ' and higher tiers' : ''), tierRank:rankOf(tier), groupKey:String(tier.id) };
+        }
+        function chapterAccessListEntries(chapters, tiers, readerBaseUrl, threshold = 0) {
             return chapters
                 .slice()
                 .sort((a, b) => Number(b.chapter_order || 0) - Number(a.chapter_order || 0))
                 .map(chapter => {
-                    const tier = chapter.required_tier_id ? tierById.get(chapter.required_tier_id) : null;
-                    if (chapter.required_tier_id && !tier) throw new Error(`Access tier is missing for ${chapter.title || 'a chapter'}.`);
+                    const access = writerAudience(chapter, tiers, threshold);
+                    if (access.blocked) throw new Error(`Access tier is missing for ${chapter.title || 'a chapter'}. Set a paid tier or adjust the cutoff before copying.`);
                     const rawTitle = String(chapter.title || '').replace(/\s+/g, ' ').trim();
                     const displayTitle = /^chapter\b/i.test(rawTitle)
                         ? rawTitle
                         : `Chapter ${chapter.chapter_order || '?'}${rawTitle ? `: ${rawTitle}` : ''}`;
                     const url = new URL(readerBaseUrl);
                     url.hash = `/read/${encodeURIComponent(chapter.id)}`;
-                    const tierRank = tier ? rankOf(tier) : -Infinity;
-                    const audience = !tier ? 'everyone'
-                        : tiers.some(other => other.is_active !== false && Number(other.tier_rank ?? other.rank) > Number(tier.tier_rank ?? tier.rank))
-                            ? `${tier.name} and higher tiers`
-                            : tier.name;
-                    return {
-                        title: displayTitle,
-                        url: url.href,
-                        audience,
-                        tierRank,
-                        groupKey: tier ? String(tier.id) : '__free__'
-                    };
+                    return { title:displayTitle, url:url.href, ...access };
                 });
         }
         function chapterAccessListGroups(entries) {
@@ -2841,6 +2881,17 @@
                 if (error) throw error;
                 return normalizeChapterRow(data);
             },
+            async updateStoryMatureThreshold(storyId, maxChapter) {
+                const safeValue = Math.max(0, parseInt(maxChapter, 10) || 0);
+                const { data, error } = await runWriterMutation(supabaseClient
+                    .from('stories')
+                    .update({ mature_code_max_chapter: safeValue, updated_at: new Date().toISOString() })
+                    .eq('id', storyId)
+                    .select()
+                    .single(), 'Story mature threshold update');
+                if (error) throw error;
+                return data;
+            },
             async deleteChapter(id) {
                 const { error } = await runWriterMutation(supabaseClient.from('chapters').delete().eq('id', id), 'Chapter deletion');
                 if (error) throw error;
@@ -3037,7 +3088,7 @@
             async init() {
                 try {
                     document.getElementById('writer-init-retry')?.remove();
-                    await DB.requireAdmin();
+                    DB.adminId = (await DB.requireAdmin()).id;
                     document.getElementById('writer-test-account-menu').hidden = !CONFIG.writerTestAccount?.enabled;
                     await DB.loadWorkspace(State.activeStoryId);
                     App.initCensorship();
@@ -3094,7 +3145,7 @@
                 const tierSelect = document.getElementById('ed-tier');
                 tierSelect.innerHTML = '<option value="">Free Access</option>';
 
-                MockDB.tiers
+                MockDB.tiers.filter(t => t.slug !== 'webnovel-pass')
                     .slice()
                     .sort((a, b) => rankOf(a) - rankOf(b))
                     .forEach(tier => {
@@ -3245,6 +3296,7 @@
                 });
 
                 document.addEventListener('keydown', event => {
+                    if (document.getElementById('writer-access')?.open) return;
                     const activeModal = ['modal-media', 'modal-censor', 'modal-test-account', 'chapter-note-drawer']
                         .map(id => document.getElementById(id))
                         .find(modal => modal && !modal.classList.contains('hidden'))
@@ -3328,6 +3380,8 @@
 
             updateNsfwExternalState(isChecked) {
                 const wrap = document.getElementById('ed-external-wrap');
+                const option = document.getElementById('ed-tier').options[0];
+                if (option) option.textContent = isChecked ? 'Threshold only' : 'Free Access';
 
                 if (isChecked) {
                     wrap.classList.remove('opacity-50', 'pointer-events-none');
@@ -3413,7 +3467,7 @@
             data: null,
             busy: false,
             loadFailed: false,
-            labels: CONFIG.writerTestAccount?.tiers || {},
+            labels: { ...CONFIG.writerTestAccount?.tiers, 'webnovel-pass':'Mature Access Pass' },
 
             async open() {
                 if (!CONFIG.writerTestAccount?.enabled) return UI.showToast('Test account tools are not enabled for this site.', 'info');
@@ -3518,6 +3572,171 @@
         // ==========================================
         // DASHBOARD LOGIC
         // ==========================================
+        const AccessPanel = {
+            el(id) { return document.getElementById(id); },
+            get dialog() { return this.el('writer-access'); },
+            get pass() { return MockDB.tiers.find(t => t.slug === 'webnovel-pass' && t.is_active && rankOf(t) === 5); },
+            status(text) { this.el('access-status').textContent = text; },
+            open() {
+                const story = MockDB.stories.find(s => s.id === State.activeStoryId);
+                if (!story || story.mature_code_max_chapter == null || !this.pass) return UI.showToast('Apply the Webnovel migration and reload Writer first.', 'error');
+                this.story = story;
+                this.el('access-story').textContent = story.title;
+                this.el('dash-mature-threshold').value = story.mature_code_max_chapter;
+                this.el('access-test').hidden = !CONFIG.writerTestAccount?.enabled;
+                this.dialog.oncancel = e => { e.preventDefault(); this.close(); };
+                this.dialog.showModal();
+                this.summary();
+                this.run(() => this.keys());
+            },
+            close() {
+                if (this.busy) return false;
+                const code = this.el('access-code');
+                if (code.value && !confirm('Close and discard the displayed code? You cannot retrieve it later.')) return false;
+                code.value = '';
+                this.el('access-output').hidden = true;
+                this.dialog.close();
+                return true;
+            },
+            summary() {
+                const rows = MockDB.chapters.filter(c => c.story_id === this.story.id && c.is_published);
+                const selected = rows.filter(c => State.accessListChapterIds.has(c.id)).length;
+                const blocked = rows.filter(c => writerAudience(c, MockDB.tiers, this.story.mature_code_max_chapter).blocked);
+                this.el('access-warning').textContent = (blocked.length ? 'Unavailable chapters · ' + blocked.map(c => c.chapter_order).join(', ') + '. ' : '') +
+                    (selected ? selected + ' selected' : 'Select published chapters in the index for bulk changes.');
+                this.el('access-bulk').classList.toggle('hidden', !selected);
+            },
+            async run(work) {
+                if (this.busy) return;
+                this.busy = true;
+                this.status('Working…');
+                this.dialog.querySelectorAll('fieldset').forEach(f => f.disabled = true);
+                try { this.status(await work() || ''); }
+                catch (error) { this.status(error.message || 'Could not update access.'); }
+                finally {
+                    this.busy = false;
+                    this.dialog.querySelectorAll('fieldset').forEach(f => f.disabled = false);
+                }
+            },
+            step(n) { this.el('dash-mature-threshold').stepUp(n); },
+            save() {
+                const input = this.el('dash-mature-threshold');
+                if (!input.reportValidity()) return;
+                const value = input.valueAsNumber;
+                return this.run(async () => {
+                    const saved = await DB.updateStoryMatureThreshold(this.story.id, value);
+                    Object.assign(this.story, saved);
+                    Dashboard.render();
+                    this.summary();
+                    return 'Saved through chapter ' + saved.mature_code_max_chapter + '.';
+                });
+            },
+            async keys() {
+                const list = this.el('access-keys');
+                list.replaceChildren();
+                const { data, error } = await withWriterDeadline(supabaseClient.from('access_keys')
+                    .select('id,key_prefix,uses_count,max_uses,status,valid_until,entitlement_duration_days,created_at')
+                    .eq('tier_id', this.pass.id).order('created_at', {ascending:false}), 'Access codes');
+                if (error) throw error;
+                if (!data.length) list.textContent = 'No codes yet.';
+                for (const row of data) {
+                    const line = document.createElement('div');
+                    line.className = 'flex justify-between gap-2 border-t border-zinc-800 pt-2';
+                    const state = row.status !== 'active' ? row.status : row.valid_until && Date.parse(row.valid_until) <= Date.now() ? 'expired' : row.uses_count >= row.max_uses ? 'used up' : 'active';
+                    line.textContent = (row.key_prefix || 'Code') + '… · ' + row.uses_count + '/' + row.max_uses + ' · ' + state + (row.entitlement_duration_days ? ' · ' + row.entitlement_duration_days + ' days' : '');
+                    if (state === 'active') {
+                        const button = document.createElement('button');
+                        button.textContent = 'Revoke';
+                        button.className = 'text-rose-300';
+                        button.onclick = () => this.revoke(row);
+                        line.append(button);
+                    }
+                    list.append(line);
+                }
+            },
+            wordCode() {
+                const firstWords = 'Blue Red Gold Dark Soft Wild Calm Pale Warm Cool Deep Bold Rare Mint Pink Gray Jade Rose Fine Tiny Fast Slow Shy Hot Cold Full New Old Big Tall High Low Fair Kind Wise Pure Keen Rich Clear Swift'.split(' ');
+                const nouns = 'Moon Star Rain Sky Dawn Tide Lake Fox Owl Wolf Bear Deer Bird Duck Sun Sea Wind Tree Rock Leaf Snow Fire Ash Cloud Peak Hill Bay Pine Oak Mist Kite Cat Dog Lion Swan Seal Ship Bell Drum Book Sage Rune Sand Ice Wave Isle King Gem Gate Pond'.split(' ');
+                const pick = words => words[crypto.getRandomValues(new Uint32Array(1))[0] % words.length];
+                return pick(firstWords) + pick(nouns);
+            },
+            generate() {
+                const input = this.el('access-uses');
+                if (!input.reportValidity()) return;
+                if (this.el('access-code').value) return this.status('Copy the current code and reopen this panel before creating another.');
+                return this.run(async () => {
+                    const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2,'0')).join('');
+                    let code;
+                    for (let attempt = 0; attempt < 5; attempt++) {
+                        code = this.wordCode();
+                        const hash = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code.toUpperCase()))));
+                        const { error } = await runWriterMutation(supabaseClient.from('access_keys').insert({
+                            key_hash:hash, key_prefix:code.slice(0,4).toUpperCase(), tier_id:this.pass.id, label:'Webnovel lifetime',
+                            campaign:'Webnovel', max_uses:input.valueAsNumber, entitlement_duration_days:null,
+                            valid_until:null, created_by:DB.adminId
+                        }), 'Generate access code');
+                        if (!error) break;
+                        if (error.code !== '23505' || attempt === 4) throw error;
+                    }
+                    this.el('access-code').value = code;
+                    this.el('access-output').hidden = false;
+                    await this.keys();
+                    return 'Code created.';
+                });
+            },
+            async copy() {
+                const field = this.el('access-code');
+                try { await navigator.clipboard.writeText(field.value); this.status('Code copied.'); }
+                catch { field.select(); this.status('Copy the selected code manually.'); }
+            },
+            revoke(row) {
+                if (!confirm('Revoke ' + row.key_prefix + '… across all stories? Existing grants will remain active.')) return;
+                return this.run(async () => {
+                    const {error} = await runWriterMutation(supabaseClient.from('access_keys').update({status:'revoked'})
+                        .eq('id',row.id).eq('tier_id',this.pass.id).select('id').single(), 'Revoke code');
+                    if (error) throw error;
+                    await this.keys();
+                    return 'Code revoked.';
+                });
+            },
+            bulk(flag) {
+                const ids = MockDB.chapters.filter(c => c.story_id === this.story.id && c.is_published &&
+                    State.accessListChapterIds.has(c.id) && !!c.is_nsfw !== flag).map(c => c.id);
+                if (!ids.length) return this.status('Selected chapters already match.');
+                if (State.saveOutcomeUncertain || State.tierUpdateInFlight) return this.status('Resolve pending writes first.');
+                if (!confirm((flag ? 'Mark as mature' : 'Remove mature protection, potentially making chapters public') + ' for ' + ids.length + ' chapters? Assigned tiers will stay unchanged.')) return;
+                return this.run(async () => {
+                    State.tierUpdateInFlight = true;
+                    let pending;
+                    try {
+                        while (State.saveInFlight) await State.saveInFlight;
+                        if (ids.includes(State.activeChapterId) && State.unsavedChanges && !await App.flushPendingEdits()) throw new Error('Save the active chapter first.');
+                        const update = runWriterMutation(supabaseClient.from('chapters').update({is_nsfw:flag, updated_at:new Date().toISOString()})
+                            .eq('story_id',this.story.id).eq('is_published',true).in('id',ids).select('id,is_nsfw,updated_at'), 'Bulk mature access');
+                        pending = State.saveInFlight = update.then(result => !result.error, () => false);
+                        const {data,error} = await update;
+                        if (error) throw error;
+                        for (const row of data) {
+                            Object.assign(MockDB.chapters.find(c => c.id === row.id), row);
+                            if (row.id === State.activeChapterId) {
+                                this.el('ed-nsfw').checked = row.is_nsfw;
+                                UI.updateNsfwExternalState(row.is_nsfw);
+                            }
+                        }
+                        Dashboard.render();
+                        this.summary();
+                        return 'Updated ' + data.length + ' of ' + ids.length + ' chapters.';
+                    } catch (error) {
+                        if (error.code === 'writer_save_uncertain') Editor.markSaveFailed(error);
+                        throw error;
+                    } finally {
+                        if (State.saveInFlight === pending) State.saveInFlight = null;
+                        State.tierUpdateInFlight = false;
+                    }
+                });
+            }
+        };
+
         const Dashboard = {
             updateAccessListButton() {
                 const button = document.getElementById('dash-copy-access-list');
@@ -3540,7 +3759,6 @@
             render() {
                 const story = MockDB.stories.find(s => s.id === State.activeStoryId);
                 document.getElementById('dash-story-title').innerText = story ? story.title : '';
-
                 this.renderStats();
                 this.renderSidebarChapters();
                 this.renderEditorTabs();
@@ -3614,13 +3832,14 @@
                         : `<span class="inline-flex items-center gap-1 rounded-full border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-300"><i class="fa-solid fa-circle text-[6px]"></i>Draft</span>`;
 
                     const tierOptions = [
-                        `<option value=""${chapter.required_tier_id ? '' : ' selected'}>Free Access</option>`,
-                        ...MockDB.tiers
+                        `<option value=""${chapter.required_tier_id ? '' : ' selected'}>${chapter.is_nsfw ? 'Threshold only' : 'Free Access'}</option>`,
+                        ...MockDB.tiers.filter(t => t.slug !== 'webnovel-pass')
                             .slice()
                             .sort((a, b) => rankOf(a) - rankOf(b))
                             .map(item => `<option value="${UI.escapeHtml(item.id)}"${item.id === chapter.required_tier_id ? ' selected' : ''}>${UI.escapeHtml(item.name)}</option>`)
                     ].join('');
                     const tierVisual = tierRowVisual(chapter.required_tier_id);
+                    const access = writerAudience(chapter, MockDB.tiers, story?.mature_code_max_chapter);
 
                     const scratchpads = MockDB.scratchpads.filter(sp => sp.chapter_id === chapter.id);
 
@@ -3657,13 +3876,22 @@
                                 </button>
                             </div>
                         </td>
-                        <td class="px-6 py-4">${statusHtml}</td>
+                        <td class="px-6 py-4">${statusHtml}
+                            <div class="mt-1 text-xs ${access.blocked ? 'text-amber-300' : 'text-zinc-400'}">${isPublished ? 'Readers' : 'On publish'} · ${UI.escapeHtml(access.audience)}</div>
+                        </td>
                         <td class="px-6 py-4">
-                            <div class="flex items-center gap-2">
+                            <div class="flex flex-wrap items-center gap-2">
                                 <span class="tier-color-dot" aria-hidden="true"></span>
                                 <select onclick="event.stopPropagation()" onchange="event.stopPropagation(); App.quickSetChapterTier('${UI.escapeHtml(chapter.id)}', this.value)" class="max-w-44 bg-zinc-950 border text-zinc-300 text-xs rounded-lg px-2 py-1.5 focus:border-primary-500 outline-none" aria-label="Access tier for ${UI.escapeHtml(chapter.title || 'chapter')}">
                                     ${tierOptions}
                                 </select>
+                                <button type="button"
+                                    onclick="event.stopPropagation(); App.quickToggleChapterNsfw('${UI.escapeHtml(chapter.id)}', ${!chapter.is_nsfw})"
+                                    class="px-2 py-1 rounded-lg text-[11px] font-bold uppercase tracking-wider border transition ${chapter.is_nsfw ? 'bg-rose-500/20 text-rose-300 border-rose-500/40 hover:bg-rose-500/30' : 'bg-zinc-900 text-zinc-500 border-zinc-800 hover:text-zinc-200 hover:border-zinc-700'}"
+                                    title="${chapter.is_nsfw ? 'Marked NSFW (hosted, threshold/tier gated). Click to clear.' : 'Mark this chapter NSFW (hosted, threshold/tier gated)'}">
+                                    ${chapter.is_nsfw ? 'NSFW ON' : 'NSFW'}
+                                </button>
+                                ${chapter.is_nsfw && chapter.required_tier_id ? `<button type="button" onclick="event.stopPropagation(); App.quickSetChapterTier('${UI.escapeHtml(chapter.id)}', '')" class="px-2 py-1 rounded-lg text-[10px] font-medium bg-amber-500/10 text-amber-300 border border-amber-500/25 hover:bg-amber-500/20 transition" title="Clear paid tier so this mature chapter follows the story threshold">Use threshold</button>` : ''}
                             </div>
                         </td>
                         <td class="px-6 py-4 text-zinc-400 text-xs font-mono">${chapter.word_count || 0} words</td>
@@ -5283,11 +5511,51 @@
                     }
 
                     Dashboard.render();
-                    UI.showToast(`Access changed to ${MockDB.tiers.find(tier => tier.id === tierId)?.name || 'Free Access'}.`, 'success');
+                    UI.showToast(`Access changed to ${MockDB.tiers.find(tier => tier.id === tierId)?.name || (saved.is_nsfw ? 'Threshold only' : 'Free Access')}.`, 'success');
                 } catch (error) {
                     Dashboard.render();
                     if (error?.code === 'writer_save_uncertain') Editor.markSaveFailed(error);
                     UI.showToast(error.message || 'Could not update chapter access.', 'error');
+                } finally {
+                    if (State.saveInFlight === updateWait) State.saveInFlight = null;
+                    State.tierUpdateInFlight = false;
+                }
+            },
+
+            async quickToggleChapterNsfw(id, nextIsNsfw) {
+                if (State.saveOutcomeUncertain) return UI.showToast('Verify the unconfirmed write before changing NSFW status.', 'error');
+                if (State.tierUpdateInFlight) return UI.showToast('Wait for the current access update to finish.', 'info');
+                const index = MockDB.chapters.findIndex(chapter => chapter.id === id);
+                if (index === -1) return;
+
+                State.tierUpdateInFlight = true;
+                let updateWait = null;
+                try {
+                    while (State.saveInFlight) await State.saveInFlight;
+                    if (id === State.activeChapterId && State.unsavedChanges) {
+                        const savedBeforeToggle = await this.flushPendingEdits();
+                        if (!savedBeforeToggle) {
+                            Dashboard.render();
+                            return;
+                        }
+                    }
+                    const update = DB.updateChapterFields(id, { is_nsfw: Boolean(nextIsNsfw) });
+                    updateWait = update.then(() => true, () => false);
+                    State.saveInFlight = updateWait;
+                    const saved = await update;
+                    MockDB.chapters[index] = saved;
+
+                    if (id === State.activeChapterId) {
+                        const nsfwToggle = document.getElementById('ed-nsfw');
+                        if (nsfwToggle) { nsfwToggle.checked = Boolean(saved.is_nsfw); UI.updateNsfwExternalState(nsfwToggle.checked); }
+                    }
+
+                    Dashboard.render();
+                    UI.showToast(saved.is_nsfw ? 'Marked NSFW (hosted mature gating).' : 'NSFW flag cleared.', 'success');
+                } catch (error) {
+                    Dashboard.render();
+                    if (error?.code === 'writer_save_uncertain') Editor.markSaveFailed(error);
+                    UI.showToast(error.message || 'Could not update NSFW status.', 'error');
                 } finally {
                     if (State.saveInFlight === updateWait) State.saveInFlight = null;
                     State.tierUpdateInFlight = false;
@@ -5317,7 +5585,7 @@
                 }
                 try {
                     const readerUrl = new URL(window.SiteSettings.readerUrl(CONFIG.publicBaseUrl, window.location.href));
-                    const entries = chapterAccessListEntries(selected, MockDB.tiers, readerUrl.href);
+                    const entries = chapterAccessListEntries(selected, MockDB.tiers, readerUrl.href, MockDB.stories?.find(s => s.id === State.activeStoryId)?.mature_code_max_chapter);
                     const text = chapterAccessListText(entries);
                     if (navigator.clipboard?.write && window.ClipboardItem) {
                         await navigator.clipboard.write([new ClipboardItem({
@@ -5526,11 +5794,6 @@
 
                 if (!document.getElementById('ed-title').value.trim()) {
                     UI.showToast('Title is required to publish.', 'error');
-                    return;
-                }
-
-                if (data.is_nsfw && !data.external_url) {
-                    UI.showToast('NSFW chapters require an External URL fallback.', 'error');
                     return;
                 }
 
@@ -6534,7 +6797,7 @@
                     searchContent: chapter.content || '',
                     wordCount: Number(chapter.word_count) || 0,
                     tokenEstimate: Math.ceil(String(chapter.content || '').length / 4),
-                    meta: `${chapter.is_published ? 'Live' : 'Draft'}${chapter.required_tier_id ? ` · ${MockDB.tiers.find(tier => tier.id === chapter.required_tier_id)?.name || 'Tiered'}` : ' · Free'}`,
+                    meta: `${chapter.is_published ? 'Live' : 'Draft'}${chapter.is_nsfw ? ' · Mature' : chapter.required_tier_id ? ` · ${MockDB.tiers.find(tier => tier.id === chapter.required_tier_id)?.name || 'Tiered'}` : ' · Free'}`,
                     editable: false,
                     sort: Number(chapter.chapter_order) || 0
                 }));

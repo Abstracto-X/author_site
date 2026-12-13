@@ -1,5 +1,15 @@
 # Subscription Reader Function Index
 
+## 2026-12-13 — Hosted `is_nsfw` mature-threshold gating & access-code flow
+
+- `js/subscription/backend.js`: `loadReaderChapterFromBackend()` removes the legacy `if (found.ch.is_nsfw)` short-circuit so authorized mature chapters render hosted prose from `get_reader_chapter()`.
+- `js/subscription/views/story-reader.js`: `VIEWS.read()` and `readerFull()` render hosted `is_nsfw` prose with a subtle `18+` / `18+ Mature` badge; `chapterTierVisual()` distinguishes pass access from unavailable mature chapters; `readerLocked()` renders the subscribe / redeem-access-code gate banner for `access_state === 'locked_mature_code'`.
+- `js/subscription/utils.js`: `reasonFor()` replaces legacy "External-only" copy with the subscribe/access-code message for locked mature chapters.
+- `js/subscription/events.js` & `js/subscription/sheets.js`: `rememberReturn(chapterId)` accepts an explicit chapter ID, `redeem-access-code` prompts sign-in if anonymous or opens `sheetRedeem`, `redeemKey()` ignores spaces and letter case, refreshes backend chapter access via `refreshBackendChapterAccess()` and returns straight to the unlocked chapter, and `sheetLock()` presents Subscribe / Redeem Access Code actions for `locked_mature_code` chapters.
+
+- `backendStateToAether()` and `normalizeBackendChapter()` suppress mature previews. `loadPublicAccessTiers()` excludes the code-only pass from provider offers. `homeCanViewMatureGallery()` requires admin or active rank 10+ for gallery artwork on Home, Gallery and the media stream.
+- `events.js` saves a ten-minute, tab-scoped chapter ID for guest redemption. `resumeChapterRedemption()` consumes it after sign-in via the auth, membership welcome and email form paths. Above-cutoff chapters with no tier show an unavailable state.
+
 ## 2026-11-24 ? Media-first Studio reader integration
 
 - `js/shared/media-layout.js` exports `MediaLayout.compactMosaic()` and `solveOrganicMasonry()` for reader cards and both canvases. Home stays primary-story scoped; the unified Media view consumes all loaded published posts.

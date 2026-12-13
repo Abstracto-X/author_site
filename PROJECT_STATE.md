@@ -1,5 +1,29 @@
 # Project State
 
+## 2026-12-13 21:49 Asia/Kolkata - Webnovel access review resolved locally, owner deployment pending
+
+Status: NEEDS REVIEW
+
+Area: database / reader / writer / admin
+
+Files touched:
+- See the 21:49 entry in CHANGELOG.md for the complete file list.
+
+Summary:
+- Fixed the review findings and added Writer access management. All 147 targeted JS tests, inline scripts, reader syntax checks and the disposable PostgreSQL integration test passed. Production hostname resolution failed twice through the restricted query script. No live data changed or live schema verified during this review.
+
+Remaining work:
+- The isolated Webnovel commit passed 143 JS tests and the disposable PostgreSQL suite. GitHub rejected writes with HTTP 403 and direct Git DNS failed. Verify the remote branch and frontend deployment after pushing the bundle.
+- Review and execute `supabase/migrations/20261213211500_webnovel_mature_threshold_access_code.sql` first. Check hosted chapter content for legacy external-only rows before frontend deployment.
+- Review and execute `supabase/migrations/20261213214000_webnovel_convert_before_91.sql` second. Check the returned story IDs and chapter numbers. Deploy the matching frontend and generate the lifetime code in Writer → Access & publishing.
+
+Risks / notes:
+- The conversion covers all published stories. It preserves paid tiers, skips drafts, already-mature rows and publicly released chapters, and raises affected cutoffs to at least 90. This also includes existing mature chapters through 90 in the pass. A scheduled future public release no longer makes a converted chapter public. No Patreon entitlement changes.
+- Writer generates 6–10 letter two-word codes intended for easy sharing. Test spaced and joined entry in the deployed reader. Lifetime codes work across stories. Copy the code before closing. Revocation stops further redemptions and leaves grants intact.
+
+Verification needed:
+- Check live conversion results and verify chapter 90 vs 91, guest sign-in and redemption from the index, rank-5 gallery denial, paid access, code counts, bulk edits and announcement copying in a browser. Test overrides affect the configured test account, not the admin session.
+
 ## 2026-11-24 17:07 Asia/Kolkata ? Media-first Studio awaits staging acceptance
 
 Status: NEEDS REVIEW (implemented locally; do not deploy yet)

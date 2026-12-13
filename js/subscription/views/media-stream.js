@@ -120,7 +120,7 @@
     // Mix auto-grouped character_gallery_images alongside published media_posts
     let autoGroupedPosts = [];
     if (allStories || targetStory) {
-      const canViewMature = mediaPostCanViewMature();
+      const canViewMature = typeof homeCanViewMatureGallery === "function" && homeCanViewMatureGallery();
       const charById = new Map((D.CHARACTERS || []).map(c => [c.id, c]));
 
       const rawImages = (D.GALLERY_IMAGES || [])

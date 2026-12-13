@@ -174,7 +174,11 @@ function getLockTierClass(ch) {
 }
 function getLockColor(ch) { return chapterTierVisual(ch).accent; }
 function chapterTierVisual(ch) {
-  if (!ch.required_tier_id) return { rgb:'16, 185, 129', accent:'#34d399', label:'Free Access' };
+  if (ch.maturePassWindow || ch.access_state_backend === 'locked_mature_code' || (ch.is_nsfw && !ch.required_tier_id))
+    return { rgb:'225, 29, 72', accent:'#fb7185', label:ch.access_state_backend === 'locked_tier' ? 'Unavailable' : 'Mature Pass' };
+  if (!ch.required_tier_id) {
+    return { rgb:'16, 185, 129', accent:'#34d399', label:'Free Access' };
+  }
   const visual = CONFIG.tierPresentation?.[ch.required_tier_id];
   return { rgb:visual?.rgb || '148, 163, 184', accent:visual?.accent || '#94a3b8', label:ch.required_tier_name || ch.tier || 'Member Access' };
 }
@@ -211,7 +215,7 @@ function chapterGridCard(ch, story) {
       </div>
       <div style="display:flex; gap:6px; align-items:center;">
         <span class="badge chapter-tier-badge" style="font-size:0.68rem; padding:2px 8px; border-radius:12px;">${esc(tierVisual.label)}</span>
-        ${ch.is_nsfw ? `<span class="badge external" style="background:rgba(255,68,68,0.12); color:var(--bad); border:1px solid rgba(255,68,68,0.22); font-size:0.68rem; padding:2px 8px; border-radius:12px;">External</span>` : ''}
+        ${ch.is_nsfw ? `<span class="badge mature" style="background:rgba(225,29,72,0.14); color:#fb7185; border:1px solid rgba(225,29,72,0.28); font-size:0.68rem; padding:2px 8px; border-radius:12px;">18+</span>` : ''}
         ${r.isEarly ? `<span class="badge early" style="background:rgba(224,138,74,0.12); color:var(--early); border:1px solid rgba(224,138,74,0.2); font-size:0.68rem; padding:2px 8px; border-radius:12px;">Early</span>` : ''}
         ${illus ? `<span class="badge illus" style="background:rgba(111,182,201,0.12); color:var(--frost, #6fb6c9); border:1px solid rgba(111,182,201,0.2); font-size:0.68rem; padding:2px 8px; border-radius:12px;">Illus</span>` : ''}
         <button class="chapter-share" type="button" data-act="share-chapter" data-chapter-id="${ch.id}" aria-label="Share direct link to ${esc(ch.title)}" title="Share chapter link">${I.share}</button>
@@ -252,8 +256,8 @@ function chapterRow(ch, story){
   return `<div class="row chapter-access-coded ${read?'read':''} ${now_?'now':''} ${locked?'locked':''} ${tierClass}" style="${story?storyAccentVars(story):''}${chapterTierStyle(ch)}" ${act}>
     <span class="num">${statusIcon}</span>
     <span class="body">
-      <span class="t"><span class="tt">${ch.title}</span>${r.isEarly?badge('early','Early'):''}${illus?badge('illus','Illus'):''}${ch.state==='key'?badge('key','Key'):''}</span>
-      <span class="sub">${meta([ch.is_nsfw?`<i>${I.external}</i>External-only`:axInline(r),`${ch.wordCount || (ch.readTime * 220)} words`,cmt?`<i>${I.msg}</i>${cmt}`:"",ch.publicDate?`<i>${I.calendar}</i>Public ${fmtDate(ch.publicDate)}`:""])}</span>
+      <span class="t"><span class="tt">${ch.title}</span>${ch.is_nsfw?badge('mature','18+'):''}${r.isEarly?badge('early','Early'):''}${illus?badge('illus','Illus'):''}${ch.state==='key'?badge('key','Key'):''}</span>
+      <span class="sub">${meta([axInline(r),`${ch.wordCount || (ch.readTime * 220)} words`,cmt?`<i>${I.msg}</i>${cmt}`:"",ch.publicDate?`<i>${I.calendar}</i>Public ${fmtDate(ch.publicDate)}`:""])}</span>
       ${(!compact && reasonFor(ch,r))?`<span class="reason">${reasonFor(ch,r)}</span>`:""}
     </span>
     <span class="cta" style="display:flex; align-items:center;">
@@ -272,11 +276,9 @@ VIEWS.read = function(){
   const {ch, story, index} = found; currentChapter = found;
   setStoryAccent(story);
   const r = chapterResolved(ch);
-  if (ch.is_nsfw) {
-    return isReadable(r) ? readerExternalChapter(ch, story, index, r) : readerLocked(ch, story, index, r);
-  }
   if (r.state === "preview") return readerPreview(ch, story, index, r);
   if (!isReadable(r)) return readerLocked(ch, story, index, r);
+  if (ch.backend && ch.is_nsfw && story.mature_code_max_chapter === null && ch.external_url) return readerExternalChapter(ch, story, index, r);
   if (ch.backend && !ch.content) {
     if (!ch.contentLoading && !ch.contentError) loadReaderChapterFromBackend(ch.id).then(() => render());
     const message = ch.contentError || "Loading secure chapter text from Supabase...";
@@ -392,7 +394,6 @@ function readerNavButtons(ch, story, index) {
 function readerFull(ch, story, index, r){
   const st=store.settings;
   const themeClass=`theme-${normalizeReaderTheme(st.readerTheme)}`;
-  if (ch.is_nsfw) return readerExternalChapter(ch, story, index, r);
   if (typeof loadChapterCommunity === "function" && !(communityState.commentsLoaded[ch.id] && communityState.reactionsLoaded[ch.id])) {
     loadChapterCommunity(ch.id).then(ok => { if (ok && currentChapter?.ch?.id === ch.id) renderReaderOnly(); });
   }
@@ -400,8 +401,9 @@ function readerFull(ch, story, index, r){
   const next = story.chapters[index+1];
   const nr = next?chapterResolved(next):null;
   const statsSpan = isAdmin() ? ` &middot; <span class="admin-stats" style="color:var(--accent); font-weight:bold;"><i class="fa-solid fa-eye"></i> ${ch.views || 0} views</span>` : '';
+  const matureBadge = ch.is_nsfw ? ` <span class="badge mature" style="background:rgba(225,29,72,0.14); color:#fb7185; border:1px solid rgba(225,29,72,0.28); font-size:0.68rem; padding:2px 8px; border-radius:12px; vertical-align:middle; margin-left:6px;">18+ Mature</span>` : '';
   return readerShell(themeClass, `
-    <h1 class="ch-title">${ch.title}</h1>
+    <h1 class="ch-title">${ch.title}${matureBadge}</h1>
     <div class="ch-by">${story.title} &middot; ${ch.wordCount || (ch.readTime * 220)} words &middot; ${r.isEarly?'Early access until '+fmtDate(ch.publicDate):'Unlocked'}${statsSpan}</div>
     ${ch.arc?`<div class="faint" style="font-size:.72rem;text-transform:uppercase;letter-spacing:.12em;margin-bottom:24px">${ch.arc}</div>`:""}
     
@@ -466,6 +468,29 @@ function readerPreview(ch, story, index, r){
   `);
 }
 function readerLocked(ch, story, index, r){
+  const isMatureCodeGate = ch.access_state_backend === "locked_mature_code";
+  if (ch.is_nsfw && !ch.required_tier_id && !isMatureCodeGate && !isReadable(r)) {
+    return `<div class="locked-fallback"><h2>${esc(ch.title)}</h2><p class="muted">${esc(reasonFor(ch,r))}</p>
+      <button class="btn ghost" data-nav="/story/${esc(story.slug)}" data-act="close-sheet">Back to book</button></div>`;
+  }
+  if (isMatureCodeGate) {
+    return `<div class="locked-fallback" style="${storyAccentVars(story)}">
+      <div class="emblem" style="width:84px;height:84px">${I.key}</div>
+      <h1>${esc(ch.title)}</h1>
+      <div class="sub">${esc(story.title)}</div>
+      <div class="card" style="max-width:460px;margin:0 auto 18px;text-align:left">
+        <div class="ax locked" style="font-size:1rem;margin-bottom:8px"><span class="ic" style="width:20px;height:20px">${I.lock}</span>Mature chapter access required</div>
+        <p class="muted" style="font-size:.9rem;margin:0 0 6px">You do not have access to this chapter. Please subscribe or use an access code to access this chapter.</p>
+        <p class="faint" style="font-size:.76rem;margin:0">Sign in to redeem a lifetime Webnovel access code or connect an active membership.</p>
+      </div>
+      <div class="col-flex" style="gap:9px;max-width:340px;margin:0 auto">
+        <button class="btn story block" data-act="open-membership">${I.vault}Subscribe</button>
+        <button class="btn ghost block" data-act="redeem-access-code" data-chapter-id="${esc(ch.id)}">${I.key}Redeem Access Code</button>
+        <button class="btn ghost block" data-act="share-chapter" data-chapter-id="${esc(ch.id)}">${I.share}Share direct link</button>
+        <button class="btn ghost" data-nav="/story/${esc(story.slug)}">${I.book}Back to book</button>
+      </div>
+    </div>`;
+  }
   return `<div class="locked-fallback" style="${storyAccentVars(story)}">
     <div class="emblem" style="width:84px;height:84px">${r.state==='expired'?I.lockOpen:r.state==='pending'?I.sync:r.state==='key'?I.key:I.lock}</div>
     <h1>${ch.title}</h1>

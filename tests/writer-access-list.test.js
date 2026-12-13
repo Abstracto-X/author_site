@@ -121,3 +121,20 @@ test('audience copy follows real tier rank rather than source slugs or array pos
     tiers[1].name = 'Renamed Crew';
     assert.match(format(chapters, tiers), /^Unlocked for Renamed Crew:/);
 });
+
+test('mature access list follows the cutoff and refuses unavailable chapters', () => {
+    const tiers = [{ id:'l', name:'Resident Licker', tier_rank:10 }, {id:'pass', name:'Mature Pass', tier_rank:5}];
+    const chapter = {id:'x', is_nsfw:true, chapter_order:90, title:'Access', required_tier_id:'l'};
+    const context = vm.createContext({URL, chapter, tiers});
+    vm.runInContext(formatterSource, context);
+    const copy = () => vm.runInContext("chapterAccessListText(chapterAccessListEntries([chapter],tiers,'https://example.org/',90))", context);
+    assert.match(copy(), /^Unlocked for Mature Access Pass and paid tiers/);
+    chapter.required_tier_id = null;
+    assert.match(copy(), /^Unlocked for Mature Access Pass and paid tiers/);
+    chapter.chapter_order = 91;
+    assert.throws(copy, /Access tier is missing/);
+    chapter.required_tier_id = 'pass';
+    assert.throws(copy, /Access tier is missing/);
+    chapter.required_tier_id = 'l';
+    assert.match(copy(), /^Unlocked for Resident Licker/);
+});

@@ -4,6 +4,21 @@ Generated from the linked Supabase project on 2026-06-29. This is the compact so
 
 ## Architecture
 
+### Pending owner-reviewed Webnovel mature-threshold & hosted `is_nsfw` gating migration (2026-12-13)
+
+`supabase/migrations/20261213211500_webnovel_mature_threshold_access_code.sql` is **staged and verified on disposable local PostgreSQL (`tests/webnovel-mature-threshold-postgres.test.mjs`), NOT applied to production** (independent of the Patreon Phase 4 reconciler). It:
+- Seeds active rank-`5` tier `webnovel-pass` (`Mature Access Pass`) in `public.reader_access_tiers` with zero Patreon/Boosty `provider_tier_mappings`.
+- Adds `stories.mature_code_max_chapter INTEGER NOT NULL DEFAULT 0 CHECK (mature_code_max_chapter >= 0)`.
+- Adds `public.has_active_tier_rank(target_user_id, min_rank)` and `public.can_user_read_chapter(target_user_id, chapter_row, story_mature_max)` (both honoring `writer_test_account_tier_override`).
+- Tightens `public.has_active_gallery_subscription()` to require `t.tier_rank >= 10` in both override and entitlement branches so rank-`5` access-code holders do not unlock paid mature gallery imagery.
+- Updates `public.chapter_is_public()` and `chapters_public_free_select` RLS to require `COALESCE(is_nsfw, FALSE) = FALSE`, and updates `chapters_entitled_select` to delegate to `can_user_read_chapter()`.
+- Updates `get_chapter_catalog()` and `get_reader_chapter()` to return hosted `content` for authorized `is_nsfw = true` readers, emit `access_state = 'locked_mature_code'` when `is_nsfw = true` and `chapter_order <= stories.mature_code_max_chapter` for unauthorized visitors, and fail closed above the threshold when `required_tier_id IS NULL`.
+- Updates `enqueue_chapter_publish_notifications()` to gate notification fan-out via `can_user_read_chapter()` so `is_nsfw` chapters with `required_tier_id IS NULL` never notify unentitled readers.
+
+Both chapter RPCs return null mature previews and external links. Above the cutoff, an active assigned tier with rank at least 10 and a matching entitlement are required, including when a pass was assigned directly by mistake. The admin-only `set_writer_test_account_tier(text)` also accepts `webnovel-pass`. Writer inserts hashed lifetime codes in `access_keys` and revokes by status.
+
+Run `supabase/migrations/20261213214000_webnovel_convert_before_91.sql` only after the access migration. It marks published non-mature chapters below 91 in published stories with active rank 10+ assignments and no elapsed public release as mature, retaining their paid fallback. It raises only affected story cutoffs to at least 90 and returns converted chapter numbers by story. Both SQL files are pending owner execution.
+
 ### Pending owner-reviewed Media-first Studio migration (2026-11-24)
 
 `supabase/migrations/20261124164700_studio_media_private_access.sql` follows the pending 2026-11-23 Media Posts migration. It adds a private `studio-media` bucket and a separate content label and audience per attachment. Published parent story and post are required for reader file access. Public is open without an account; Registered excludes anonymous Auth sessions; Paid requires the specific active tier. Only separate pre-blurred NSFW teasers are available outside the attachment audience. Extreme attachments have no teaser.

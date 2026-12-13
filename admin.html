@@ -2156,7 +2156,7 @@
             },
 
             saveChapter: async (id, record, options = {}) => {
-                record.word_count = Utils.htmlToPlainText(record.content || '').split(/\s+/).filter(w => w).length;
+                if (Object.hasOwn(record, 'content')) record.word_count = Utils.htmlToPlainText(record.content || '').split(/\s+/).filter(w => w).length;
                 let saved;
                 if (id) {
                     const { data, error } = await supabaseClient.from('chapters').update(record).eq('id', id).select().single();
@@ -2648,7 +2648,7 @@
                 if (!policy?.enabled) return [];
                 const windows = Array.isArray(policy.rules?.windows) ? policy.rules.windows : [];
                 const byId = Object.fromEntries(tiers.map(t => [t.id, t]));
-                const ranked = [...windows].filter(w => w.tier_id && Number(w.count) > 0).sort((a,b) => (byId[b.tier_id]?.tier_rank || 0) - (byId[a.tier_id]?.tier_rank || 0));
+                const ranked = [...windows].filter(w => w.tier_id && byId[w.tier_id]?.slug !== 'webnovel-pass' && Number(w.count) > 0).sort((a,b) => (byId[b.tier_id]?.tier_rank || 0) - (byId[a.tier_id]?.tier_rank || 0));
                 const published = chapters.filter(c => c.is_published).sort((a,b) => (Number(b.chapter_order)||0) - (Number(a.chapter_order)||0));
                 const updates = [];
                 let cursor = 0;
@@ -2853,6 +2853,11 @@
                         <input type="text" class="form-input" id="f-world_title" value="${story.world_title || ''}">
                     </div>
                     <div class="form-group">
+                        <label class="form-label">Mature Access-Code Chapter Threshold (Webnovel)</label>
+                        <input type="number" class="form-input" id="f-mature_code_max_chapter" ${id && story.mature_code_max_chapter == null ? 'disabled' : ''} min="0" step="1" value="${Number(story.mature_code_max_chapter || 0)}">
+                        <small style="color:#9ca3af;display:block;margin-top:.35rem">Published NSFW chapters with chapter order &le; this number unlock for Mature Access Pass (rank 5) and all paid tiers. Set 0 to require paid tiers only.</small>
+                    </div>
+                    <div class="form-group">
                         <label class="form-checkbox">
                             <input type="checkbox" id="f-is_published" ${story.is_published ? 'checked' : ''}>
                             Published
@@ -2900,6 +2905,11 @@
                         world_title: document.getElementById('f-world_title').value,
                         is_published: document.getElementById('f-is_published').checked
                     };
+                    const cutoff = document.getElementById('f-mature_code_max_chapter');
+                    if (!cutoff.disabled && (id || cutoff.valueAsNumber > 0)) {
+                        if (!cutoff.reportValidity()) return;
+                        record.mature_code_max_chapter = cutoff.valueAsNumber || 0;
+                    }
                     await DB.saveStory(id || null, record);
                     Modal.close();
                     UI.showToast('Story saved!');
@@ -2954,7 +2964,7 @@
                     chapter.chapter_order = chapters.length;
                 }
 
-                const tierOptions = ['<option value="">Free / public when published</option>', ...tiers.map(t => `<option value="${t.id}" ${t.id === chapter.required_tier_id ? 'selected' : ''}>${Utils.escapeHtml(t.name)} (rank ${t.tier_rank})</option>`)].join('');
+                const tierOptions = ['<option value="">Free / public when published</option>', ...tiers.filter(t => t.slug !== 'webnovel-pass').map(t => `<option value="${t.id}" ${t.id === chapter.required_tier_id ? 'selected' : ''}>${Utils.escapeHtml(t.name)} (rank ${t.tier_rank})</option>`)].join('');
                 const publicReleaseValue = chapter.public_release_at ? new Date(chapter.public_release_at).toISOString().slice(0, 16) : '';
 
                 const html = `
@@ -3009,7 +3019,7 @@
                         <div class="form-group">
                             <label class="form-checkbox">
                                 <input type="checkbox" id="f-is_nsfw" ${chapter.is_nsfw ? 'checked' : ''}>
-                                NSFW / external-only chapter
+                                NSFW / hosted mature chapter
                             </label>
                         </div>
                         <div class="form-group">
@@ -3096,7 +3106,6 @@
                     const publicReleaseValue = document.getElementById('f-public_release_at')?.value || '';
                     const isNsfw = document.getElementById('f-is_nsfw')?.checked || false;
                     const externalUrl = document.getElementById('f-external_url')?.value.trim() || null;
-                    if (isNsfw && !externalUrl) throw new Error('NSFW/external-only chapters need an external URL.');
                     const record = {
                         story_id: State.selectedStoryId,
                         title: document.getElementById('f-title').value,
@@ -3105,7 +3114,7 @@
                         is_published: document.getElementById('f-is_published').checked,
                         required_tier_id: requiredTierId,
                         public_release_at: publicReleaseValue ? new Date(publicReleaseValue).toISOString() : null,
-                        preview_text: document.getElementById('f-preview_text')?.value || Utils.makePreviewFromHtml(document.getElementById('f-content').innerHTML),
+                        preview_text: document.getElementById('f-preview_text')?.value || (isNsfw ? null : Utils.makePreviewFromHtml(document.getElementById('f-content').innerHTML)),
                         is_nsfw: isNsfw,
                         external_url: externalUrl
                     };
@@ -3275,7 +3284,8 @@
             },
 
             providerMappingForm: async (id = null) => {
-                const [tiers, mappings] = await Promise.all([DB.getAccessTiers(), DB.getProviderMappings().catch(() => [])]);
+                const [allTiers, mappings] = await Promise.all([DB.getAccessTiers(), DB.getProviderMappings().catch(() => [])]);
+                const tiers = allTiers.filter(t => t.slug !== 'webnovel-pass');
                 if (!tiers.length) { UI.showToast('Create an access tier first.', 'error'); return; }
                 const mapping = id ? mappings.find(m => m.id === id) : { provider: 'patreon', provider_tier_id: '', provider_tier_label: '', tier_id: tiers[0].id, is_active: true };
                 const html = `
@@ -4317,7 +4327,7 @@
                                     <th>Words</th>
                                     <th>Status</th>
                                     <th>Access</th>
-                                    <th>External</th>
+                                    <th>Mature (NSFW)</th>
                                     <th>Actions</th>
                                 </tr>
                             </thead>
@@ -4328,8 +4338,15 @@
                                         <td><strong>${Utils.escapeHtml(c.title)}</strong></td>
                                         <td>${c.word_count || 0}</td>
                                         <td><span class="status-badge ${c.is_published ? 'status-published' : 'status-draft'}">${c.is_published ? 'Published' : 'Draft'}</span></td>
-                                        <td>${c.required_tier_id ? `<span class="status-badge status-draft"><i class="fas fa-lock"></i> ${Utils.escapeHtml(tierLookup[c.required_tier_id]?.name || 'Tier required')}</span>` : '<span class="status-badge status-published">Free</span>'}</td>
-                                        <td>${c.is_nsfw ? `<span class="status-badge status-draft"><i class="fas fa-external-link-alt"></i> NSFW</span>` : '-'}</td>
+                                        <td>
+                                            ${c.required_tier_id ? `<span class="status-badge status-draft"><i class="fas fa-lock"></i> ${Utils.escapeHtml(tierLookup[c.required_tier_id]?.name || 'Tier required')}</span>` : `<span class="status-badge status-published">${c.is_nsfw ? 'Threshold' : 'Free'}</span>`}
+                                            ${c.is_nsfw && c.required_tier_id ? `<button class="btn btn-secondary btn-sm" style="margin-left:6px;padding:2px 8px;font-size:0.7rem" onclick="Forms.quickClearChapterTier('${c.id}')" title="Clear paid tier so this mature chapter follows the story threshold">Use threshold</button>` : ''}
+                                        </td>
+                                        <td>
+                                            <button class="btn ${c.is_nsfw ? 'btn-danger' : 'btn-secondary'} btn-sm" onclick="Forms.quickToggleChapterNsfw('${c.id}', ${!c.is_nsfw})" title="Toggle mature (is_nsfw) gating">
+                                                ${c.is_nsfw ? '<i class="fas fa-fire"></i> NSFW ON' : 'NSFW OFF'}
+                                            </button>
+                                        </td>
                                         <td>
                                             <div class="action-btns">
                                                 <button class="btn btn-secondary btn-sm" onclick="Forms.chapterForm('${c.id}')" title="Edit"><i class="fas fa-edit"></i></button>
@@ -5333,7 +5350,7 @@
             const chapter = editingId === 'new'
                 ? { title:'', content:'', chapter_order:(chapters.length + 1), is_published:false, story_id:State.selectedStoryId, required_tier_id:null, public_release_at:'', preview_text:'', is_nsfw:false, external_url:'' }
                 : (chapters.find(c => c.id === editingId) || null);
-            const tierOptions = ['<option value="">Free / public when published</option>', ...tiers.map(t => `<option value="${t.id}" ${chapter?.required_tier_id === t.id ? 'selected' : ''}>${Utils.escapeHtml(t.name)} (rank ${t.tier_rank})</option>`)].join('');
+            const tierOptions = ['<option value="">Free / public when published</option>', ...tiers.filter(t => t.slug !== 'webnovel-pass').map(t => `<option value="${t.id}" ${chapter?.required_tier_id === t.id ? 'selected' : ''}>${Utils.escapeHtml(t.name)} (rank ${t.tier_rank})</option>`)].join('');
             const publicReleaseValue = chapter?.public_release_at ? new Date(chapter.public_release_at).toISOString().slice(0, 16) : '';
             const chapterTitle = chapter?.title || '';
             const chapterTierLabel = chapter?.required_tier_id ? (tierLookup[chapter.required_tier_id]?.name || 'Tier gated') : 'Public';
@@ -5378,8 +5395,9 @@
                                         <div class="writer-item-submeta">
                                             <span class="writer-word-meta">${c.word_count || 0} words</span>
                                             <div class="writer-meta-right">
-                                                ${c.required_tier_id ? `<span class="writer-tier-pill" title="${Utils.escapeAttr(tierLookup[c.required_tier_id]?.name || 'Tier gated')}"><i class="fas fa-lock"></i><span class="label">${Utils.escapeHtml(tierLookup[c.required_tier_id]?.name || 'Tier gated')}</span></span>` : '<span class="writer-access-pill">Public</span>'}
-                                                ${c.is_nsfw ? '<span class="writer-flag-pill">NSFW</span>' : ''}
+                                                ${c.required_tier_id ? `<span class="writer-tier-pill" title="${Utils.escapeAttr(tierLookup[c.required_tier_id]?.name || 'Tier gated')}"><i class="fas fa-lock"></i><span class="label">${Utils.escapeHtml(tierLookup[c.required_tier_id]?.name || 'Tier gated')}</span></span>` : `<span class="writer-access-pill">${c.is_nsfw ? 'Threshold' : 'Public'}</span>`}
+                                                <button type="button" class="writer-flag-pill" style="cursor:pointer;border:1px solid ${c.is_nsfw ? 'rgba(244,63,94,0.55)' : 'rgba(255,255,255,0.14)'};background:${c.is_nsfw ? 'rgba(244,63,94,0.18)' : 'rgba(255,255,255,0.04)'};color:${c.is_nsfw ? '#fda4af' : '#9ca3af'};" onclick="event.stopPropagation(); Forms.quickToggleChapterNsfw('${c.id}', ${!c.is_nsfw})" title="Toggle mature (is_nsfw) gating">${c.is_nsfw ? 'NSFW' : '+NSFW'}</button>
+                                                ${c.is_nsfw && c.required_tier_id ? `<button type="button" class="writer-access-pill" style="cursor:pointer;border:1px solid rgba(251,191,36,0.35);color:#fde68a;" onclick="event.stopPropagation(); Forms.quickClearChapterTier('${c.id}')" title="Clear paid tier so this mature chapter follows the story threshold">Clear tier</button>` : ''}
                                             </div>
                                         </div>
                                     </div>
@@ -5410,8 +5428,8 @@
                             </div>
                             <div class="writer-panel ${State.writerPanel === 'access' ? 'active' : ''}" data-writer-panel="access">
                                 <div class="form-grid"><div class="form-group"><label class="form-label">Tier State</label><select class="form-select" id="f-required_tier_id">${tierOptions}</select></div><div class="form-group"><label class="form-label">Public Release</label><input class="form-input" type="datetime-local" id="f-public_release_at" value="${publicReleaseValue}"></div></div>
-                                <div class="form-grid"><div class="form-group"><label class="form-checkbox"><input type="checkbox" id="f-is_nsfw" ${chapter.is_nsfw ? 'checked' : ''}> NSFW / external-only chapter</label></div><div class="form-group"><label class="form-label">External URL</label><input class="form-input" id="f-external_url" value="${Utils.escapeAttr(chapter.external_url || '')}" placeholder="https://..."></div></div>
-                                <p style="color:#777">External-only chapters expose the link but never send local chapter content to the reader RPC.</p>
+                                <div class="form-grid"><div class="form-group"><label class="form-checkbox"><input type="checkbox" id="f-is_nsfw" ${chapter.is_nsfw ? 'checked' : ''}> Mature / NSFW chapter (hosted, threshold/tier gated)</label></div><div class="form-group"><label class="form-label">Optional External URL</label><input class="form-input" id="f-external_url" value="${Utils.escapeAttr(chapter.external_url || '')}" placeholder="https://... (optional)"></div></div>
+                                <p style="color:#777">Mature chapters are hosted on Evil Archive. Chapters at or below the story&rsquo;s Mature Access-Code Threshold unlock for Mature Access Pass (rank 5) and all paid tiers; chapters above the threshold require the selected paid tier (or stay admin-only if no tier is set).</p>
                             </div>
                             <div class="writer-panel ${State.writerPanel === 'teaser' ? 'active' : ''}" data-writer-panel="teaser">
                                 <div class="form-group"><label class="form-label">Preview / Teaser</label><textarea class="form-textarea" id="f-preview_text" style="min-height:180px">${Utils.escapeHtml(chapter.preview_text || '')}</textarea><button class="btn btn-secondary btn-sm" style="margin-top:.5rem" onclick="document.getElementById('f-preview_text').value=Utils.makePreviewFromHtml(document.getElementById('f-content').innerHTML)"><i class="fas fa-wand-magic-sparkles"></i> Generate from chapter</button></div>
@@ -5445,6 +5463,24 @@
             document.querySelectorAll('[data-writer-panel]').forEach(section => section.classList.toggle('active', section.dataset.writerPanel === panel));
         };
 
+        Forms.quickToggleChapterNsfw = async (id, nextIsNsfw) => {
+            try {
+                UI.showLoading();
+                await DB.saveChapter(id, { is_nsfw: !!nextIsNsfw }, { skipRolling: true });
+                UI.showToast(nextIsNsfw ? 'Chapter marked NSFW (mature gated).' : 'Chapter NSFW flag cleared.');
+                Views.render('chapters');
+            } catch (err) { UI.showToast(err.message, 'error'); } finally { UI.hideLoading(); }
+        };
+
+        Forms.quickClearChapterTier = async (id) => {
+            try {
+                UI.showLoading();
+                await DB.saveChapter(id, { required_tier_id: null }, { skipRolling: true });
+                UI.showToast('Chapter tier cleared — now follows story mature threshold.');
+                Views.render('chapters');
+            } catch (err) { UI.showToast(err.message, 'error'); } finally { UI.hideLoading(); }
+        };
+
         Forms.saveInlineChapter = async (id, publishOverride = null) => {
             try {
                 UI.showLoading();
@@ -5454,7 +5490,6 @@
                 if (conflict) throw new Error(`Chapter Order ${orderValue} is already used by "${conflict.title}". Please choose a different order.`);
                 const isNsfw = document.getElementById('f-is_nsfw')?.checked || false;
                 const externalUrl = document.getElementById('f-external_url')?.value.trim() || null;
-                if (isNsfw && !externalUrl) throw new Error('NSFW/external-only chapters need an external URL.');
                 const publicReleaseValue = document.getElementById('f-public_release_at')?.value || '';
                 const record = {
                     story_id: State.selectedStoryId,
@@ -5464,7 +5499,7 @@
                     is_published: publishOverride === null ? document.getElementById('f-is_published')?.value === 'true' : !!publishOverride,
                     required_tier_id: document.getElementById('f-required_tier_id')?.value || null,
                     public_release_at: publicReleaseValue ? new Date(publicReleaseValue).toISOString() : null,
-                    preview_text: document.getElementById('f-preview_text')?.value || Utils.makePreviewFromHtml(document.getElementById('f-content').innerHTML),
+                    preview_text: document.getElementById('f-preview_text')?.value || (isNsfw ? null : Utils.makePreviewFromHtml(document.getElementById('f-content').innerHTML)),
                     is_nsfw: isNsfw,
                     external_url: externalUrl
                 };
@@ -5524,9 +5559,9 @@
                 <div class="page-header"><div><h1 class="page-title">Rolling Access</h1><p class="page-subtitle">Per-story chapter windows: newest chapters for top tiers, older non-NSFW chapters become free.</p></div><button class="btn btn-primary" onclick="Forms.saveRollingPolicy()"><i class="fas fa-save"></i> Save & Recalculate</button></div>
                 <div class="glass-card"><label class="form-label">Story</label><select class="form-select" id="rolling-story" onchange="State.selectedStoryId=this.value; Views.render('rollingAccess')">${stories.map(s=>`<option value="${s.id}" ${s.id===storyId?'selected':''}>${Utils.escapeHtml(s.title)}</option>`).join('')}</select></div>
                 <div class="glass-card"><div class="card-header"><h3 class="card-title">Tier Windows</h3><label class="form-checkbox"><input id="rolling-enabled" type="checkbox" ${policy.enabled !== false ? 'checked' : ''}> Enabled</label></div>
-                    <div class="form-grid">${tiers.map(t => `<div class="form-group"><label class="form-label">${Utils.escapeHtml(t.name)} latest chapters</label><input class="form-input rolling-window" data-tier-id="${t.id}" type="number" min="0" value="${windows.find(w=>w.tier_id===t.id)?.count || 0}"><small style="color:#666">Rank ${t.tier_rank}; higher ranks are applied first.</small></div>`).join('') || '<p style="color:#777">Create access tiers first.</p>'}</div>
+                    <div class="form-grid">${tiers.filter(t => t.slug !== 'webnovel-pass').map(t => `<div class="form-group"><label class="form-label">${Utils.escapeHtml(t.name)} latest chapters</label><input class="form-input rolling-window" data-tier-id="${t.id}" type="number" min="0" value="${windows.find(w=>w.tier_id===t.id)?.count || 0}"><small style="color:#666">Rank ${t.tier_rank}; higher ranks are applied first.</small></div>`).join('') || '<p style="color:#777">Create access tiers first.</p>'}</div>
                 </div>
-                <div class="glass-card"><div class="card-header"><h3 class="card-title">Live Matrix</h3><button class="btn btn-secondary btn-sm" onclick="Forms.recalculateRollingNow()"><i class="fas fa-rotate"></i> Recalculate now</button></div><div class="matrix-grid">${matrix.map((row, i)=>`<div class="matrix-row ${row.ch.is_nsfw?'nsfw':''}"><div>#${row.ch.chapter_order}</div><div><strong>${Utils.escapeHtml(row.ch.title)}</strong><div class="pill-row" style="margin-top:.35rem"><span class="admin-pill">Position ${i+1}</span>${row.ch.is_nsfw?'<span class="admin-pill danger">NSFW external-only</span>':''}</div></div><div>${row.ch.is_nsfw ? 'External locked' : row.tier ? Utils.escapeHtml(row.tier.name) : 'Free / public'}</div><div>${row.ch.word_count || 0} words</div></div>`).join('') || '<p style="color:#777">No published chapters for this story.</p>'}</div></div>`;
+                <div class="glass-card"><div class="card-header"><h3 class="card-title">Live Matrix</h3><button class="btn btn-secondary btn-sm" onclick="Forms.recalculateRollingNow()"><i class="fas fa-rotate"></i> Recalculate now</button></div><div class="matrix-grid">${matrix.map((row, i)=>`<div class="matrix-row ${row.ch.is_nsfw?'nsfw':''}"><div>#${row.ch.chapter_order}</div><div><strong>${Utils.escapeHtml(row.ch.title)}</strong><div class="pill-row" style="margin-top:.35rem"><span class="admin-pill">Position ${i+1}</span>${row.ch.is_nsfw?'<span class="admin-pill danger">NSFW hosted (skipped by rolling)</span>':''}</div></div><div>${row.ch.is_nsfw ? (row.tier ? Utils.escapeHtml(row.tier.name) + ' / threshold' : 'Mature threshold') : row.tier ? Utils.escapeHtml(row.tier.name) : 'Free / public'}</div><div>${row.ch.word_count || 0} words</div></div>`).join('') || '<p style="color:#777">No published chapters for this story.</p>'}</div></div>`;
         };
 
         Views.readers = async (container) => {
