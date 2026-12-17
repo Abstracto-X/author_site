@@ -32,6 +32,9 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'patreon_reconciler_watchdog') THEN
     CREATE ROLE patreon_reconciler_watchdog NOLOGIN NOINHERIT;
   END IF;
+  -- PostgreSQL 16+ non-superuser CREATEROLE (hosted Supabase postgres) needs SET membership
+  -- on patreon_reconciler_internal before ALTER FUNCTION ... OWNER TO patreon_reconciler_internal.
+  EXECUTE format('GRANT patreon_reconciler_internal TO %I', current_user);
   -- Allow PostgREST's authenticator role to switch into the dedicated narrow roles via JWT role claim.
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticator') THEN
     GRANT patreon_reconciler_worker TO authenticator;
@@ -165,10 +168,21 @@ REVOKE ALL ON TABLE public.patreon_reconciler_mutations FROM PUBLIC, anon, authe
 REVOKE ALL ON TABLE public.patreon_creator_credential_state FROM PUBLIC, anon, authenticated, service_role;
 
 -- Grant narrow table access strictly to patreon_reconciler_internal (owner of SECURITY DEFINER RPCs).
-GRANT USAGE ON SCHEMA public TO patreon_reconciler_internal;
-GRANT USAGE ON SCHEMA auth TO patreon_reconciler_internal;
-GRANT EXECUTE ON FUNCTION auth.uid() TO patreon_reconciler_internal;
-GRANT USAGE ON SCHEMA vault TO patreon_reconciler_internal;
+-- Temporarily grant CREATE on public inside this transaction so non-superuser postgres
+-- can transfer RPC ownership via ALTER FUNCTION ... OWNER TO patreon_reconciler_internal;
+-- CREATE is revoked immediately before COMMIT below.
+GRANT USAGE, CREATE ON SCHEMA public TO patreon_reconciler_internal;
+GRANT USAGE ON SCHEMA public TO patreon_reconciler_worker, patreon_reconciler_watchdog;
+DO $$
+BEGIN
+  GRANT USAGE ON SCHEMA auth TO patreon_reconciler_internal;
+  GRANT EXECUTE ON FUNCTION auth.uid() TO patreon_reconciler_internal;
+EXCEPTION
+  WHEN insufficient_privilege THEN
+    -- Hosted Supabase owns schema auth under supabase_auth_admin; auth.uid() is already callable via existing grants.
+    NULL;
+END;
+$$;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.patreon_reconciler_control TO patreon_reconciler_internal;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.patreon_reconciler_runs TO patreon_reconciler_internal;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.patreon_reconciler_mutations TO patreon_reconciler_internal;
@@ -180,9 +194,6 @@ GRANT SELECT ON TABLE public.provider_tier_mappings TO patreon_reconciler_intern
 GRANT SELECT ON TABLE public.reader_access_tiers TO patreon_reconciler_internal;
 GRANT SELECT ON TABLE public.profiles TO patreon_reconciler_internal;
 GRANT SELECT ON TABLE public.writer_test_account_tier_override TO patreon_reconciler_internal;
-GRANT SELECT, INSERT, UPDATE ON TABLE vault.secrets TO patreon_reconciler_internal;
-GRANT SELECT ON TABLE vault.decrypted_secrets TO patreon_reconciler_internal;
-GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA vault TO patreon_reconciler_internal;
 
 -- Narrow RLS policies on existing application tables for patreon_reconciler_internal
 -- (no BYPASSRLS; strictly scoped to provider = 'patreon' on links, mappings, entitlements, and audit log).
@@ -240,10 +251,10 @@ DECLARE
   v_fence_enabled boolean := false;
 BEGIN
   v_touches_patreon :=
-    (TG_OP IN ('INSERT', 'UPDATE') AND NEW.provider = 'patreon')
-    OR (TG_OP IN ('UPDATE', 'DELETE') AND OLD.provider = 'patreon');
+    (TG_OP IN ('INSERT', 'UPDATE') AND NEW.provider IS NOT DISTINCT FROM 'patreon')
+    OR (TG_OP IN ('UPDATE', 'DELETE') AND OLD.provider IS NOT DISTINCT FROM 'patreon');
 
-  IF NOT v_touches_patreon THEN
+  IF NOT COALESCE(v_touches_patreon, false) THEN
     IF TG_OP = 'DELETE' THEN
       RETURN OLD;
     END IF;
@@ -302,10 +313,10 @@ DECLARE
   v_touches_patreon boolean;
 BEGIN
   v_touches_patreon :=
-    (TG_OP IN ('INSERT', 'UPDATE') AND NEW.provider = 'patreon')
-    OR (TG_OP IN ('UPDATE', 'DELETE') AND OLD.provider = 'patreon');
+    (TG_OP IN ('INSERT', 'UPDATE') AND NEW.provider IS NOT DISTINCT FROM 'patreon')
+    OR (TG_OP IN ('UPDATE', 'DELETE') AND OLD.provider IS NOT DISTINCT FROM 'patreon');
 
-  IF NOT v_touches_patreon THEN
+  IF NOT COALESCE(v_touches_patreon, false) THEN
     IF TG_OP = 'DELETE' THEN
       RETURN OLD;
     END IF;
@@ -921,6 +932,33 @@ ALTER FUNCTION public.patreon_reconciler_apply_batch(uuid, bigint, timestamptz, 
 --    - NEVER restores obsolete/expired/NULL prior grants (routes them to manual review).
 -- ---------------------------------------------------------------------------
 
+CREATE OR REPLACE FUNCTION public.patreon_reconciler_caller_uid()
+RETURNS uuid
+LANGUAGE plpgsql
+STABLE
+SET search_path = ''
+AS $$
+DECLARE
+  v_sub text;
+BEGIN
+  v_sub := NULLIF(current_setting('request.jwt.claim.sub', true), '');
+  IF v_sub IS NULL THEN
+    BEGIN
+      v_sub := NULLIF(COALESCE(NULLIF(current_setting('request.jwt.claims', true), ''), '{}')::jsonb->>'sub', '');
+    EXCEPTION WHEN others THEN
+      v_sub := NULL;
+    END;
+  END IF;
+  IF v_sub IS NULL THEN
+    RETURN NULL;
+  END IF;
+  RETURN v_sub::uuid;
+EXCEPTION WHEN others THEN
+  RETURN NULL;
+END;
+$$;
+ALTER FUNCTION public.patreon_reconciler_caller_uid() OWNER TO patreon_reconciler_internal;
+
 CREATE OR REPLACE FUNCTION public.patreon_reconciler_set_pause(
   p_paused boolean,
   p_reason text DEFAULT NULL
@@ -944,7 +982,7 @@ BEGIN
   SET is_paused = p_paused,
       pause_reason = CASE WHEN p_paused THEN COALESCE(p_reason, 'manual_pause') ELSE NULL END,
       paused_at = CASE WHEN p_paused THEN clock_timestamp() ELSE NULL END,
-      paused_by = auth.uid(),
+      paused_by = public.patreon_reconciler_caller_uid(),
       updated_at = clock_timestamp()
   WHERE id = 1;
 
@@ -990,7 +1028,7 @@ BEGIN
   SET is_paused = true,
       pause_reason = 'paused_by_rollback',
       paused_at = v_now,
-      paused_by = auth.uid(),
+      paused_by = public.patreon_reconciler_caller_uid(),
       current_generation = current_generation + 1,
       active_run_id = NULL,
       run_lease_expires_at = NULL,
@@ -1034,7 +1072,7 @@ BEGIN
         v_manual_review_required := v_manual_review_required + 1;
         INSERT INTO public.entitlement_audit_log (user_id, actor_user_id, action, source, provider, entitlement_id, details)
         VALUES (
-          v_m.user_id, auth.uid(), 'patreon_reconcile_rollback_manual_review', 'patreon_reconciler', 'patreon', v_m.entitlement_id,
+          v_m.user_id, public.patreon_reconciler_caller_uid(), 'patreon_reconcile_rollback_manual_review', 'patreon_reconciler', 'patreon', v_m.entitlement_id,
           jsonb_build_object(
             'rolled_back_run_id', p_run_id,
             'mutation_id', v_m.id,
@@ -1061,12 +1099,12 @@ BEGIN
 
     UPDATE public.patreon_reconciler_mutations
     SET rolled_back_at = v_now,
-        rolled_back_by = auth.uid()
+        rolled_back_by = public.patreon_reconciler_caller_uid()
     WHERE id = v_m.id;
 
     INSERT INTO public.entitlement_audit_log (user_id, actor_user_id, action, source, provider, entitlement_id, details)
     VALUES (
-      v_m.user_id, auth.uid(), 'patreon_reconcile_rollback', 'patreon_reconciler', 'patreon', v_m.entitlement_id,
+      v_m.user_id, public.patreon_reconciler_caller_uid(), 'patreon_reconcile_rollback', 'patreon_reconciler', 'patreon', v_m.entitlement_id,
       jsonb_build_object('rolled_back_run_id', p_run_id, 'mutation_id', v_m.id, 'original_action', v_m.action)
     );
 
@@ -1119,7 +1157,9 @@ BEGIN
   );
 END;
 $$;
-ALTER FUNCTION public.patreon_credential_read_runtime_state() OWNER TO patreon_reconciler_internal;
+-- Owned by migration runner (postgres) so Supabase Vault + pgsodium decryption/encryption works
+-- without granting internal vault._crypto_* functions to patreon_reconciler_internal.
+-- EXECUTE remains strictly restricted to patreon_reconciler_worker below.
 
 CREATE OR REPLACE FUNCTION public.patreon_credential_acquire_refresh_lease(
   p_lease_seconds integer DEFAULT 60
@@ -1185,7 +1225,7 @@ BEGIN
   );
 END;
 $$;
-ALTER FUNCTION public.patreon_credential_acquire_refresh_lease(integer) OWNER TO patreon_reconciler_internal;
+-- Owned by migration runner (postgres) for hosted Supabase Vault + pgsodium access; EXECUTE restricted to patreon_reconciler_worker.
 
 CREATE OR REPLACE FUNCTION public.patreon_credential_commit_refresh(
   p_lease_id uuid,
@@ -1253,7 +1293,7 @@ BEGIN
   RETURN jsonb_build_object('ok', true, 'token_expires_at', p_expires_at);
 END;
 $$;
-ALTER FUNCTION public.patreon_credential_commit_refresh(uuid, text, text, timestamptz) OWNER TO patreon_reconciler_internal;
+-- Owned by migration runner (postgres) for hosted Supabase Vault + pgsodium access; EXECUTE restricted to patreon_reconciler_worker.
 
 CREATE OR REPLACE FUNCTION public.patreon_credential_mark_refresh_failure(
   p_lease_id uuid,
@@ -1337,6 +1377,9 @@ AS $$
   );
 $$;
 ALTER FUNCTION public.patreon_reconciler_watchdog_snapshot() OWNER TO patreon_reconciler_internal;
+
+-- Revoke temporary CREATE privilege now that all RPC ownership transfers are complete.
+REVOKE CREATE ON SCHEMA public FROM patreon_reconciler_internal;
 
 -- ---------------------------------------------------------------------------
 -- 7. Strict EXECUTE privileges: narrow patreon_reconciler_worker ONLY

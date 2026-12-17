@@ -40,7 +40,7 @@ Never run these verification gates against production until every gate below pas
    - Missing/wrong `X-Reconciler-Worker-Token` → expect **`401`**.
    - Valid `X-Reconciler-Worker-Token` while `is_paused = true` → expect **`200`** `{ ok: true, paused: true }` (proves `authenticator` switched to `patreon_reconciler_worker`, executed `patreon_reconciler_begin_run`, and honored DB pause).
 2. Verify `PATREON_WATCHDOG_DB_JWT` (`patreon_reconciler_watchdog`) directly against PostgREST:
-   - Calling `patreon_reconciler_health_snapshot()` → **succeeds**.
+   - Calling `patreon_reconciler_watchdog_snapshot()` → **succeeds**.
    - Calling `patreon_reconciler_apply_batch(...)`, `patreon_reconciler_rollback_run(...)`, `patreon_reconciler_set_pause(...)`, or `patreon_credential_read_runtime_state()` → **permission denied (`403` / `42501`)**.
 3. Verify `PATREON_UPDATER_DB_JWT` (`patreon_reconciler_worker`) cannot directly `INSERT`/`UPDATE`/`DELETE` `public.user_entitlements`, `public.patreon_reconciler_control`, or `public.patreon_reconciler_mutations` outside the `SECURITY DEFINER` RPCs.
 
@@ -50,7 +50,7 @@ Never run these verification gates against production until every gate below pas
    - Confirm `patreon_credential_acquire_refresh_lease()` acquires the lease, rotates via Patreon OAuth POST (`redirect: 'manual'`), commits new tokens to Vault via `patreon_credential_commit_refresh()`, and completes the sweep.
    - Run a **second** invocation immediately and verify it reads the newly persisted Vault access token (not the stale env var) and succeeds with zero refresh.
 3. **Interrupted-refresh recovery drill:**
-   - Acquire a refresh lease without committing, let the lease expire, verify `patreon_reconciler_health_snapshot()` flags credential refresh attention, and confirm the next run safely recovers or halts without overwriting valid Vault tokens or leaking secrets in logs/responses.
+   - Acquire a refresh lease without committing, let the lease expire, verify `patreon_reconciler_watchdog_snapshot()` flags credential refresh attention, and confirm the next run safely recovers or halts without overwriting valid Vault tokens or leaking secrets in logs/responses.
 
 ### Gate C — Independent Watchdog Alert Delivery (Decoupled From `reader_email_queue`)
 1. Point `PATREON_WATCHDOG_ALERT_WEBHOOK_URL` at a staging webhook receiver (e.g., Discord/Slack private admin channel).

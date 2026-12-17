@@ -69,7 +69,15 @@ function readerThemeStyle(settings){
   const top=mixReaderRgb(bg,card,.35);
   const infoText=light?"#164f63":"#d5f3ff", infoAccent=light?"#0f688d":"#55c5f3";
   const captionText=light?"#7e2933":"#ffe0e2", captionAccent=light?"#a3313d":"#ff939b";
-  return `--read-bg:${rgbCss(bg)};--read-fg:${rgbCss(fg)};--read-dim:${rgbCss(dim)};--read-card:${rgbCss(card)};--read-border:${rgbCss(border,.72)};--read-top:${rgbCss(top,.96)};--system-info-text:${infoText};--system-info-accent:${infoAccent};--system-caption-text:${captionText};--system-caption-link:${captionAccent}`;
+  const readAccent=light?"#8a6515":"#d7b56d";
+  const readAccentSoft=light?"rgb(138 101 21 / .14)":"rgb(215 181 109 / .16)";
+  const readOnAccent=light?"#ffffff":"#21180b";
+  const readGood=light?"#176951":"#7fc79e";
+  const readBad=light?"#a74438":"#e18478";
+  const readMature=light?"#be123c":"#fb7185";
+  const readTrack=light?"rgb(35 40 33 / .22)":"rgb(244 240 230 / .22)";
+  const scheme=light?"light":"dark";
+  return `color-scheme:${scheme};--read-bg:${rgbCss(bg)};--read-fg:${rgbCss(fg)};--read-dim:${rgbCss(dim)};--read-card:${rgbCss(card)};--read-border:${rgbCss(border,.72)};--read-top:${rgbCss(top,.96)};--read-accent:${readAccent};--read-accent-soft:${readAccentSoft};--read-on-accent:${readOnAccent};--read-good:${readGood};--read-bad:${readBad};--read-mature:${readMature};--read-track:${readTrack};--system-info-text:${infoText};--system-info-accent:${infoAccent};--system-caption-text:${captionText};--system-caption-link:${captionAccent}`;
 }
 applyTheme();
 

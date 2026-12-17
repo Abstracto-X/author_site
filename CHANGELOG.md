@@ -1,10 +1,19 @@
 # Changelog
 
+## 2026-12-14 15:45 Asia/Kolkata - Contrast-aware light/parchment reader color bridge
+
+Area: reader
+
+- Extended `readerThemeStyle()` in `utils.js` to emit contrast-aware `color-scheme`, `--read-accent`, `--read-accent-soft`, `--read-on-accent`, `--read-good`, `--read-bad`, `--read-mature`, and `--read-track` tokens for Light, Parchment, Dark, and Custom reader themes.
+- Bridged shared UI variables (`--text`, `--text-dim`, `--text-faint`, `--surface*`, `--border*`, `--accent*`, `--s*`, `--good`, `--bad`, `--track`) inside `.reader`, `.reader-preferences`, and `.reader-chapters-drawer` in `styles.css`, and updated `readerNavButtons()`, `readerPreview()`, `readerFull()`, `.cmt-form` placeholders, and `.locked-fallback .sub` so Light/Parchment reader pages never render dark-mode surfaces or low-contrast accents when the outer site is in Dark mode.
+- Files changed: `index.html`, `styles.css`, `js/subscription/utils.js`, `js/subscription/views/story-reader.js`, `docs/SUBSCRIPTION_FUNCTION_INDEX.md`, `CHANGELOG.md`.
+
 ## 2026-12-14 01:14 Asia/Kolkata - Tabbed reader settings drawer, 0.9rem default text & guest comments polish
 
 Area: reader
 
 - Rebased chapter reader default text size `100%` from `1.12rem` to `0.9rem` (matching the previous `80%` size) across `story-reader.js`, `events.js`, and `styles.css`, with proportional ornate system-dialog sizing and `80%–160%` scaling.
+- Fixed three reader layout/overflow issues caught by Playwright audit across `360x740`–`1440x900`: added `width: max-content; max-width: calc(100vw - 24px);` to `.reader-bar` (212px centered pill), tucked `.para .pchip` to `left: -20px` below `600px` so comment chips never clip off the left edge, and tightened `.reader-preferences` spacing/max-height (`64dvh`) so all 3 tabs have `0` vertical/horizontal overflow even at `360x740`.
 - Replaced the scrolling, slider-heavy `.reader-preferences` drawer with a compact, non-modal 3-tab layout (`Text`, `Theme`, `Tools`) using `A−/A+` and `−/+` steppers plus segmented line-spacing and width presets (`sheets.js`, `events.js`, `styles.css`).
 - Verified live Supabase `anon` `SELECT` access on `public.comments` and `public.chapter_reactions` (public read, login-only posting) and updated `commentsBlock()` with a loading state and compact guest sign-in bar so public comments stand out immediately.
 - Files changed: `index.html`, `styles.css`, `js/subscription/{sheets,events}.js`, `js/subscription/views/story-reader.js`, `docs/SUBSCRIPTION_FUNCTION_INDEX.md`, `CHANGELOG.md`.

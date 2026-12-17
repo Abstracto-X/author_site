@@ -10,6 +10,9 @@ import { handlePatreonWatchdog } from './watchdog-handler.mjs';
 Deno.serve((req) =>
   handlePatreonWatchdog(req, {
     watchdogWorkerSecret: optionalEnv('PATREON_WATCHDOG_WORKER_SECRET'),
+    resendApiKey: optionalEnv('RESEND_API_KEY'),
+    alertEmailTo: optionalEnv('PATREON_WATCHDOG_ALERT_EMAIL_TO'),
+    alertEmailFrom: optionalEnv('PATREON_WATCHDOG_EMAIL_FROM') || optionalEnv('READER_EMAIL_FROM'),
     alertWebhookUrl: optionalEnv('PATREON_WATCHDOG_ALERT_WEBHOOK_URL'),
     workerClient: () =>
       createClient(requireEnv('SUPABASE_URL'), requireEnv('SUPABASE_ANON_KEY'), {

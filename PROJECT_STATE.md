@@ -1,5 +1,62 @@
 # Project State
 
+## 2026-12-17 14:15 Asia/Kolkata — Independent Phase 4 review: NO-GO
+
+Status: BLOCKED — supersedes staging readiness for production cutover.
+
+Area: database / Edge / reader / admin. Files touched: PROJECT_STATE.md and [independent review](docs/audits/2026-12-17-phase4-independent-review.md) only.
+
+Local baseline 32 Node + 4 Python passed. Additional disposable probes reproduced fenced account deletion failure and refresh commit after lease expiry. Critical watchdog health without a destination returned 200; future-start and storage-denial reader notice failures reproduced. No hosted access or implementation changes.
+
+Remaining: address report blockers including cleanup limits, identity changes, configuration and legacy writer retirement. Verify real deployed staging handoff, scheduled recovery, inbox delivery, fence-on cascades, lock waits, bounded backlog and rollback before owner approval. Do not activate production on prior gate evidence alone.
+
+## 2026-12-17 13:55 Asia/Kolkata — Phase 4 Gmail alerts, expired-Patreon reader notice & Independent Audit Brief complete
+
+Status: READY FOR INDEPENDENT PRE-PRODUCTION AUDIT (`32/32` Node + RLS-enabled disposable PostgreSQL tests & `4/4` Python tests passing; hosted staging Gates A–D verified on `hrhoaodazzctmzuhsicp`; zero production `cqgrulawpwkrdvxagzez` mutations performed)
+
+Area:
+- Phase 4 watchdog (Resend Gmail alerts), reader expiry notice (`js/subscription/auth.js`), independent audit handoff brief
+
+Files touched:
+- `supabase/functions/patreon-reconcile-watchdog/watchdog-handler.mjs` & `index.ts` (added direct Resend Gmail alert delivery via `RESEND_API_KEY` + `PATREON_WATCHDOG_ALERT_EMAIL_TO` + `PATREON_WATCHDOG_EMAIL_FROM`, strictly isolated from `reader_email_queue`, `redirect: 'manual'`, sanitized allowlisted text only, `502 alert_delivery_failed` on failure; preserved webhook fallback)
+- `js/subscription/auth.js` (added `maybeNotifyExpiredPatreonAccess()` inside `refreshEntitlements()` — one-time per-expiry in-app toast for revoked/expired Patreon readers with no active entitlement and no `test_override`)
+- `tests/patreon-shadow-and-updater.test.mjs` (added Resend Gmail alert delivery + sanitization + `502` failure test)
+- `docs/audits/2026-12-17-phase4-independent-audit-brief.md` (single-file handoff packet for independent reviewer)
+- `PROJECT_STATE.md`
+
+Verification completed:
+- `node --check js/subscription/auth.js` & `watchdog-handler.mjs`: exit 0.
+- `node --test tests/patreon-reconcile-readonly.test.mjs tests/patreon-shadow-and-updater.test.mjs tests/patreon-phase4-postgres-integration.test.mjs`: **32 / 32 passed**.
+- `python -B tests/patreon-membership-audit-test.py`: **4 / 4 passed**.
+
+## 2026-12-17 11:03 Asia/Kolkata — Phase 4 hosted Supabase staging gates A–D PASSED (`hrhoaodazzctmzuhsicp`); 5 real-host defects caught & fixed
+
+Status: STAGING VERIFIED / READY FOR AGENT A FINAL REVIEW & OWNER CUTOVER APPROVAL (All 4 hosted Supabase staging gates A–D passed pre-fence and post-fence against isolated Free-org staging project `hrhoaodazzctmzuhsicp`; `31/31` Node + RLS-enabled disposable PostgreSQL tests & `4/4` Python tests passing; zero production `cqgrulawpwkrdvxagzez` mutations performed)
+
+Area:
+- Phase 4 entitlement updater, Vault credentials, DB write fence, OAuth handoff & watchdog (hosted staging verification)
+
+Files touched:
+- `.gitignore` (added `.env.staging`, `.env.*.local`)
+- `supabase/migrations/20261211120000_patreon_reconciler_write_foundation.sql` (5 real-host fixes caught on `hrhoaodazzctmzuhsicp`: removed broad `vault` grants / kept 3 Vault-touching credential RPCs owned by `postgres` with `EXECUTE` strictly limited to `patreon_reconciler_worker`; added `GRANT patreon_reconciler_internal TO current_user` for PG16 non-superuser `CREATEROLE`; granted temporary `CREATE ON SCHEMA public` inside transaction + immediate `REVOKE CREATE` before `COMMIT` + `USAGE` for narrow PostgREST roles; replaced `auth.uid()` inside `patreon_reconciler_internal` RPCs with schema-independent `patreon_reconciler_caller_uid()`; fixed critical SQL three-valued logic `NULL` bug in `enforce_patreon_entitlement_write_fence()` using `IS NOT DISTINCT FROM 'patreon'` + `COALESCE(..., false)` so `provider IS NULL` `access_key`/`manual` grants are never blocked)
+- `scripts/database/phase4-staging-bootstrap.sql` (synthetic-only staging bootstrap SQL, zero PII)
+- `scripts/database/run-phase4-staging-gates.mjs` (automated Gates A–D hosted runner hard-refusing production `cqgrulawpwkrdvxagzez`)
+- `tests/patreon-phase4-postgres-integration.test.mjs` (added post-fence `provider IS NULL` `access_key` regression test)
+- `docs/audits/2026-12-13-phase4-staging-verification-runbook.md` (corrected `patreon_reconciler_watchdog_snapshot()` RPC name)
+- `PROJECT_STATE.md`
+
+Verification completed:
+- Hosted staging `hrhoaodazzctmzuhsicp` (`--phase pre-fence` AND `--phase post-fence`):
+  - **Gate A (Hosted PostgREST JWT role switching):** `patreon_reconciler_watchdog` reads `patreon_reconciler_watchdog_snapshot()` (`200`) and is denied (`403`) on `begin_run`, `set_pause`, and credential RPCs; `patreon_reconciler_worker` honors DB pause (`reconciler_paused`) and is denied on `watchdog_snapshot` and direct control table writes.
+  - **Gate B (Real Hosted Supabase Vault + `pgsodium`):** `patreon_reconciler_worker` decrypted `staging_synthetic_refresh_v1`, rotated/encrypted to `staging_synthetic_access_v2`, decrypted back via hosted PostgREST, and rejected mismatched lease commits without overwriting Vault.
+  - **Gate C (Independent Watchdog Alert Delivery):** Live sanitized JSON delivered to external HTTPS endpoint (`200`, zero secrets), HTTP `502 alert_delivery_failed` surfaced on delivery failure, `reader_email_queue` untouched (`0` rows).
+  - **Gate D (OAuth Handoff, Fence Cutover & Rollback):** Pre-fence inert install verified; post-fence legacy `service_role` Patreon write BLOCKED (`patreon_entitlement_write_fenced`), `provider IS NULL` (`access_key`/`manual`) and `boosty_discord` writes unaffected, `patreon-oauth-callback` reconciler handoff saved `provider_connections` cleanly, `patreon_reconciler_worker` atomic grant succeeded (`positive_applied_count: 1`), and `patreon_reconciler_rollback_run` reverted the grant and auto-paused cleanly.
+- Local regression suite: `node --test tests/patreon-reconcile-readonly.test.mjs tests/patreon-shadow-and-updater.test.mjs tests/patreon-phase4-postgres-integration.test.mjs`: **31 / 31 passed**; `python -B tests/patreon-membership-audit-test.py`: **4 / 4 passed**.
+
+Remaining work before production cutover:
+1. Optional final Agent A review of the 5 hosted-staging fixes in `20261211120000_patreon_reconciler_write_foundation.sql` and `patreon-oauth-callback/handoff.mjs`.
+2. Owner approval of the one-time transition policy for unresolved legacy indefinite Patreon grants (`valid_until IS NULL`) and production cutover schedule (Migration 1 inert install -> production Vault seeding -> deploy updater/watchdog/OAuth handoff + retire legacy Patreon writers -> Migration 2 fence activation -> enable 5-minute scheduled sweeps).
+
 ## 2026-12-13 23:58 Asia/Kolkata — Multi-Agent UI Improvement Audit & Warm Obsidian Craft Overhaul COMPLETE
 
 Status: NEEDS REVIEW (Ready for Run 2 approval)

@@ -373,16 +373,16 @@ function readerNavButtons(ch, story, index) {
   
   return `
     <div class="reader-nav-buttons" style="display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:12px; margin: 24px 0 32px; width:100%;">
-      <button class="btn sm ghost" ${prevAct} style="display:inline-flex; align-items:center; gap:6px; min-width:105px; justify-content:center; padding: 8px 16px; font-size:0.8rem; border-radius:8px; border:1px solid var(--border); background:var(--surface); ${!prev ? 'opacity:0.3; pointer-events:none;' : ''}">
+      <button class="btn sm ghost" ${prevAct} style="display:inline-flex; align-items:center; gap:6px; min-width:105px; justify-content:center; padding: 8px 16px; font-size:0.8rem; border-radius:8px; border:1px solid var(--read-border, var(--border)); background:var(--read-card, var(--surface)); color:var(--read-fg, var(--text)); ${!prev ? 'opacity:0.3; pointer-events:none;' : ''}">
         ${I.chevL} Previous
       </button>
-      <button class="btn sm ghost" data-nav="/story/${story.slug}" style="display:inline-flex; align-items:center; gap:6px; min-width:105px; justify-content:center; padding: 8px 16px; font-size:0.8rem; border-radius:8px; border:1px solid var(--border); background:var(--surface);">
+      <button class="btn sm ghost" data-nav="/story/${story.slug}" style="display:inline-flex; align-items:center; gap:6px; min-width:105px; justify-content:center; padding: 8px 16px; font-size:0.8rem; border-radius:8px; border:1px solid var(--read-border, var(--border)); background:var(--read-card, var(--surface)); color:var(--read-fg, var(--text));">
         ${I.book} Book Hub
       </button>
-      <button class="btn sm ghost" data-act="share-chapter" data-chapter-id="${ch.id}" style="display:inline-flex; align-items:center; gap:6px; min-width:105px; justify-content:center; padding: 8px 16px; font-size:0.8rem; border-radius:8px; border:1px solid var(--border); background:var(--surface);">
+      <button class="btn sm ghost" data-act="share-chapter" data-chapter-id="${ch.id}" style="display:inline-flex; align-items:center; gap:6px; min-width:105px; justify-content:center; padding: 8px 16px; font-size:0.8rem; border-radius:8px; border:1px solid var(--read-border, var(--border)); background:var(--read-card, var(--surface)); color:var(--read-fg, var(--text));">
         ${I.share} Share
       </button>
-      <button class="btn sm ghost" ${nextAct} style="display:inline-flex; align-items:center; gap:6px; min-width:105px; justify-content:center; padding: 8px 16px; font-size:0.8rem; border-radius:8px; border:1px solid var(--border); background:var(--surface); ${!next ? 'opacity:0.3; pointer-events:none;' : ''}">
+      <button class="btn sm ghost" ${nextAct} style="display:inline-flex; align-items:center; gap:6px; min-width:105px; justify-content:center; padding: 8px 16px; font-size:0.8rem; border-radius:8px; border:1px solid var(--read-border, var(--border)); background:var(--read-card, var(--surface)); color:var(--read-fg, var(--text)); ${!next ? 'opacity:0.3; pointer-events:none;' : ''}">
         Next ${I.chevR}
       </button>
     </div>
@@ -398,7 +398,7 @@ function readerFull(ch, story, index, r){
   const next = story.chapters[index+1];
   const nr = next?chapterResolved(next):null;
   const statsSpan = isAdmin() ? ` &middot; <span class="admin-stats" style="color:var(--accent); font-weight:bold;"><i class="fa-solid fa-eye"></i> ${ch.views || 0} views</span>` : '';
-  const matureBadge = ch.is_nsfw ? ` <span class="badge mature" style="background:rgba(225,29,72,0.14); color:#fb7185; border:1px solid rgba(225,29,72,0.28); font-size:0.68rem; padding:2px 8px; border-radius:12px; vertical-align:middle; margin-left:6px;">18+ Mature</span>` : '';
+  const matureBadge = ch.is_nsfw ? ` <span class="badge mature" style="background:color-mix(in srgb, var(--read-mature, #fb7185) 12%, transparent); color:var(--read-mature, #fb7185); border:1px solid color-mix(in srgb, var(--read-mature, #fb7185) 30%, transparent); font-size:0.68rem; padding:2px 8px; border-radius:12px; vertical-align:middle; margin-left:6px;">18+ Mature</span>` : '';
   return readerShell(themeClass, `
     <h1 class="ch-title">${ch.title}${matureBadge}</h1>
     <div class="ch-by">${story.title} &middot; ${ch.wordCount || (ch.readTime * 220)} words &middot; ${r.isEarly?'Early access until '+fmtDate(ch.publicDate):'Unlocked'}${statsSpan}</div>
@@ -456,7 +456,7 @@ function readerPreview(ch, story, index, r){
         <div class="col-flex" style="gap:9px;max-width:340px;margin:0 auto">
           <button class="btn story block" data-lock="${ch.id}">${I.lockOpen}Unlock with ${ch.tier||"member access"}</button>
           <button class="btn ghost block" data-sheet="redeem">${I.key}Redeem an access key</button>
-          ${ch.publicDate?`<div class="faint" style="font-size:.76rem">Or wait for the public release on <b style="color:var(--text)">${fmtDate(ch.publicDate)}</b> (in ${daysUntil(ch.publicDate)} days).</div>`:""}
+          ${ch.publicDate?`<div class="faint" style="font-size:.76rem">Or wait for the public release on <b style="color:var(--read-fg, var(--text))">${fmtDate(ch.publicDate)}</b> (in ${daysUntil(ch.publicDate)} days).</div>`:""}
         </div>
       </div>
     </div>

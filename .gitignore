@@ -1,4 +1,6 @@
 .env
+.env.staging
+.env.*.local
 /.codegraph
 NEW_PROJECT_AI_PROMPT.md
 INDEPENDENCE_REQUIREMENTS.md

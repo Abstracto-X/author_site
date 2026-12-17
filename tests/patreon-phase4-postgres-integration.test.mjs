@@ -255,10 +255,12 @@ test('Phase 4 disposable PostgreSQL integration: inert install, role isolation, 
     `, { role: 'service_role', expectError: true });
     assert.match(fenceErrNew, /patreon_entitlement_write_fenced/i);
 
-    // Boosty / manual writes by service_role MUST remain completely unaffected!
+    // Boosty / manual / access_key (provider IS NULL!) writes by service_role MUST remain completely unaffected!
     runPsql(port, `
       INSERT INTO public.user_entitlements (user_id, tier_id, source, provider, status, valid_until)
       VALUES ('11111111-1111-1111-1111-111111111111', '00000000-0000-0000-0000-000000000010', 'provider', 'boosty_discord', 'active', now() + interval '30 days');
+      INSERT INTO public.user_entitlements (user_id, tier_id, source, provider, status, valid_until)
+      VALUES ('11111111-1111-1111-1111-111111111111', '00000000-0000-0000-0000-000000000010', 'access_key', NULL, 'active', NULL);
     `, { role: 'service_role' });
 
     // 4. Unpause as worker, then test Agent A's EXPIRED-RUN defect reproduction!

@@ -784,3 +784,66 @@ test('Phase 4 OAuth initial-grant handoff links identity without direct entitlem
     assert.equal(adminDeferred.writes.length, 1);
   }
 });
+
+test('Phase 4 watchdog supports direct Resend Gmail alert delivery (isolated from reader_email_queue), sanitizes text, and returns 502 on failure', async () => {
+  let sentUrl = null;
+  let sentAuth = null;
+  let sentBody = null;
+  const mockSnapClient = () => ({
+    rpc: async () => ({
+      data: {
+        control: { is_paused: true, pause_reason: 'ARBITRARY_SECRET_LEAK', consecutive_failures: 0, last_healthy_sweep_at: NOW },
+        credential: { needs_manual_intervention: false },
+        latest_run: { destructive_lane_halted: false },
+        soonest_active_patreon_expiry: null,
+      },
+      error: null,
+    }),
+  });
+
+  const okRes = await handlePatreonWatchdog(
+    new Request('https://x.test', { method: 'POST', headers: { 'X-Watchdog-Worker-Token': VALID_SECRET } }),
+    {
+      watchdogWorkerSecret: VALID_SECRET,
+      resendApiKey: 're_test_key_123',
+      alertEmailTo: 'owner@gmail.com',
+      alertEmailFrom: 'Evil Archive Alerts <alerts@evilarchives.com>',
+      nowIso: NOW,
+      workerClient: mockSnapClient,
+      fetchFn: async (url, init) => {
+        sentUrl = url;
+        sentAuth = init.headers.Authorization;
+        assert.equal(init.redirect, 'manual');
+        sentBody = JSON.parse(init.body);
+        return new Response(JSON.stringify({ id: 'email-1' }), { status: 200 });
+      },
+    },
+  );
+  assert.equal(okRes.status, 200);
+  const okBody = await okRes.json();
+  assert.equal(okBody.alert_channel, 'resend_email');
+  assert.equal(okBody.alert_delivered, true);
+  assert.equal(sentUrl, 'https://api.resend.com/emails');
+  assert.equal(sentAuth, 'Bearer re_test_key_123');
+  assert.deepEqual(sentBody.to, ['owner@gmail.com']);
+  assert.ok(!sentBody.text.includes('ARBITRARY_SECRET_LEAK'));
+  assert.ok(sentBody.text.includes('unrecognized_code'));
+
+  const failRes = await handlePatreonWatchdog(
+    new Request('https://x.test', { method: 'POST', headers: { 'X-Watchdog-Worker-Token': VALID_SECRET } }),
+    {
+      watchdogWorkerSecret: VALID_SECRET,
+      resendApiKey: 're_test_key_123',
+      alertEmailTo: 'owner@gmail.com',
+      alertEmailFrom: 'Evil Archive Alerts <alerts@evilarchives.com>',
+      nowIso: NOW,
+      workerClient: mockSnapClient,
+      fetchFn: async () => new Response('rate limited', { status: 429 }),
+    },
+  );
+  assert.equal(failRes.status, 502);
+  const failBody = await failRes.json();
+  assert.equal(failBody.error_code, 'alert_delivery_failed');
+  assert.equal(failBody.alert_channel, 'resend_email');
+  assert.equal(failBody.alert_status, 429);
+});

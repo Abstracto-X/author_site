@@ -120,6 +120,40 @@ function persona(){
   if (store.providerPending) return Object.assign({}, PERSONA_ACCESS.pending, { signedIn:true });
   return Object.assign({}, PERSONA_ACCESS["no-access"], { signedIn:true });
 }
+function maybeNotifyExpiredPatreonAccess(entitlements, userId){
+  if (!userId || !Array.isArray(entitlements) || !entitlements.length) return;
+  if (entitlements.some(e => e && e.source === "test_override")) return;
+  if (activeEntitlements().length > 0) return;
+
+  const nowMs = Date.now();
+  const expiredPatreon = entitlements.find(e => {
+    if (!e || String(e.provider || "").toLowerCase() !== "patreon") return false;
+    const status = String(e.status || "").toLowerCase();
+    const expiredByDate = e.valid_until ? Date.parse(e.valid_until) <= nowMs : false;
+    return status === "revoked" || status === "expired" || expiredByDate || e.is_active === false;
+  });
+  if (!expiredPatreon) return;
+
+  const seenKey = `ea_patreon_expired_seen:${userId}:${expiredPatreon.id || "latest"}:${expiredPatreon.valid_until || expiredPatreon.status || "ended"}`;
+  try {
+    if (localStorage.getItem(seenKey)) return;
+    localStorage.setItem(seenKey, new Date(nowMs).toISOString());
+  } catch (_) {}
+
+  let dateText = "";
+  if (expiredPatreon.valid_until) {
+    const parsed = new Date(expiredPatreon.valid_until);
+    if (!Number.isNaN(parsed.getTime())) {
+      dateText = parsed.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+    }
+  }
+  const detail = dateText
+    ? `Your Patreon subscription expired on ${dateText}. Resubscribe on Patreon to restore access.`
+    : "Your Patreon subscription is no longer active. Resubscribe on Patreon to restore access.";
+  if (typeof toast === "function") {
+    toast("Patreon subscription expired", detail, { icon: "alert", duration: 9000 });
+  }
+}
 async function refreshEntitlements(){
   const client = getSupabase();
   if (!client || !authState.user) { authState.entitlements = []; return []; }
@@ -128,6 +162,7 @@ async function refreshEntitlements(){
     const data = await runBackendRequest("membership access", () => client.rpc("get_my_entitlements"), { retries:0 });
     if (authState.user?.id !== userId) return [];
     authState.entitlements = Array.isArray(data) ? data : [];
+    maybeNotifyExpiredPatreonAccess(authState.entitlements, userId);
   } catch (err) {
     if (authState.user?.id !== userId) return [];
     // Preserve known access during a transient error. Raw entitlement rows are
