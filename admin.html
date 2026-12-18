@@ -3251,7 +3251,7 @@
                     <div class="form-group"><label class="form-label">Reader Profile ID, Username, or Display Name</label><input class="form-input" id="f-grant-user" placeholder="reader username or UUID"></div>
                     <div class="form-group"><label class="form-label">Tier</label><select class="form-select" id="f-grant-tier">${tiers.map(t => `<option value="${t.id}">${Utils.escapeHtml(t.name)}</option>`).join('')}</select></div>
                     <div class="form-row">
-                        <div class="form-group"><label class="form-label">Source</label><input class="form-input" id="f-grant-source" value="manual"></div>
+                        <div class="form-group"><label class="form-label">Source</label><select class="form-select" id="f-grant-source"><option value="manual" selected>Manual grant</option><option value="gift">Gift / goodwill</option><option value="support">Support recovery</option><option value="reviewer">Reviewer / beta</option></select></div>
                         <div class="form-group"><label class="form-label">Valid Until</label><input type="datetime-local" class="form-input" id="f-grant-valid-until"></div>
                     </div>
                     <div class="form-group"><label class="form-label">Note</label><textarea class="form-textarea" id="f-grant-note" placeholder="Gift, reviewer, support recovery..."></textarea></div>`;
@@ -3265,10 +3265,14 @@
                     const profile = await DB.findProfileForAccess(document.getElementById('f-grant-user').value);
                     if (!profile) throw new Error('Reader profile not found. Ask the reader to sign up first, then search by username/display name/UUID.');
                     const validUntil = document.getElementById('f-grant-valid-until').value;
+                    const allowedManualSources = new Set(['manual', 'gift', 'support', 'reviewer']);
+                    const chosenSource = String(document.getElementById('f-grant-source').value || 'manual').trim().toLowerCase();
+                    if (!allowedManualSources.has(chosenSource)) throw new Error('Manual grants must use an approved manual source (not a provider name).');
                     await DB.saveEntitlement({
                         user_id: profile.id,
                         tier_id: document.getElementById('f-grant-tier').value,
-                        source: document.getElementById('f-grant-source').value || 'manual',
+                        source: chosenSource,
+                        provider: null,
                         status: 'active',
                         valid_until: validUntil ? new Date(validUntil).toISOString() : null,
                         metadata: { note: document.getElementById('f-grant-note').value || '' }
@@ -3327,49 +3331,17 @@
             },
 
             recheckPatreon: async (button) => {
-                const connectionId = button?.dataset.connectionId;
-                if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(connectionId || '') || State.patreonRechecksPending.has(connectionId)) return;
-                const output = button.parentElement?.querySelector('output');
-                const report = (message, type) => {
-                    if (output) output.textContent = message;
-                    UI.showToast(message, type);
-                };
-                State.patreonRechecksPending.add(connectionId);
-                button.disabled = true;
-                try {
-                    const account = button.dataset.accountLabel || 'this linked account';
-                    if (!window.confirm(`Recheck Patreon for ${account}? If Patreon responds, this may update this reader’s Patreon access.`)) return;
-                    button.textContent = 'Checking…';
-                    if (output) output.textContent = '';
-                    const { data, error } = await supabaseClient.functions.invoke('sync-provider-entitlements', {
-                        body: { provider: 'admin_patreon_recheck', admin_recheck_connection_id: connectionId },
-                        timeout: 30000
-                    });
-                    const result = error ? await error.context?.clone?.().json().catch(() => null) : data;
-                    const reference = /^[0-9a-f-]{36}$/i.test(result?.request_id || '') ? ` Reference: ${result.request_id}.` : '';
-                    const stages = new Map([
-                        ['authorization', 'admin authorization'], ['load_connection', 'connection lookup'],
-                        ['load_credentials', 'credential lookup'], ['audit', 'recording the admin action'],
-                        ['token_refresh', 'token refresh'], ['save_credentials', 'saving refreshed authorization'],
-                        ['membership_lookup', 'membership lookup'], ['save_access', 'saving access']
-                    ]);
-                    if (!error && result?.status === 'matched_tier') report('Patreon reported a mapped tier. Access sync completed; refresh the CRM to review the grant.' + reference, 'success');
-                    else if (!error && result?.status === 'no_matching_tier') report('Check completed. No current Patreon tier matched a site access tier.' + reference, 'info');
-                    else if (result?.status === 'connect_required') report((result.stage === 'token_refresh' ? 'Patreon rejected the saved authorization.' : 'No saved authorization matches this connection.') + reference, 'error');
-                    else if (result?.status === 'connection_not_found') report('This active Patreon connection was not found. Refresh the CRM before trying again.' + reference, 'error');
-                    else if (result?.status === 'forbidden' || result?.status === 'unauthorized') report('An active admin session is required.' + reference, 'error');
-                    else if (result?.status === 'failed' && stages.has(result.stage)) report(`Patreon recheck failed during ${stages.get(result.stage)}.` + reference, 'error');
-                    else report('Patreon recheck could not be confirmed. Check the CRM and Edge Function logs before retrying.', 'error');
-                } catch {
-                    report('Patreon recheck could not be confirmed. Check the CRM and Edge Function logs before retrying.', 'error');
-                } finally {
-                    State.patreonRechecksPending.delete(connectionId);
-                    button.textContent = 'Recheck Patreon';
-                    button.disabled = false;
-                }
+                const output = button?.parentElement?.querySelector('output');
+                const message = 'Recheck Patreon is retired. Use read-only Look up Patreon tier; Patreon access is managed automatically by the reconciler.';
+                if (output) output.textContent = message;
+                UI.showToast(message, 'info');
             },
 
-            revokeEntitlement: async (id) => {
+            revokeEntitlement: async (id, provider = '') => {
+                if (String(provider || '').toLowerCase() === 'patreon') {
+                    UI.showToast('Patreon entitlements are managed automatically by the reconciler and cannot be revoked directly here.', 'error');
+                    return;
+                }
                 if (!await Modal.confirm('Revoke this entitlement?')) return;
                 try { UI.showLoading(); await DB.updateEntitlement(id, { status: 'revoked', valid_until: new Date().toISOString() }); UI.showToast('Entitlement revoked.'); Views.render('access'); }
                 catch (err) { UI.showToast(err.message, 'error'); }
@@ -5126,7 +5098,7 @@
                                     <td>${Utils.escapeHtml(e.provider || e.source || 'manual')}</td>
                                     <td><span class="status-badge ${e.status === 'active' ? 'status-published' : 'status-draft'}">${Utils.escapeHtml(e.status || 'active')}</span></td>
                                     <td>${Utils.escapeHtml(Utils.formatRelativeDate(e.valid_until))}</td>
-                                    <td>${e.status === 'active' ? `<button class="btn btn-danger btn-sm" onclick="Forms.revokeEntitlement('${e.id}')"><i class="fas fa-user-slash"></i> Revoke</button>` : '-'}</td>
+                                    <td>${e.status === 'active' ? (String(e.provider || '').toLowerCase() === 'patreon' ? '<span class="admin-pill" title="Managed automatically by Patreon reconciler">Managed by reconciler</span>' : `<button class="btn btn-danger btn-sm" onclick="Forms.revokeEntitlement('${e.id}','${Utils.escapeAttr(e.provider || '')}')"><i class="fas fa-user-slash"></i> Revoke</button>`) : '-'}</td>
                                 </tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:#666">No entitlements yet</td></tr>'}</tbody>
                         </table>
                     </div>
@@ -5687,8 +5659,8 @@
             };
             const readersPanel = `
                 <div class="glass-card"><div class="card-header"><h3 class="card-title">Reader Profiles</h3><span class="admin-pill">${filteredReaders.length} shown</span></div><p class="crm-panel-note">Search narrows profiles and related grant rows without forcing every CRM table onto the page at once.</p>${tableShell(`<table class="data-table"><thead><tr><th>Name</th><th>Username</th><th>User ID</th><th>Joined</th><th>Actions</th></tr></thead><tbody>${filteredReaders.map(p=>`<tr id="reader-${p.id}"><td><strong>${Utils.escapeHtml(p.display_name || p.id)}</strong></td><td>${Utils.escapeHtml(p.username || '-')}</td><td><code>${Utils.escapeHtml(p.id)}</code></td><td>${Utils.formatRelativeDate(p.created_at)}</td><td><button class="btn btn-secondary btn-sm" onclick="State.readerSearch='${p.id}'; State.readerCrmTab='readers'; Views.render('readers')"><i class="fas fa-filter"></i> Focus</button></td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:#666">No matching reader profiles.</td></tr>'}</tbody></table>`)}</div>
-                <div class="glass-card"><div class="card-header"><h3 class="card-title">Entitlements / Grants</h3><button class="btn btn-primary btn-sm" onclick="Forms.manualGrantForm()"><i class="fas fa-user-check"></i> Manual Grant</button></div>${tableShell(`<table class="data-table"><thead><tr><th>Reader</th><th>Tier</th><th>Source</th><th>Status</th><th>Valid Until</th><th>Actions</th></tr></thead><tbody>${filteredEntitlements.map(e=>`<tr><td><a href="#reader-${e.user_id}" onclick="State.readerSearch='${e.user_id}'; State.readerCrmTab='readers'; Views.render('readers')" style="color:var(--accent-color)">${Utils.escapeHtml(e.profiles?.display_name || e.profiles?.username || profileLabel(e.user_id))}</a></td><td>${Utils.escapeHtml(e.reader_access_tiers?.name || 'Unknown tier')}</td><td>${Utils.escapeHtml(e.provider || e.source || 'manual')}</td><td><span class="status-badge ${e.status === 'active' ? 'status-published' : 'status-draft'}">${Utils.escapeHtml(e.status || 'active')}</span></td><td>${Utils.formatRelativeDate(e.valid_until)}</td><td>${e.status === 'active' ? `<button class="btn btn-danger btn-sm" onclick="Forms.revokeEntitlement('${e.id}')"><i class="fas fa-user-slash"></i> Revoke</button>` : '-'}</td></tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:#666">No entitlements found.</td></tr>'}</tbody></table>`)}</div>`;
-            const providersPanel = `<div class="glass-card"><div class="card-header"><h3 class="card-title">Provider Connections</h3><span class="admin-pill">${filteredConnections.length} shown</span></div><p class="crm-panel-note">External account links, sync status, and provider account labels.</p>${tableShell(`<table class="data-table"><thead><tr><th>Reader</th><th>Provider</th><th>Account</th><th>Status</th><th>Synced</th><th>Actions</th></tr></thead><tbody>${filteredConnections.map(c=>`<tr><td><a href="#reader-${c.user_id}" onclick="State.readerSearch='${c.user_id}'; State.readerCrmTab='readers'; Views.render('readers')" style="color:var(--accent-color)">${Utils.escapeHtml(c.profiles?.display_name || profileLabel(c.user_id))}</a></td><td>${Utils.escapeHtml(c.provider)}</td><td>${Utils.escapeHtml(c.provider_account_label || c.provider_user_id || '-')}</td><td>${Utils.escapeHtml(c.status)}</td><td>${Utils.formatRelativeDate(c.last_synced_at || c.updated_at)}</td><td>${c.provider === 'patreon' && c.status === 'active' ? `<button type="button" class="btn btn-secondary btn-sm" data-connection-id="${Utils.escapeAttr(c.id)}" data-account-label="${Utils.escapeAttr(c.provider_account_label || c.provider_user_id || '')}" onclick="Forms.recheckPatreon(this)">Recheck Patreon</button> <button type="button" class="btn btn-secondary btn-sm" data-connection-id="${Utils.escapeAttr(c.id)}" onclick="Forms.lookupPatreonTier(this)">Look up Patreon tier</button><output class="crm-panel-note" aria-live="polite" style="display:block"></output>` : '—'}</td></tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:#666">No provider connections.</td></tr>'}</tbody></table>`)}</div>`;
+                <div class="glass-card"><div class="card-header"><h3 class="card-title">Entitlements / Grants</h3><button class="btn btn-primary btn-sm" onclick="Forms.manualGrantForm()"><i class="fas fa-user-check"></i> Manual Grant</button></div>${tableShell(`<table class="data-table"><thead><tr><th>Reader</th><th>Tier</th><th>Source</th><th>Status</th><th>Valid Until</th><th>Actions</th></tr></thead><tbody>${filteredEntitlements.map(e=>`<tr><td><a href="#reader-${e.user_id}" onclick="State.readerSearch='${e.user_id}'; State.readerCrmTab='readers'; Views.render('readers')" style="color:var(--accent-color)">${Utils.escapeHtml(e.profiles?.display_name || e.profiles?.username || profileLabel(e.user_id))}</a></td><td>${Utils.escapeHtml(e.reader_access_tiers?.name || 'Unknown tier')}</td><td>${Utils.escapeHtml(e.provider || e.source || 'manual')}</td><td><span class="status-badge ${e.status === 'active' ? 'status-published' : 'status-draft'}">${Utils.escapeHtml(e.status || 'active')}</span></td><td>${Utils.formatRelativeDate(e.valid_until)}</td><td>${e.status === 'active' ? (String(e.provider || '').toLowerCase() === 'patreon' ? '<span class="admin-pill" title="Managed automatically by Patreon reconciler">Managed by reconciler</span>' : `<button class="btn btn-danger btn-sm" onclick="Forms.revokeEntitlement('${e.id}','${Utils.escapeAttr(e.provider || '')}')"><i class="fas fa-user-slash"></i> Revoke</button>`) : '-'}</td></tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:#666">No entitlements found.</td></tr>'}</tbody></table>`)}</div>`;
+            const providersPanel = `<div class="glass-card"><div class="card-header"><h3 class="card-title">Provider Connections</h3><span class="admin-pill">${filteredConnections.length} shown</span></div><p class="crm-panel-note">External account links, sync status, and provider account labels.</p>${tableShell(`<table class="data-table"><thead><tr><th>Reader</th><th>Provider</th><th>Account</th><th>Status</th><th>Synced</th><th>Actions</th></tr></thead><tbody>${filteredConnections.map(c=>`<tr><td><a href="#reader-${c.user_id}" onclick="State.readerSearch='${c.user_id}'; State.readerCrmTab='readers'; Views.render('readers')" style="color:var(--accent-color)">${Utils.escapeHtml(c.profiles?.display_name || profileLabel(c.user_id))}</a></td><td>${Utils.escapeHtml(c.provider)}</td><td>${Utils.escapeHtml(c.provider_account_label || c.provider_user_id || '-')}</td><td>${Utils.escapeHtml(c.status)}</td><td>${Utils.formatRelativeDate(c.last_synced_at || c.updated_at)}</td><td>${c.provider === 'patreon' && c.status === 'active' ? `<button type="button" class="btn btn-secondary btn-sm" data-connection-id="${Utils.escapeAttr(c.id)}" onclick="Forms.lookupPatreonTier(this)">Look up Patreon tier</button><output class="crm-panel-note" aria-live="polite" style="display:block"></output>` : '—'}</td></tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:#666">No provider connections.</td></tr>'}</tbody></table>`)}</div>`;
             const redemptionsPanel = `<div class="glass-card"><div class="card-header"><h3 class="card-title">Access Key Redemptions</h3><span class="admin-pill">${filteredRedemptions.length} shown</span></div><p class="crm-panel-note">Recent key claims and the entitlement IDs they created.</p>${tableShell(`<table class="data-table"><thead><tr><th>When</th><th>Reader</th><th>Key</th><th>Campaign</th><th>Entitlement</th></tr></thead><tbody>${filteredRedemptions.map(r=>`<tr><td>${Utils.formatRelativeDate(r.redeemed_at)}</td><td><a href="#reader-${r.user_id}" onclick="State.readerSearch='${r.user_id}'; State.readerCrmTab='readers'; Views.render('readers')" style="color:var(--accent-color)">${Utils.escapeHtml(profileLabel(r.user_id))}</a></td><td><code>${Utils.escapeHtml(r.access_keys?.key_prefix || r.key_id || '-')}</code></td><td>${Utils.escapeHtml(r.access_keys?.campaign || r.access_keys?.label || '-')}</td><td><code>${Utils.escapeHtml(r.entitlement_id || '-')}</code></td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:#666">No key redemptions.</td></tr>'}</tbody></table>`)}</div>`;
             const auditPanel = `<div class="glass-card"><div class="card-header"><h3 class="card-title">Entitlement Audit Log</h3><span class="admin-pill">${filteredAudit.length} shown</span></div><p class="crm-panel-note">Entitlement mutations and provider/key details. Long JSON details wrap inside the scroll-safe table.</p>${tableShell(`<table class="data-table"><thead><tr><th>When</th><th>User</th><th>Action</th><th>Source</th><th>Details</th></tr></thead><tbody>${filteredAudit.map(a=>`<tr><td>${Utils.formatRelativeDate(a.created_at)}</td><td><a href="#reader-${a.user_id}" onclick="State.readerSearch='${a.user_id || ''}'; State.readerCrmTab='readers'; Views.render('readers')" style="color:var(--accent-color)">${Utils.escapeHtml(profileLabel(a.user_id))}</a></td><td>${Utils.escapeHtml(a.action)}</td><td>${Utils.escapeHtml(a.provider || a.source || '-')}</td><td><code>${Utils.escapeHtml(JSON.stringify(a.details || {}))}</code></td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:#666">No audit events.</td></tr>'}</tbody></table>`)}</div>`;
             const panels = { readers: readersPanel, providers: providersPanel, redemptions: redemptionsPanel, audit: auditPanel };

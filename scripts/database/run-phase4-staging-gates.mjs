@@ -25,7 +25,18 @@ import path from 'node:path';
 import { handlePatreonWatchdog } from '../../supabase/functions/patreon-reconcile-watchdog/watchdog-handler.mjs';
 import { handleReconcilerOAuthHandoff } from '../../supabase/functions/patreon-oauth-callback/handoff.mjs';
 
-const FORBIDDEN_PROD_REF = 'cqgrulawpwkrdvxagzez';
+const ALLOWED_STAGING_ORIGINS = new Set([
+  'https://hrhoaodazzctmzuhsicp.supabase.co',
+]);
+
+function redactWebhookUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    return `${u.origin}/[redacted]`;
+  } catch {
+    return '[redacted]';
+  }
+}
 
 function loadDotEnvFile(filePath) {
   if (!fs.existsSync(filePath)) return;
@@ -131,6 +142,13 @@ function makeSupabaseLikeClient(rest) {
               filters.push(`${encodeURIComponent(col)}=eq.${encodeURIComponent(val)}`);
               return chain;
             },
+            async maybeSingle() {
+              const q = `select=${encodeURIComponent(cols)}${filters.length ? `&${filters.join('&')}` : ''}&limit=1`;
+              const r = await rest.request('GET', `${table}?${q}`);
+              if (!r.ok) return { data: null, error: { message: JSON.stringify(r.error) } };
+              const row = Array.isArray(r.data) ? r.data[0] || null : r.data || null;
+              return { data: row, error: null };
+            },
             async then(resolve) {
               const q = `select=${encodeURIComponent(cols)}${filters.length ? `&${filters.join('&')}` : ''}`;
               const r = await rest.request('GET', `${table}?${q}`);
@@ -154,8 +172,8 @@ async function run() {
   }
 
   const baseUrl = requireEnv('STAGING_SUPABASE_URL').replace(/\/+$/, '');
-  if (baseUrl.toLowerCase().includes(FORBIDDEN_PROD_REF)) {
-    throw new Error(`REFUSED: Production project ref ${FORBIDDEN_PROD_REF} is strictly forbidden.`);
+  if (!ALLOWED_STAGING_ORIGINS.has(baseUrl)) {
+    throw new Error(`REFUSED: STAGING_SUPABASE_URL (${baseUrl}) is not in the explicit staging allowlist.`);
   }
   const anonKey = requireEnv('STAGING_ANON_KEY');
   const serviceKey = requireEnv('STAGING_SERVICE_ROLE_KEY');
@@ -201,12 +219,16 @@ async function run() {
   assert.equal(beginPaused.data?.error_code, 'reconciler_paused');
   console.log('  PASS: patreon_reconciler_worker -> begin_run honors DB pause (reconciler_paused)');
 
-  // 4. Worker JWT MUST be denied watchdog snapshot and direct table writes
+  // 4. Worker JWT MUST be denied watchdog snapshot, rollback_run, historical cleanup, and direct table writes
   const workerWdDenied = await workerRest.rpc('patreon_reconciler_watchdog_snapshot');
   assert.ok(workerWdDenied.status === 401 || workerWdDenied.status === 403, `Expected worker denied on watchdog_snapshot, got ${workerWdDenied.status}`);
+  const workerRbDenied = await workerRest.rpc('patreon_reconciler_rollback_run', { p_run_id: '00000000-0000-4000-8000-000000000000' });
+  assert.ok(workerRbDenied.status === 401 || workerRbDenied.status === 403, `Expected worker denied on rollback_run, got ${workerRbDenied.status}`);
+  const workerCleanupDenied = await workerRest.rpc('patreon_reconciler_apply_historical_cleanup_cohort', { p_operations: [] });
+  assert.ok(workerCleanupDenied.status === 401 || workerCleanupDenied.status === 403, `Expected worker denied on historical_cleanup, got ${workerCleanupDenied.status}`);
   const workerDirectWrite = await workerRest.request('POST', 'patreon_reconciler_control', { id: 2, is_paused: false });
   assert.ok(workerDirectWrite.status === 401 || workerDirectWrite.status === 403, `Expected worker denied on direct control write, got ${workerDirectWrite.status}`);
-  console.log('  PASS: patreon_reconciler_worker denied on watchdog_snapshot and direct control table writes');
+  console.log('  PASS: patreon_reconciler_worker denied on watchdog_snapshot, rollback_run, historical_cleanup, and direct control writes');
 
   // -------------------------------------------------------------------------
   // GATE B: Real Hosted Supabase Vault via PostgREST
@@ -236,7 +258,8 @@ async function run() {
   const watchdogSecret = crypto.randomBytes(24).toString('hex');
   const watchdogSupa = makeSupabaseLikeClient(watchdogRest);
 
-  const effectiveWebhookUrl = webhookUrl.startsWith('https://') ? webhookUrl : 'https://postman-echo.com/post';
+  const hasExplicitWebhook = webhookUrl.startsWith('https://');
+  const effectiveWebhookUrl = hasExplicitWebhook ? webhookUrl : 'https://staging-mock-webhook.invalid/alert';
   let capturedWebhookBody = null;
   const okAlertRes = await handlePatreonWatchdog(
     new Request('https://staging.local/watchdog', {
@@ -246,19 +269,21 @@ async function run() {
     {
       watchdogWorkerSecret: watchdogSecret,
       alertWebhookUrl: effectiveWebhookUrl,
+      alertCooldownMinutes: 0,
       workerClient: () => watchdogSupa,
       fetchFn: async (url, init) => {
         capturedWebhookBody = JSON.parse(String(init.body || '{}'));
-        return fetch(url, init);
+        if (hasExplicitWebhook) return fetch(url, init);
+        return new Response('ok', { status: 200 });
       },
     },
   );
   const okAlertBody = await okAlertRes.json();
-  assert.equal(okAlertRes.status, 200, `Live webhook delivery failed: ${JSON.stringify(okAlertBody)}`);
+  assert.equal(okAlertRes.status, 200, `Watchdog alert delivery failed: ${JSON.stringify(okAlertBody)}`);
   assert.equal(okAlertBody.alert_delivered, true);
   assert.equal(capturedWebhookBody.service, 'evil-archive-patreon-reconciler');
   assert.ok(!JSON.stringify(capturedWebhookBody).includes('staging_synthetic_'), 'Alert payload must NEVER leak Vault tokens');
-  console.log(`  PASS: Live sanitized alert delivered to ${effectiveWebhookUrl} (alerts: ${okAlertBody.alerts.map((a) => a.code).join(', ')}, zero secrets)`);
+  console.log(`  PASS: Sanitized alert delivered (${hasExplicitWebhook ? redactWebhookUrl(effectiveWebhookUrl) : 'local-capture'}, alerts: ${okAlertBody.alerts.map((a) => a.code).join(', ')}, zero secrets)`);
 
   // Verify 502 surfacing on failed alert delivery
   const failAlertRes = await handlePatreonWatchdog(
@@ -269,6 +294,7 @@ async function run() {
     {
       watchdogWorkerSecret: watchdogSecret,
       alertWebhookUrl: 'https://alerts.invalid/down',
+      alertCooldownMinutes: 0,
       workerClient: () => watchdogSupa,
       fetchFn: async () => new Response('down', { status: 500 }),
     },
@@ -291,6 +317,7 @@ async function run() {
 
   const handoffRes = await handleReconcilerOAuthHandoff({
     adminClient: serviceSupa,
+    workerClient: makeSupabaseLikeClient(workerRest),
     userId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1',
     identity: {
       patreonUserId: '90000001',
@@ -298,9 +325,10 @@ async function run() {
       userAttributes: { full_name: 'Staging Patron 1' },
     },
     updaterUrl: `${baseUrl}/functions/v1/patreon-reconcile-updater`,
+    expectedSupabaseUrl: baseUrl,
     workerSecret: crypto.randomBytes(24).toString('hex'),
     campaignIdFilter: '16299373',
-    fetchImpl: async () => new Response(JSON.stringify({ ok: true, paused: true }), { status: 200 }),
+    fetchImpl: async () => new Response(JSON.stringify({ ok: false, error_code: 'reconciler_paused' }), { status: 409 }),
   });
   assert.equal(handoffRes.status, 'linked');
   assert.equal(handoffRes.handoff.outcome, 'deferred');
@@ -376,15 +404,10 @@ async function run() {
     assert.equal(applyRes.data?.positive_applied_count, 1, `Expected 1 grant applied, got: ${JSON.stringify(applyRes.data)}`);
     console.log('  PASS (post-fence): patreon_reconciler_worker atomic grant SUCCEEDED through fenced DB!');
 
-    // Also prove rollback_run works through hosted PostgREST (pauses reconciler & reverts the grant!)
-    const rbRes = await workerRest.rpc('patreon_reconciler_rollback_run', {
-      p_run_id: beginApply.data.run_id,
-    });
-    assert.equal(rbRes.status, 200, `Worker rollback_run failed: ${JSON.stringify(rbRes)}`);
-    assert.equal(rbRes.data?.ok, true, `rollback_run returned not ok: ${JSON.stringify(rbRes.data)}`);
-    assert.equal(rbRes.data?.reconciler_paused, true);
-    assert.equal(rbRes.data?.reverted_count, 1);
-    console.log('  PASS (post-fence): patreon_reconciler_worker rollback_run SUCCEEDED (reverted grant + auto-paused reconciler)!');
+    // Re-pause staging cleanly (rollback_run is now owner/admin-only, NOT worker!)
+    const repause = await workerRest.rpc('patreon_reconciler_set_pause', { p_paused: true, p_reason: 'staging_gate_d_complete' });
+    assert.equal(repause.status, 200);
+    console.log('  PASS (post-fence): patreon_reconciler_worker re-paused cleanly (rollback_run strictly reserved for owner/admin)');
   }
 
   console.log(`\nALL ${phaseArg.toUpperCase()} STAGING GATES PASSED!\n`);

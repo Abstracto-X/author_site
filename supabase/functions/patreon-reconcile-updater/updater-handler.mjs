@@ -198,12 +198,13 @@ export async function handlePatreonReconcileUpdate(req, deps) {
 
     const doRefresh = async (forceRefresh = false) => refreshCreatorCredentialsIfNeeded({
       credentialState: credState,
-      acquireLease: async () => (await workerDb.rpc('patreon_credential_acquire_refresh_lease', { p_lease_seconds: 60 })).data,
-      commitRefresh: async (leaseId, a, r, exp) => (await workerDb.rpc('patreon_credential_commit_refresh', {
+      acquireLease: async () => (await workerDb.rpc('patreon_credential_acquire_refresh_lease', { p_lease_seconds: 120 })).data,
+      commitRefresh: async (leaseId, a, r, exp, expectedGen) => (await workerDb.rpc('patreon_credential_commit_refresh', {
         p_lease_id: leaseId,
         p_new_access_token: a,
         p_new_refresh_token: r,
         p_expires_at: exp,
+        p_expected_generation: expectedGen ?? null,
       })).data,
       markFailure: async (leaseId, code, manual) => (await workerDb.rpc('patreon_credential_mark_refresh_failure', {
         p_lease_id: leaseId,
@@ -213,7 +214,7 @@ export async function handlePatreonReconcileUpdate(req, deps) {
       oauthFetchFn: deps.oauthFetchFn || deps.fetchFn,
       clientId: deps.patreonClientId,
       clientSecret: deps.patreonClientSecret,
-      nowIso,
+      nowIso: parseIsoDate(deps.nowIso) || new Date().toISOString(),
       forceRefresh,
     });
 
@@ -262,14 +263,14 @@ export async function handlePatreonReconcileUpdate(req, deps) {
       return abortRun(sanitizeAbortReason(roster.error?.code, 'unknown_roster_error'), 502);
     }
 
-    // 4. Build deterministic provider-scoped update plan.
-    //    When requireTargetedConfirmation is true and destructive candidates exist, perform an
-    //    independent second Patreon V2 API confirmation read verifying exact identity + transition.
+    // 4. Build deterministic provider-scoped update plan using post-fetch observation time
+    //    (so 192h leases reflect actual Patreon observation time rather than pre-fetch request entry).
+    const observedAt = parseIsoDate(deps.nowIso) || parseIsoDate(roster.finished_at) || new Date().toISOString();
     const requireConfirm = deps.requireTargetedConfirmation !== false;
     const plan = buildUpdatePlan({
       roster,
       site,
-      observedAt: nowIso,
+      observedAt,
       rolling24hAdverseCount: rolling24h,
       circuitBreakerConfig: beginData.circuit_breaker_limits || {},
       requireTargetedConfirmation: requireConfirm,
@@ -286,6 +287,14 @@ export async function handlePatreonReconcileUpdate(req, deps) {
         fetchFn: deps.fetchFn,
         pageSize: deps.pageSize || 100,
       });
+      // Do NOT silently swallow a failed confirmation scan into healthy completion!
+      if (!confirmRoster || confirmRoster.ok !== true) {
+        return abortRun(
+          sanitizeAbortReason(confirmRoster?.error?.code, 'confirmation_roster_failed'),
+          502,
+          { confirmation_scan_failed: true, pending_adverse_count: plan.pending_targeted_confirmation.length },
+        );
+      }
       const { confirmed, unconfirmed_count } = confirmDestructiveOperations({
         pendingOps: plan.pending_targeted_confirmation,
         confirmationRoster: confirmRoster,

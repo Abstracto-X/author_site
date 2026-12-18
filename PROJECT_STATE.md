@@ -1,5 +1,61 @@
 # Project State
 
+## 2026-12-18 23:03 Asia/Kolkata — Batch 2 code remediation complete (all audit findings F-04, F-06, F-07, F-08, F-09, F-10 & Traps 5–6 resolved)
+
+Status: BATCH 2 DONE / READY FOR BATCH 3 DEPLOYED STAGING REPLAY (All local code, reader sync/toast, legacy Patreon writer retirement, OAuth identity-switch/23505/origin-pin, updater, watchdog failover/cooldown/snapshot-outage, Phase 4 Cron Worker, and unified secret contracts completed & verified: `69/69` Node + production-parity PostgreSQL tests, `4/4` Python tests, and hosted staging post-fence gates passing; zero production `cqgrulawpwkrdvxagzez` mutations performed)
+
+Area:
+- Reader UI (`js/subscription/auth.js`, `js/subscription/views/account-access.js`)
+- Admin CMS (`admin.html`)
+- Legacy & Phase 4 Edge Functions (`sync-provider-entitlements`, `provider-webhook`, `patreon-oauth-callback`, `patreon-reconcile-updater`, `patreon-reconcile-watchdog`)
+- Dedicated Phase 4 Cloudflare Cron Worker (`workers/patreon-reconciler-cron/`)
+- Staging runner & runbook (`scripts/database/run-phase4-staging-gates.mjs`, `docs/audits/2026-12-13-phase4-staging-verification-runbook.md`)
+
+Files touched:
+- `supabase/functions/sync-provider-entitlements/index.ts` (retired `admin_patreon_recheck` & `service_role` Patreon sync with `410`; turned reader `provider === 'patreon'` into zero-write, zero-OAuth-token HTTP `200` read-only status shim for cached browser tabs; preserved read-only `admin_patreon_creator_lookup` & Boosty/Discord)
+- `supabase/functions/provider-webhook/index.ts` (constant-time secret check; rejects `provider === 'patreon'` with `410` BEFORE any `provider_connections` upsert)
+- `admin.html` (removed `Recheck Patreon` button while preserving read-only `Look up Patreon tier`; guarded `Forms.revokeEntitlement` & replaced direct `Revoke` on `provider === 'patreon'` rows with `Managed by reconciler`; constrained `Forms.manualGrantForm` source to allowlisted manual values)
+- `js/subscription/auth.js` (removed Patreon from automatic browser polling in `refreshConnectedProviderAccess()` while preserving Boosty; made explicit Patreon `syncProviderEntitlements` read-only DB refresh; added `already_linked` callback toast; fixed all 6 `F-09` defects in `maybeNotifyExpiredPatreonAccess()` — post-profile `isAdmin()` guard, no raw `is_active === false`, latest-ended sort, 30-day recency window, neutral `revoked` wording, `kind: 'warn'` + `ms: 9000`, and in-memory `Set` fallback on `localStorage` errors)
+- `js/subscription/views/account-access.js` (updated `providerVerificationText('patreon')` to show automatic server-managed verification + active lease date instead of stale `last_synced_at`)
+- `supabase/functions/patreon-oauth-callback/handoff.mjs` & `index.ts` (exact `SUPABASE_URL` origin pin, `23505` `already_linked` handling, `A -> B` identity-switch immediate revocation via `patreon_reconciler_revoke_switched_identity()`, identity-scoped grant counting, `401`/`500` `misconfigured` -> `sync_failed`, fail-closed `PATREON_OAUTH_HANDOFF_MODE`)
+- `supabase/functions/patreon-reconcile-updater/` (`index.ts`, `updater-handler.mjs`, `updater-core.mjs`) (standardized `PATREON_RECONCILER_WORKER_SECRET` & `PATREON_RECONCILER_WORKER_JWT`; hard-coded two-pass confirmation; post-fetch `observedAt`; forwarded `credential_generation`; failed confirmation scan aborts explicitly instead of silently completing; watchdog evaluator checks `write_fence_disabled` & `all_patreon_grants_expired`)
+- `supabase/functions/patreon-reconcile-watchdog/watchdog-handler.mjs` (up-front `500` destination validation, true Resend->webhook failover, critical alert delivery even on DB/JWT snapshot outage, persistent 180-minute cooldown via `patreon_reconciler_record_watchdog_alert()`)
+- `workers/patreon-reconciler-cron/` (`wrangler.toml`, `src/worker.mjs`) (new dedicated Phase 4 Cron Worker staged with `crons = []`, HTTP `404`, allowlisted origins, `redirect: 'manual'`, runs watchdog even if updater fails, throws on watchdog failure)
+- `scripts/database/run-phase4-staging-gates.mjs` & `docs/audits/2026-12-13-phase4-staging-verification-runbook.md` (explicit staging allowlist, redacted webhook logging, removed third-party echo default, unified secret/HTTP contracts)
+- `tests/patreon-shadow-and-updater.test.mjs`, `tests/admin-patreon-recheck.test.js`, `PROJECT_STATE.md`
+
+Verification completed:
+- `node --check` on all modified JS/MJS files: exit 0.
+- `node --test tests/patreon-reconcile-readonly.test.mjs tests/patreon-shadow-and-updater.test.mjs tests/patreon-phase4-postgres-integration.test.mjs tests/admin-patreon-recheck.test.js tests/reader-membership-journey.test.js`: **69 / 69 passed**.
+- `python -B tests/patreon-membership-audit-test.py`: **4 / 4 passed**.
+- Hosted staging `hrhoaodazzctmzuhsicp`: `node scripts/database/run-phase4-staging-gates.mjs --phase post-fence` **ALL POST-FENCE STAGING GATES PASSED**.
+
+Remaining work:
+- **Batch 3 (Deployed Staging Replay on `hrhoaodazzctmzuhsicp` ONLY):** Deploy the updated Edge Functions (`patreon-reconcile-updater`, `patreon-reconcile-watchdog`, `patreon-oauth-callback`, `sync-provider-entitlements`, `provider-webhook`) to isolated staging `hrhoaodazzctmzuhsicp`, verify real Edge-to-Edge HTTP auth/handoff + a real test Resend alert email to the owner's Gmail inbox + live `DELETE FROM auth.users` / `provider_connections` with fence ON, then hand the updated package back for final independent **GO/NO-GO** sign-off before any production touch.
+
+## 2026-12-17 15:24 Asia/Kolkata — Batch 1 database remediation complete & verified on production-parity PG + hosted staging (`hrhoaodazzctmzuhsicp`)
+
+Status: BATCH 1 DONE / READY FOR BATCH 2 (All Batch 1 database/fence/rollback/Vault/cleanup audit findings `F-01, F-02, F-03, F-05, F-10, 3A-3D, Traps 1-5 & 7` resolved and verified on production-parity disposable PostgreSQL + hosted staging `hrhoaodazzctmzuhsicp`; pre-remediation checkpoint committed at `e913307`; zero production `cqgrulawpwkrdvxagzez` mutations performed)
+
+Area:
+- Phase 4 database migrations (`20261211120000_*`, `20261211121000_*`), production-parity PostgreSQL integration tests, staging schema & gate runner
+
+Files touched:
+- `supabase/migrations/20261211120000_patreon_reconciler_write_foundation.sql`
+- `supabase/migrations/20261211121000_patreon_reconciler_enable_write_fence.sql`
+- `scripts/database/phase4-staging-bootstrap.sql`
+- `tests/patreon-phase4-postgres-integration.test.mjs`
+- `scripts/database/run-phase4-staging-gates.mjs`
+- `PROJECT_STATE.md`
+
+Verification completed:
+- `node --test tests/patreon-phase4-postgres-integration.test.mjs`: **1 / 1 passed** (18.5s, full production schema parity + all 6 audit/cross-review probes).
+- Hosted staging `hrhoaodazzctmzuhsicp`: Migrations 1 & 2 applied cleanly; `node scripts/database/run-phase4-staging-gates.mjs --phase post-fence`: **ALL POST-FENCE STAGING GATES PASSED**.
+
+Remaining work:
+- **Batch 2:** Legacy writer retirement (`auth.js`, `account-access.js`, `sync-provider-entitlements` Patreon read-only shim, `admin-patreon-recheck` retirement, `provider-webhook`, `admin.html`), OAuth `A -> B` swap + `23505` `already_linked` + exact origin pin, Watchdog failover + cooldown + snapshot alerts, unified secret names, all 6 `maybeNotifyExpiredPatreonAccess()` toast fixes, and dedicated Phase 4 Cloudflare Cron Worker.
+- **Batch 3:** Deploy actual Phase 4 Edge Functions to isolated staging `hrhoaodazzctmzuhsicp` and verify real Edge-to-Edge OAuth handoff + real Resend email + account/connection deletion with fence ON.
+
 ## 2026-12-17 14:15 Asia/Kolkata — Independent Phase 4 review: NO-GO
 
 Status: BLOCKED — supersedes staging readiness for production cutover.
@@ -72,6 +128,7 @@ Files touched:
 - `docs/studio-rebuild-research/prototype/` (`index.html`, `prototype.css`, `prototype.js`)
 
 Summary:
+- Added **Inline Chapter Media Post Widgets (`chapter-media-embed`)** to `docs/studio-rebuild-research/prototype/`, `04-new-studio-ia-and-layout-blueprint.md`, and `05-critique-and-run2-plan.md`: toolbar `Media Post ▾` picker (`Start`/`Cursor`/`End` placement), interactive Author-Note Media Window (slide/video switcher, full `Lora` caption underneath, live Like & Comments drawer, `Move ↑/↓`/`Edit ↗`/`Remove ×`), UUID-only storage contract (`<div class="chapter-media-embed" data-media-post-id="..."></div>`), automatic stripping from word count/MD/Context exports, and Reader integration plan (`textToBlocks` + `renderBlocks` + `scheduleMediaFeedRefresh` on `read` routes). Verified in Playwright (`1440x900` & `390x844`: 0 errors, 0 overflow).
 - Ran a 2-wave `/swarm` UI improvement audit (`visual-director`, `writer-ux-auditor`, `admin-ux-auditor` -> `craft-implementer`, `visual-verifier`) across all 12 Writer/Admin views and 4 mobile viewports without touching any production or legacy files.
 - Upgraded to a 5-step Warm Obsidian elevation ramp (`#09090b` -> `#2b2b34`), warm ivory text (`#f6f1e8`), EvilArchives editorial gold (`#e9c66c`) primary CTAs/focus/accent-color, de-boxed tonal list rows, recessed `--elev-0` inputs, fused Editor sheet toolbar + in-sheet `#`/Title + `Notes | Settings` switcher, `ACTIVE DRAFTS` vs `LIVE ARCHIVE` split in Chapters, de-boxed Context category dots synced to the Token Budget legend, mobile mode-switch across all views, semantic tier badges in the Rolling Access matrix, Reader Dossier avatar/UUID/vertical timeline, and Stories/Gallery/Community/Settings visual polish.
 - Verified after 1 polish loop: `impeccable detect` returned 0 non-`DESIGN.md` findings (static, `1440x900`, `390x844`), Playwright 18/18 captures passed with 0 console/page errors and 0 horizontal overflow, and `node --check` exited 0.

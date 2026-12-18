@@ -24,23 +24,16 @@ function fixture(invoke, confirm = () => true) {
   }};
 }
 
-test('canceling admin confirmation never invokes the Edge Function', async () => {
-  const { run } = fixture(() => assert.fail('unexpected invocation'), () => false);
+test('legacy recheckPatreon is retired and never invokes the mutating Edge Function', async () => {
+  const { run, notices } = fixture(() => assert.fail('unexpected invocation'), () => true);
   await run();
+  assert.match(notices.flat().join(' '), /retired/i);
 });
 
-test('admin retry sends one explicit connection ID and ignores raw server messages', async () => {
-  let calls = 0;
-  const { run, notices } = fixture(async (name, request) => {
-    calls++;
-    assert.equal(name, 'sync-provider-entitlements');
-    assert.equal(JSON.stringify(request.body), JSON.stringify({ provider: 'admin_patreon_recheck', admin_recheck_connection_id: id }));
-    return { error: { context: new Response(JSON.stringify({ status: 'failed', stage: 'token_refresh', error: '<private>' })) } };
-  });
-  await run();
-  assert.equal(calls, 1);
-  assert.match(notices.flat().join(' '), /token refresh/i);
-  assert.doesNotMatch(notices.flat().join(' '), /<private>/);
+test('admin CRM removes the legacy Recheck Patreon button while keeping read-only Look up Patreon tier', () => {
+  assert.doesNotMatch(html, /onclick="Forms\.recheckPatreon\(this\)"/);
+  assert.match(html, /onclick="Forms\.lookupPatreonTier\(this\)"/);
+  assert.match(html, /Managed by reconciler/);
 });
 
 test('an exact reader lookup filters the provider list on the server before limiting results', async () => {

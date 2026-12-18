@@ -41,6 +41,16 @@ function readerAccessSummary(P=persona()){
   return {state,label:labels[state]};
 }
 function providerVerificationText(provider){
+  const key=String(provider||"").toLowerCase();
+  if(key==="patreon"){
+    const activeRows=activeEntitlements().filter(row=>String(row?.provider||"").toLowerCase()==="patreon");
+    const validUntil=activeRows[0]?.valid_until;
+    const leaseDate=validUntil?new Date(validUntil):null;
+    if(leaseDate && Number.isFinite(leaseDate.getTime())){
+      return "Verified automatically · access active through "+leaseDate.toLocaleDateString(undefined,{dateStyle:"medium"});
+    }
+    return "Verified automatically every few minutes.";
+  }
   const check=providerAccessStatus(provider);
   if(check?.state==="checking") return "Checking membership…";
   if(check?.state==="reconnect") return "Reconnect to verify your membership.";

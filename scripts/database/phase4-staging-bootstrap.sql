@@ -49,7 +49,8 @@ CREATE TABLE IF NOT EXISTS public.provider_connections (
   last_synced_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (user_id, provider)
+  UNIQUE (user_id, provider),
+  CONSTRAINT provider_connections_provider_provider_user_id_key UNIQUE (provider, provider_user_id)
 );
 
 CREATE TABLE IF NOT EXISTS public.provider_tier_mappings (
@@ -64,7 +65,7 @@ CREATE TABLE IF NOT EXISTS public.provider_tier_mappings (
 
 CREATE TABLE IF NOT EXISTS public.user_entitlements (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  user_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
   tier_id uuid NOT NULL REFERENCES public.reader_access_tiers(id) ON DELETE CASCADE,
   source text NOT NULL DEFAULT 'manual',
   provider text,
@@ -76,6 +77,10 @@ CREATE TABLE IF NOT EXISTS public.user_entitlements (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS user_entitlements_one_active_provider_per_user_idx
+  ON public.user_entitlements (user_id, provider)
+  WHERE (provider IS NOT NULL AND status = 'active');
 
 CREATE TABLE IF NOT EXISTS public.entitlement_audit_log (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -344,7 +344,7 @@ export async function refreshCreatorCredentialsIfNeeded({
   }
 
   const newExpiresAt = new Date(nowMs + expiresIn * 1000).toISOString();
-  const commitRes = await commitRefresh(leaseId, newAccess, newRefresh, newExpiresAt);
+  const commitRes = await commitRefresh(leaseId, newAccess, newRefresh, newExpiresAt, leaseRes.credential_generation ?? null);
   if (!commitRes || !commitRes.ok) {
     return { ok: false, refreshed: false, error_code: commitRes?.error_code || 'credential_commit_failed' };
   }
@@ -413,6 +413,8 @@ const ALLOWED_WATCHDOG_REASON_CODES = new Set([
   'incident_hold',
   'prior_refresh_lease_uncommitted',
   'refresh_lease_expired_before_commit',
+  'refresh_lease_expired_before_failure_clear',
+  'late_lease_commit_recovered',
   'oauth_refresh_network_ambiguous',
   'oauth_refresh_redirect_blocked',
   'oauth_refresh_rejected',
@@ -423,6 +425,8 @@ const ALLOWED_WATCHDOG_REASON_CODES = new Set([
   'refresh_failed',
 ]);
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function sanitizeWatchdogReasonCode(raw) {
   if (raw === null || raw === undefined || raw === '') return null;
   if (typeof raw !== 'string') return 'unrecognized_code';
@@ -432,8 +436,8 @@ function sanitizeWatchdogReasonCode(raw) {
 /**
  * Pure independent watchdog health evaluator for outage monitoring and administrative alerts.
  * Checks missed applies, repeated failures, credential recovery, circuit-breaker halts,
- * AND nearing active Patreon grant expiry (< 144h / 6 days remaining).
- * Allowlists all outward reason/error codes so arbitrary DB strings never reach external webhooks.
+ * disabled write fence while unpaused, total grant lockout, and nearing active Patreon grant expiry.
+ * Allowlists all outward reason/error codes so arbitrary DB strings never reach external destinations.
  * Completely decoupled from dormant reader_email_queue.
  */
 export function evaluateWatchdogHealth({
@@ -441,6 +445,8 @@ export function evaluateWatchdogHealth({
   credentialState = null,
   latestRun = null,
   soonestActivePatreonExpiry = null,
+  activeFuturePatreonGrantsCount = null,
+  expiredActivePatreonGrantsCount = null,
   nowIso = new Date().toISOString(),
   maxSweepAgeMinutes = 20,
   maxApplyAgeMinutes = 60,
@@ -464,6 +470,11 @@ export function evaluateWatchdogHealth({
       code: 'reconciler_paused',
       severity: 'warning',
       pause_reason: sanitizeWatchdogReasonCode(controlState.pause_reason),
+    });
+  } else if (controlState.fence_enabled === false) {
+    alerts.push({
+      code: 'write_fence_disabled',
+      severity: 'critical',
     });
   }
 
@@ -506,10 +517,11 @@ export function evaluateWatchdogHealth({
   }
 
   if (latestRun?.destructive_lane_halted) {
+    const safeRunId = typeof latestRun.id === 'string' && UUID_RE.test(latestRun.id) ? latestRun.id : null;
     alerts.push({
       code: 'circuit_breaker_halted_destructive_lane',
       severity: 'critical',
-      run_id: latestRun.id || null,
+      run_id: safeRunId,
       adverse_skipped_count: Number(latestRun.adverse_skipped_count || 0),
     });
   }
@@ -525,6 +537,18 @@ export function evaluateWatchdogHealth({
         threshold_hours: minRemainingCushionHours,
       });
     }
+  } else if (
+    Number.isFinite(Number(activeFuturePatreonGrantsCount)) &&
+    Number.isFinite(Number(expiredActivePatreonGrantsCount)) &&
+    Number(activeFuturePatreonGrantsCount) === 0 &&
+    Number(expiredActivePatreonGrantsCount) > 0
+  ) {
+    // Total lockout guard: all active Patreon leases have expired (min(valid_until > now) is NULL)!
+    alerts.push({
+      code: 'all_patreon_grants_expired',
+      severity: 'critical',
+      expired_active_grants_count: Number(expiredActivePatreonGrantsCount),
+    });
   }
 
   const hasCritical = alerts.some((a) => a.severity === 'critical');

@@ -120,38 +120,55 @@ function persona(){
   if (store.providerPending) return Object.assign({}, PERSONA_ACCESS.pending, { signedIn:true });
   return Object.assign({}, PERSONA_ACCESS["no-access"], { signedIn:true });
 }
+const _seenExpiredPatreonNotices = new Set();
+const EXPIRED_PATREON_NOTICE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 function maybeNotifyExpiredPatreonAccess(entitlements, userId){
   if (!userId || !Array.isArray(entitlements) || !entitlements.length) return;
+  if (typeof isAdmin === "function" && isAdmin()) return;
   if (entitlements.some(e => e && e.source === "test_override")) return;
   if (activeEntitlements().length > 0) return;
 
   const nowMs = Date.now();
-  const expiredPatreon = entitlements.find(e => {
+  const endedPatreonRows = entitlements.filter(e => {
     if (!e || String(e.provider || "").toLowerCase() !== "patreon") return false;
     const status = String(e.status || "").toLowerCase();
-    const expiredByDate = e.valid_until ? Date.parse(e.valid_until) <= nowMs : false;
-    return status === "revoked" || status === "expired" || expiredByDate || e.is_active === false;
+    const validFromMs = e.valid_from ? Date.parse(e.valid_from) : NaN;
+    if (Number.isFinite(validFromMs) && validFromMs > nowMs) return false;
+    const validUntilMs = e.valid_until ? Date.parse(e.valid_until) : NaN;
+    const expiredByDate = Number.isFinite(validUntilMs) && validUntilMs <= nowMs;
+    return status === "revoked" || status === "expired" || expiredByDate;
   });
-  if (!expiredPatreon) return;
+  if (!endedPatreonRows.length) return;
 
-  const seenKey = `ea_patreon_expired_seen:${userId}:${expiredPatreon.id || "latest"}:${expiredPatreon.valid_until || expiredPatreon.status || "ended"}`;
+  // Pick the MOST RECENTLY ended Patreon row (never highest historical tier_rank).
+  endedPatreonRows.sort((a, b) => {
+    const ta = Date.parse(a.valid_until || a.created_at || "") || 0;
+    const tb = Date.parse(b.valid_until || b.created_at || "") || 0;
+    return tb - ta;
+  });
+  const latestEnded = endedPatreonRows[0];
+  const endedAtMs = Date.parse(latestEnded.valid_until || latestEnded.created_at || "");
+  if (Number.isFinite(endedAtMs) && nowMs - endedAtMs > EXPIRED_PATREON_NOTICE_MAX_AGE_MS) return;
+
+  const seenKey = `ea_patreon_expired_seen:${userId}:${latestEnded.id || "latest"}:${latestEnded.valid_until || latestEnded.status || "ended"}`;
+  if (_seenExpiredPatreonNotices.has(seenKey)) return;
+  _seenExpiredPatreonNotices.add(seenKey);
   try {
     if (localStorage.getItem(seenKey)) return;
     localStorage.setItem(seenKey, new Date(nowMs).toISOString());
   } catch (_) {}
 
-  let dateText = "";
-  if (expiredPatreon.valid_until) {
-    const parsed = new Date(expiredPatreon.valid_until);
+  const status = String(latestEnded.status || "").toLowerCase();
+  let detail = "Your Patreon membership access on this site has ended. Resubscribe on Patreon to restore access.";
+  if (status !== "revoked" && latestEnded.valid_until) {
+    const parsed = new Date(latestEnded.valid_until);
     if (!Number.isNaN(parsed.getTime())) {
-      dateText = parsed.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+      const dateText = parsed.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+      detail = `Your Patreon access expired on ${dateText}. Resubscribe on Patreon to restore access.`;
     }
   }
-  const detail = dateText
-    ? `Your Patreon subscription expired on ${dateText}. Resubscribe on Patreon to restore access.`
-    : "Your Patreon subscription is no longer active. Resubscribe on Patreon to restore access.";
   if (typeof toast === "function") {
-    toast("Patreon subscription expired", detail, { icon: "alert", duration: 9000 });
+    toast("Patreon access ended", detail, { icon: "alert", kind: "warn", ms: 9000 });
   }
 }
 async function refreshEntitlements(){
@@ -162,7 +179,6 @@ async function refreshEntitlements(){
     const data = await runBackendRequest("membership access", () => client.rpc("get_my_entitlements"), { retries:0 });
     if (authState.user?.id !== userId) return [];
     authState.entitlements = Array.isArray(data) ? data : [];
-    maybeNotifyExpiredPatreonAccess(authState.entitlements, userId);
   } catch (err) {
     if (authState.user?.id !== userId) return [];
     // Preserve known access during a transient error. Raw entitlement rows are
@@ -196,7 +212,7 @@ function providerIsConnected(provider){
   return String(providerConnection(provider)?.status || "").toLowerCase() === "active";
 }
 const PATREON_CALLBACK_STATUSES = new Set([
-  "linked", "no_matching_tier", "cancelled", "expired_state", "invalid_state",
+  "linked", "no_matching_tier", "already_linked", "cancelled", "expired_state", "invalid_state",
   "missing_parameters", "token_exchange_failed", "sync_failed", "provider_error", "callback_failed"
 ]);
 function readPatreonCallbackResult(){
@@ -215,8 +231,9 @@ function cleanPatreonCallbackUrl(){
 }
 function showPatreonCallbackResult(result){
   const messages = {
-    linked: ["Patreon connected", result.grants ? "Your access was updated." : "Your Patreon account was linked."],
+    linked: ["Patreon connected", result.grants ? "Your access was updated." : "Your Patreon account was linked. Access updates automatically every few minutes."],
     no_matching_tier: ["Patreon connected", "We could not find an active membership for this account yet."],
+    already_linked: ["Patreon account already linked", "This Patreon account is already connected to another Evil Archive account. Visit Support if you need help switching accounts."],
     cancelled: ["Patreon connection cancelled", "No changes were made. You can try again whenever you are ready."],
     expired_state: ["Patreon session expired", "Please start the connection again from the Vault."],
     invalid_state: ["Patreon connection could not be verified", "Please start the connection again from the Vault."],
@@ -378,6 +395,7 @@ async function refreshReaderAccountState(options = {}){
     authState.user && typeof loadNotificationPreferences === "function" ? loadNotificationPreferences() : Promise.resolve(),
     authState.user && typeof loadReaderNotifications === "function" ? loadReaderNotifications() : Promise.resolve()
   ]);
+  if (authState.user) maybeNotifyExpiredPatreonAccess(authState.entitlements, authState.user.id);
   await refreshConnectedProviderAccess({ syncBoosty:options.syncBoosty });
 }
 let readerAuthRevision = 0;
@@ -606,7 +624,9 @@ function providerAccessStatus(provider){
 async function refreshConnectedProviderAccess(options = {}){
   const userId = authState.user?.id;
   if (!userId || (typeof navigator !== "undefined" && navigator.onLine === false)) return false;
-  const providers = [patreonEnabled() ? "patreon" : "", options.syncBoosty !== false && boostyDiscordEnabled() ? "boosty_discord" : ""].filter(Boolean);
+  // Patreon access is maintained server-side by patreon-reconcile-updater (no routine browser OAuth polling).
+  // Keep automatic browser verification strictly for Boosty via Discord.
+  const providers = [options.syncBoosty !== false && boostyDiscordEnabled() ? "boosty_discord" : ""].filter(Boolean);
   let refreshed = false;
   await Promise.all(providers.map(async provider => {
     if (!providerIsConnected(provider)) return;
@@ -644,6 +664,7 @@ async function refreshReaderAccessInBackground(){
     const before = readerAccessSignatures.get(userId) ?? JSON.stringify(activeEntitlements());
     await Promise.all([refreshEntitlements(), refreshProviderConnections()]);
     if (authState.user?.id !== userId) return;
+    maybeNotifyExpiredPatreonAccess(authState.entitlements, userId);
     const refreshed = await refreshConnectedProviderAccess();
     if (authState.user?.id !== userId) return;
     if (typeof reconcileSiteThemeAccess === "function") reconcileSiteThemeAccess();
@@ -686,6 +707,14 @@ async function syncProviderEntitlements(provider = "patreon", options = {}){
   let request = providerSyncRequests.get(key);
   if (!request) {
     request = (async () => {
+      if (providerKey === "patreon") {
+        // Patreon entitlements are managed server-side; refresh DB entitlements & connection state read-only.
+        store.providerPending = false;
+        await Promise.all([refreshEntitlements(), refreshProviderConnections()]);
+        if (authState.user?.id === userId) maybeNotifyExpiredPatreonAccess(authState.entitlements, userId);
+        const patreonGrants = activeEntitlements().filter(e => String(e?.provider || "").toLowerCase() === "patreon").length;
+        return { ok: true, provider: "patreon", managed_by: "server_reconciler", status: patreonGrants > 0 ? "active" : "no_matching_tier", grants: patreonGrants };
+      }
       const { data, error } = await client.functions.invoke("sync-provider-entitlements", { body:{ provider:providerKey }, timeout:10000 });
       if (error || data?.error) {
         let body = data;

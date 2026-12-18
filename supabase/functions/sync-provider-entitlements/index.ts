@@ -1,7 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { corsHeaders, json, optionalEnv, requireEnv } from '../_shared/cors.ts';
-import { refreshPatreonToken, syncPatreonEntitlements } from '../_shared/patreon.ts';
-import { handleAdminPatreonRecheck } from './admin-patreon-recheck.ts';
 import { handleAdminPatreonCreatorLookup, lookupPatreonCampaignMember } from './admin-patreon-creator-lookup.ts';
 import {
   BOOSTY_DISCORD_PROVIDER,
@@ -38,12 +36,11 @@ Deno.serve(async (req) => {
         (userId) => lookupPatreonCampaignMember(optionalEnv('PATREON_CAMPAIGN_ID'), optionalEnv('PATREON_CREATOR_ACCESS_TOKEN'), userId));
     }
     if (body?.provider === 'admin_patreon_recheck' || (body && typeof body === 'object' && Object.hasOwn(body, 'admin_recheck_connection_id'))) {
-      return await handleAdminPatreonRecheck(authHeader, body.admin_recheck_connection_id, {
-        caller: callerClient,
-        service: () => createClient(requireEnv('SUPABASE_URL'), requireEnv('SUPABASE_SERVICE_ROLE_KEY')),
-        refreshPatreonToken,
-        syncPatreonEntitlements,
-      });
+      return json({
+        ok: false,
+        status: 'retired',
+        error: 'Legacy admin_patreon_recheck is retired. Use read-only Look up Patreon tier; Patreon entitlements are managed automatically by patreon-reconcile-updater.',
+      }, { status: 410 });
     }
     if (!authHeader) throw new Error('Sign in before syncing provider access.');
     const provider = typeof body.provider === 'string' ? body.provider.toLowerCase() : 'patreon';
@@ -57,6 +54,44 @@ Deno.serve(async (req) => {
     // role instead of comparing against the injected service-role secret.
     const isServiceRequest = bearerRole(authHeader) === 'service_role';
     let userId = '';
+
+    if (provider === 'patreon') {
+      if (isServiceRequest) {
+        return json({
+          ok: false,
+          provider: 'patreon',
+          status: 'retired',
+          error: 'Legacy service-role Patreon sync is retired; use patreon-reconcile-updater.',
+        }, { status: 410 });
+      }
+      // Zero-write, zero-OAuth-token HTTP 200 read-only status shim for cached browser clients.
+      const supabase = createClient(requireEnv('SUPABASE_URL'), requireEnv('SUPABASE_ANON_KEY'), {
+        global: { headers: { Authorization: authHeader } },
+      });
+      const { data: { user }, error: userError } = await supabase.auth.getUser();
+      if (userError || !user) throw new Error('Unable to verify the signed-in reader.');
+      const nowMs = Date.now();
+      const { data: entRows, error: entErr } = await admin
+        .from('user_entitlements')
+        .select('id,valid_from,valid_until')
+        .eq('user_id', user.id)
+        .eq('provider', 'patreon')
+        .eq('status', 'active');
+      if (entErr) throw entErr;
+      const activeRows = (Array.isArray(entRows) ? entRows : []).filter((row) => {
+        const fromOk = !row.valid_from || Date.parse(row.valid_from) <= nowMs;
+        const untilOk = !row.valid_until || Date.parse(row.valid_until) > nowMs;
+        return fromOk && untilOk;
+      });
+      return json({
+        ok: true,
+        provider: 'patreon',
+        managed_by: 'server_reconciler',
+        status: activeRows.length > 0 ? 'active' : 'no_matching_tier',
+        grants: activeRows.length,
+        verification_expires_at: activeRows[0]?.valid_until || null,
+      });
+    }
 
     if (isServiceRequest) {
       userId = typeof body.user_id === 'string' ? body.user_id.trim() : '';
@@ -80,8 +115,7 @@ Deno.serve(async (req) => {
       .maybeSingle();
     if (tokenError) throw tokenError;
     if (!tokenRow?.refresh_token && !tokenRow?.access_token) {
-      const label = provider === 'patreon' ? 'Patreon' : 'Discord';
-      return json({ error: `No ${label} token found. Connect ${label} first.`, provider, status: 'connect_required' }, { status: 409 });
+      return json({ error: 'No Discord token found. Connect Discord first.', provider, status: 'connect_required' }, { status: 409 });
     }
 
     let token = {
@@ -93,30 +127,12 @@ Deno.serve(async (req) => {
     };
     const expiresAt = tokenRow.expires_at ? new Date(tokenRow.expires_at).getTime() : 0;
     if (token.refresh_token && (!token.access_token || !expiresAt || expiresAt < Date.now() + 5 * 60 * 1000)) {
-      const refreshed = provider === 'patreon'
-        ? await refreshPatreonToken(token.refresh_token)
-        : await refreshDiscordToken(token.refresh_token);
+      const refreshed = await refreshDiscordToken(token.refresh_token);
       token = {
         ...token,
         ...refreshed,
         refresh_token: refreshed.refresh_token || token.refresh_token,
       };
-    }
-
-    if (provider === 'patreon') {
-      const result = await syncPatreonEntitlements(
-        admin,
-        userId,
-        token,
-        isServiceRequest ? 'patreon_campaign_resync' : 'patreon_manual_sync',
-      );
-      return json({
-        ok: true,
-        provider,
-        status: result.grants > 0 ? 'active' : 'no_matching_tier',
-        grants: result.grants,
-        tier_ids: result.identity.tierIds,
-      });
     }
 
     const result = await syncDiscordEntitlements(

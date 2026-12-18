@@ -1,0 +1,23 @@
+# Dedicated Phase 4 Cloudflare Cron Worker for Evil Archive Patreon Reconciliation & Independent Watchdog.
+# STAGED LOCALLY — DO NOT DEPLOY to production until audit & owner cutover approval are granted.
+# Completely isolated from the owner's existing Cloudflare Worker and closed Phase 3 shadow Worker.
+
+name = "evil-archive-patreon-reconciler"
+main = "src/worker.mjs"
+compatibility_date = "2026-12-01"
+
+[triggers]
+# Staged OFF locally (crons = []). Enable ["*/5 * * * *"] ONLY upon authorized cutover
+# (and later adjust to ["*/15 * * * *"] after native Patreon webhooks are proven reliable).
+crons = []
+
+[vars]
+# Exact pinned Supabase HTTPS origin (no path, no query).
+# Staging ref: https://hrhoaodazzctmzuhsicp.supabase.co
+# Production ref: https://cqgrulawpwkrdvxagzez.supabase.co
+SUPABASE_ORIGIN = "https://hrhoaodazzctmzuhsicp.supabase.co"
+
+# Required Cloudflare Worker secrets (set via `wrangler secret put`):
+#   PATREON_RECONCILER_WORKER_SECRET  (>= 32 random chars, shared ONLY with patreon-reconcile-updater)
+#   PATREON_WATCHDOG_WORKER_SECRET    (>= 32 random chars, shared ONLY with patreon-reconcile-watchdog)
+# NEVER store Admin JWTs, Patreon tokens, or Supabase service_role keys in this Worker.

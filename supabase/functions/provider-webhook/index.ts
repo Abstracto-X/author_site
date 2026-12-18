@@ -1,5 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { corsHeaders, json, requireEnv } from '../_shared/cors.ts';
+import { constantTimeTokenEquals } from '../patreon-reconcile-shadow/shadow-handler.mjs';
 
 const firstString = (...values: unknown[]) => {
   for (const value of values) {
@@ -59,15 +60,26 @@ Deno.serve(async (req) => {
   try {
     const expectedSecret = requireEnv('PROVIDER_WEBHOOK_SECRET');
     const suppliedSecret = req.headers.get('x-provider-signature') || req.headers.get('x-webhook-secret') || '';
-    if (suppliedSecret !== expectedSecret) throw new Error('Invalid webhook secret.');
+    if (!(await constantTimeTokenEquals(suppliedSecret, expectedSecret))) {
+      return json({ error: 'Invalid webhook secret.' }, { status: 401 });
+    }
 
     const payload = await req.json();
-    const provider = String(payload.provider || '').toLowerCase();
+    const provider = String(payload.provider || '').trim().toLowerCase();
+    if (!provider) throw new Error('provider is required.');
+    // Retire legacy Patreon writes BEFORE any provider_connections upsert or entitlement DML.
+    if (provider === 'patreon') {
+      return json({
+        ok: false,
+        provider: 'patreon',
+        status: 'retired',
+        error: 'Legacy provider-webhook is retired for Patreon; Patreon entitlements are managed by patreon-reconcile-updater.',
+      }, { status: 410 });
+    }
     const providerUserId = payload.provider_user_id ? String(payload.provider_user_id) : null;
     const providerTierId = payload.provider_tier_id ? String(payload.provider_tier_id) : null;
     const status = payload.status === 'revoked' || payload.status === 'expired' ? payload.status : 'active';
     let userId = payload.user_id ? String(payload.user_id) : null;
-    if (!provider) throw new Error('provider is required.');
     if (!providerTierId && status === 'active') throw new Error('provider_tier_id is required for active grants.');
 
     const admin = createClient(requireEnv('SUPABASE_URL'), requireEnv('SUPABASE_SERVICE_ROLE_KEY'));

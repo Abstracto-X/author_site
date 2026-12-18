@@ -6,6 +6,7 @@ import { handleReconcilerOAuthHandoff } from './handoff.mjs';
 const callbackStatuses = new Set([
   'linked',
   'no_matching_tier',
+  'already_linked',
   'cancelled',
   'expired_state',
   'invalid_state',
@@ -80,16 +81,25 @@ Deno.serve(async (req) => {
       return redirectWithStatus(returnTo, 'token_exchange_failed');
     }
 
-    const admin = createClient(requireEnv('SUPABASE_URL'), requireEnv('SUPABASE_SERVICE_ROLE_KEY'));
+    const supabaseUrl = requireEnv('SUPABASE_URL');
+    const admin = createClient(supabaseUrl, requireEnv('SUPABASE_SERVICE_ROLE_KEY'));
     const handoffMode = optionalEnv('PATREON_OAUTH_HANDOFF_MODE', 'legacy').trim().toLowerCase();
+    if (handoffMode !== 'legacy' && handoffMode !== 'reconciler') {
+      return redirectWithStatus(returnTo, 'callback_failed');
+    }
     try {
       if (handoffMode === 'reconciler') {
         const identity = await fetchPatreonIdentity(token.access_token);
+        const workerClient = createClient(supabaseUrl, requireEnv('SUPABASE_ANON_KEY'), {
+          global: { headers: { Authorization: `Bearer ${requireEnv('PATREON_RECONCILER_WORKER_JWT')}` } },
+        });
         const result = await handleReconcilerOAuthHandoff({
           adminClient: admin,
+          workerClient,
           userId: decoded.userId,
           identity,
           updaterUrl: requireEnv('PATREON_UPDATER_URL'),
+          expectedSupabaseUrl: supabaseUrl,
           workerSecret: requireEnv('PATREON_RECONCILER_WORKER_SECRET'),
           campaignIdFilter: optionalEnv('PATREON_CAMPAIGN_ID') || null,
         });

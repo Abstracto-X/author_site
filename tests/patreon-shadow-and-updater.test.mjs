@@ -22,6 +22,12 @@ import {
   handleReconcilerOAuthHandoff,
   validatePinnedUpdaterUrl,
 } from '../supabase/functions/patreon-oauth-callback/handoff.mjs';
+import phase4CronDefault, {
+  runPhase4CronTick,
+  validatePinnedSupabaseOrigin,
+} from '../workers/patreon-reconciler-cron/src/worker.mjs';
+import fs from 'node:fs';
+import vm from 'node:vm';
 
 const VALID_SECRET = '0123456789abcdef0123456789abcdef0123456789abcdef';
 const WINDOW_START = '2026-12-11T06:00:00.000Z';
@@ -764,7 +770,7 @@ test('Phase 4 OAuth initial-grant handoff links identity without direct entitlem
 
   // 3. Updater busy (409), paused, or redirecting (302) -> link saved safely, returns linked (grants: 0) for next sweep.
   for (const [status, body, expectedReason] of [
-    [409, { ok: false, error_code: 'lease_held' }, 'reconciler_busy'],
+    [409, { ok: false, error_code: 'lease_held' }, 'reconciler_busy_or_paused'],
     [200, { ok: true, paused: true }, 'reconciler_paused_or_skipped'],
     [302, null, 'redirect_blocked'],
   ]) {
@@ -846,4 +852,347 @@ test('Phase 4 watchdog supports direct Resend Gmail alert delivery (isolated fro
   assert.equal(failBody.error_code, 'alert_delivery_failed');
   assert.equal(failBody.alert_channel, 'resend_email');
   assert.equal(failBody.alert_status, 429);
+});
+
+test('Batch 2: Watchdog fails closed on missing destinations, fails over Resend->webhook, alerts on snapshot failure, throttles via cooldown, and catches fence/lockout', async () => {
+  // 1. Missing alert destinations MUST return HTTP 500 even on healthy state (never silent 200!).
+  const noDestRes = await handlePatreonWatchdog(
+    new Request('https://x.test', { method: 'POST', headers: { 'X-Watchdog-Worker-Token': VALID_SECRET } }),
+    {
+      watchdogWorkerSecret: VALID_SECRET,
+      nowIso: NOW,
+      workerClient: () => ({ rpc: async () => { throw new Error('should not query DB before checking destinations'); } }),
+    },
+  );
+  assert.equal(noDestRes.status, 500);
+  assert.equal((await noDestRes.json()).error_code, 'watchdog_alert_destination_not_configured');
+
+  // 2. Resend 429 automatically fails over to webhook_failover (NOT dead else-if!).
+  const calls = [];
+  const recordedSigs = [];
+  const failoverRes = await handlePatreonWatchdog(
+    new Request('https://x.test', { method: 'POST', headers: { 'X-Watchdog-Worker-Token': VALID_SECRET } }),
+    {
+      watchdogWorkerSecret: VALID_SECRET,
+      resendApiKey: 're_test_key',
+      alertEmailTo: 'owner@gmail.com',
+      alertEmailFrom: 'alerts@evilarchives.com',
+      alertWebhookUrl: 'https://failover.example/hook',
+      nowIso: NOW,
+      workerClient: () => ({
+        rpc: async (name, params) => {
+          if (name === 'patreon_reconciler_record_watchdog_alert') {
+            recordedSigs.push(params.p_signature);
+            return { data: { ok: true }, error: null };
+          }
+          return {
+            data: {
+              control: { is_paused: false, fence_enabled: false, consecutive_failures: 0, last_healthy_sweep_at: NOW, last_healthy_apply_at: NOW },
+              credential: { needs_manual_intervention: false },
+              latest_run: { destructive_lane_halted: false },
+              soonest_active_patreon_expiry: null,
+              active_future_patreon_grants_count: 0,
+              expired_active_patreon_grants_count: 12,
+            },
+            error: null,
+          };
+        },
+      }),
+      fetchFn: async (url) => {
+        calls.push(url);
+        if (url.includes('resend.com')) return new Response('rate limited', { status: 429 });
+        return new Response('ok', { status: 200 });
+      },
+    },
+  );
+  assert.equal(failoverRes.status, 200);
+  const failoverBody = await failoverRes.json();
+  assert.equal(failoverBody.alert_channel, 'webhook_failover');
+  assert.equal(failoverBody.alert_delivered, true);
+  assert.deepEqual(calls, ['https://api.resend.com/emails', 'https://failover.example/hook']);
+  const alertCodes = failoverBody.alerts.map((a) => a.code);
+  assert.ok(alertCodes.includes('write_fence_disabled'));
+  assert.ok(alertCodes.includes('all_patreon_grants_expired'));
+  assert.equal(recordedSigs.length, 1);
+
+  // 3. Cooldown suppresses identical repeat alert within 180 min without calling Resend!
+  let cooldownFetchCount = 0;
+  const cdRes = await handlePatreonWatchdog(
+    new Request('https://x.test', { method: 'POST', headers: { 'X-Watchdog-Worker-Token': VALID_SECRET } }),
+    {
+      watchdogWorkerSecret: VALID_SECRET,
+      resendApiKey: 're_test_key',
+      alertEmailTo: 'owner@gmail.com',
+      alertEmailFrom: 'alerts@evilarchives.com',
+      nowIso: NOW,
+      workerClient: () => ({
+        rpc: async () => ({
+          data: {
+            control: {
+              is_paused: true,
+              pause_reason: 'manual_pause',
+              consecutive_failures: 0,
+              last_healthy_sweep_at: NOW,
+              last_alert_signature: 'warning:reconciler_paused',
+              last_alert_sent_at: '2026-12-11T05:30:00.000Z', // 35 min ago < 180 min
+            },
+            credential: { needs_manual_intervention: false },
+            latest_run: { destructive_lane_halted: false },
+            soonest_active_patreon_expiry: null,
+          },
+          error: null,
+        }),
+      }),
+      fetchFn: async () => { cooldownFetchCount++; return new Response('ok', { status: 200 }); },
+    },
+  );
+  assert.equal(cdRes.status, 200);
+  const cdBody = await cdRes.json();
+  assert.equal(cdBody.alert_suppressed_cooldown, true);
+  assert.equal(cooldownFetchCount, 0);
+
+  // 4. Snapshot DB/JWT failure STILL delivers critical alert before returning HTTP 502!
+  let snapAlertSent = false;
+  const snapFailRes = await handlePatreonWatchdog(
+    new Request('https://x.test', { method: 'POST', headers: { 'X-Watchdog-Worker-Token': VALID_SECRET } }),
+    {
+      watchdogWorkerSecret: VALID_SECRET,
+      alertWebhookUrl: 'https://failover.example/hook',
+      nowIso: NOW,
+      workerClient: () => ({ rpc: async () => ({ data: null, error: { message: 'db down' } }) }),
+      fetchFn: async (_url, init) => {
+        const b = JSON.parse(init.body);
+        assert.equal(b.alerts[0].code, 'watchdog_snapshot_failed');
+        snapAlertSent = true;
+        return new Response('ok', { status: 200 });
+      },
+    },
+  );
+  assert.equal(snapFailRes.status, 502);
+  assert.equal(snapAlertSent, true);
+});
+
+test('Batch 2: OAuth handoff pins exact origin, returns already_linked on 23505, revokes switched identity A->B, and distinguishes 401/500 misconfig', async () => {
+  const SUPA_ORIGIN = 'https://hrhoaodazzctmzuhsicp.supabase.co';
+  assert.throws(() => validatePinnedUpdaterUrl('https://evil.example/functions/v1/patreon-reconcile-updater', SUPA_ORIGIN), /origin_mismatch/);
+  assert.equal(
+    validatePinnedUpdaterUrl(`${SUPA_ORIGIN}/functions/v1/patreon-reconcile-updater`, SUPA_ORIGIN),
+    `${SUPA_ORIGIN}/functions/v1/patreon-reconcile-updater`,
+  );
+
+  // 1. 23505 cross-user collision -> returns already_linked (NOT sync_failed!).
+  const dupAdmin = {
+    from() {
+      return {
+        select() { return { eq() { return this; }, maybeSingle: async () => ({ data: null, error: null }) }; },
+        upsert() {
+          return {
+            select() {
+              return {
+                single: async () => ({ data: null, error: { code: '23505', message: 'duplicate key provider_connections_provider_provider_user_id_key' } }),
+              };
+            },
+          };
+        },
+      };
+    },
+  };
+  const dupRes = await handleReconcilerOAuthHandoff({
+    adminClient: dupAdmin,
+    userId: 'u2',
+    identity: { patreonUserId: '10001', accountLabel: 'dup@example.test' },
+    updaterUrl: `${SUPA_ORIGIN}/functions/v1/patreon-reconcile-updater`,
+    expectedSupabaseUrl: SUPA_ORIGIN,
+    workerSecret: VALID_SECRET,
+  });
+  assert.equal(dupRes.status, 'already_linked');
+  assert.equal(dupRes.grants, 0);
+
+  // 2. Identity switch A(10001) -> B(99999) revokes A immediately via workerClient AND ignores any legacy grant bound to A!
+  const switchRpcCalls = [];
+  const swapAdmin = {
+    from(table) {
+      if (table === 'provider_connections') {
+        return {
+          select() {
+            return {
+              eq() { return this; },
+              maybeSingle: async () => ({ data: { id: 'c1', provider_user_id: '10001', status: 'active' }, error: null }),
+            };
+          },
+          upsert(vals) {
+            return {
+              select() {
+                return {
+                  single: async () => ({ data: { id: 'c1', user_id: vals.user_id, provider_user_id: vals.provider_user_id, status: 'active' }, error: null }),
+                };
+              },
+            };
+          },
+        };
+      }
+      // Even if a stale active row bound to A ('10001') still appeared in a read, identitySwitched excludes it!
+      return {
+        select() {
+          const chain = {
+            eq() { return chain; },
+            then(resolve) {
+              return resolve({
+                data: [{ id: 'e-old-a', valid_from: '2026-01-01T00:00:00Z', valid_until: '2099-01-01T00:00:00Z', metadata: { patreon_provider_user_id: '10001' } }],
+                error: null,
+              });
+            },
+          };
+          return chain;
+        },
+      };
+    },
+  };
+  const swapRes = await handleReconcilerOAuthHandoff({
+    adminClient: swapAdmin,
+    workerClient: {
+      rpc: async (name, params) => {
+        switchRpcCalls.push({ name, params });
+        return { data: { ok: true, revoked_count: 1 }, error: null };
+      },
+    },
+    userId: 'u1',
+    identity: { patreonUserId: '99999', accountLabel: 'burner@example.test' },
+    updaterUrl: `${SUPA_ORIGIN}/functions/v1/patreon-reconcile-updater`,
+    expectedSupabaseUrl: SUPA_ORIGIN,
+    workerSecret: VALID_SECRET,
+    fetchImpl: async () => new Response(JSON.stringify({ ok: false, error_code: 'concurrent_run_active' }), { status: 409 }),
+  });
+  assert.equal(switchRpcCalls.length, 1);
+  assert.equal(switchRpcCalls[0].name, 'patreon_reconciler_revoke_switched_identity');
+  assert.equal(switchRpcCalls[0].params.p_old_provider_user_id, '10001');
+  assert.equal(switchRpcCalls[0].params.p_new_provider_user_id, '99999');
+  assert.equal(swapRes.identitySwitched, true);
+  assert.equal(swapRes.grants, 0, 'A->B switch must NEVER carry over Account A grant count');
+
+  // 3. 401/500 from updater surfaces sync_failed (distinguishable from 409 deferred!).
+  const misconfRes = await handleReconcilerOAuthHandoff({
+    adminClient: {
+      from() {
+        return {
+          select() { return { eq() { return this; }, maybeSingle: async () => ({ data: null, error: null }) }; },
+          upsert(v) { return { select() { return { single: async () => ({ data: { id: 'c2', ...v }, error: null }) }; } }; },
+        };
+      },
+    },
+    userId: 'u3',
+    identity: { patreonUserId: '77777', accountLabel: 'test@example.test' },
+    updaterUrl: `${SUPA_ORIGIN}/functions/v1/patreon-reconcile-updater`,
+    expectedSupabaseUrl: SUPA_ORIGIN,
+    workerSecret: VALID_SECRET,
+    fetchImpl: async () => new Response(JSON.stringify({ ok: false, error_code: 'unauthorized' }), { status: 401 }),
+  });
+  assert.equal(misconfRes.status, 'sync_failed');
+  assert.equal(misconfRes.handoff.outcome, 'misconfigured');
+});
+
+test('Batch 2: Phase 4 Cloudflare Cron Worker returns 404 on HTTP, pins origin, runs watchdog even when updater fails, and throws on watchdog failure', async () => {
+  const httpRes = await phase4CronDefault.fetch();
+  assert.equal(httpRes.status, 404);
+  assert.throws(() => validatePinnedSupabaseOrigin('https://evil.example'), /not_allowlisted/);
+
+  const called = [];
+  const tickOk = await runPhase4CronTick(
+    { scheduledTime: Date.parse('2026-12-18T12:00:00.000Z') },
+    {
+      SUPABASE_ORIGIN: 'https://hrhoaodazzctmzuhsicp.supabase.co',
+      PATREON_RECONCILER_WORKER_SECRET: VALID_SECRET,
+      PATREON_WATCHDOG_WORKER_SECRET: VALID_SECRET,
+    },
+    {
+      nowMs: Date.parse('2026-12-18T12:00:05.000Z'),
+      cacheStore: null,
+      logger: { log() {} },
+      fetchFn: async (url, init) => {
+        assert.equal(init.redirect, 'manual');
+        called.push(url);
+        if (url.endsWith('patreon-reconcile-updater')) {
+          return new Response(JSON.stringify({ ok: false, error_code: 'reconciler_paused' }), { status: 409 });
+        }
+        return new Response(JSON.stringify({ ok: true, healthy: false, alert_delivered: true }), { status: 200 });
+      },
+    },
+  );
+  assert.equal(tickOk.ok, true);
+  assert.equal(called.length, 2);
+  assert.ok(called[1].endsWith('/functions/v1/patreon-reconcile-watchdog'));
+
+  await assert.rejects(
+    () => runPhase4CronTick(
+      { scheduledTime: Date.parse('2026-12-18T12:05:00.000Z') },
+      {
+        SUPABASE_ORIGIN: 'https://hrhoaodazzctmzuhsicp.supabase.co',
+        PATREON_RECONCILER_WORKER_SECRET: VALID_SECRET,
+        PATREON_WATCHDOG_WORKER_SECRET: VALID_SECRET,
+      },
+      {
+        nowMs: Date.parse('2026-12-18T12:05:05.000Z'),
+        cacheStore: null,
+        logger: { log() {} },
+        fetchFn: async () => new Response(JSON.stringify({ ok: false, error_code: 'alert_delivery_failed' }), { status: 502 }),
+      },
+    ),
+    /watchdog_tick_failed:alert_delivery_failed/,
+  );
+});
+
+test('Batch 2: Reader maybeNotifyExpiredPatreonAccess fixes all 6 F-09 defects (ms/kind, latest ended row, 30d recency, isAdmin guard, future valid_from, storage-throw in-memory dedup)', () => {
+  const authSource = fs.readFileSync('js/subscription/auth.js', 'utf8');
+  const fnMatch = authSource.match(/const _seenExpiredPatreonNotices[\s\S]*?function maybeNotifyExpiredPatreonAccess[\s\S]*?\n\}/);
+  assert.ok(fnMatch, 'maybeNotifyExpiredPatreonAccess must exist in auth.js');
+
+  const toasts = [];
+  let adminFlag = false;
+  let activeRows = [];
+  const ctx = {
+    isAdmin: () => adminFlag,
+    activeEntitlements: () => activeRows,
+    localStorage: {
+      getItem() { throw new Error('SecurityError'); },
+      setItem() { throw new Error('SecurityError'); },
+    },
+    toast: (title, detail, opts) => toasts.push({ title, detail, opts }),
+    Date,
+    Number,
+    String,
+    Array,
+    Set,
+  };
+  vm.runInNewContext(fnMatch[0], ctx);
+
+  const recentIso = new Date(Date.now() - 2 * 86400_000).toISOString();
+  const oldIso = new Date(Date.now() - 90 * 86400_000).toISOString();
+  const futureIso = new Date(Date.now() + 2 * 86400_000).toISOString();
+
+  // 1. Admin suppressed
+  adminFlag = true;
+  ctx.maybeNotifyExpiredPatreonAccess([{ id: 'e1', provider: 'patreon', status: 'revoked', valid_until: recentIso }], 'u-admin');
+  assert.equal(toasts.length, 0);
+  adminFlag = false;
+
+  // 2. Future valid_from (is_active: false) suppressed
+  ctx.maybeNotifyExpiredPatreonAccess([{ id: 'e2', provider: 'patreon', status: 'active', is_active: false, valid_from: futureIso, valid_until: null }], 'u-fut');
+  assert.equal(toasts.length, 0);
+
+  // 3. > 30 days old historical row suppressed (no retroactive blast to 107 long-expired readers)
+  ctx.maybeNotifyExpiredPatreonAccess([{ id: 'e3', provider: 'patreon', status: 'expired', valid_until: oldIso }], 'u-old');
+  assert.equal(toasts.length, 0);
+
+  // 4. Multi-tier history sorted by rank DESC picks MOST RECENTLY ENDED row, uses ms:9000 + kind:'warn' + neutral revoked copy,
+  //    and deduplicates in-memory even when localStorage throws!
+  const multiRows = [
+    { id: 'e-higher-old', provider: 'patreon', tier_rank: 40, status: 'expired', valid_until: oldIso },
+    { id: 'e-lower-recent', provider: 'patreon', tier_rank: 10, status: 'revoked', valid_until: recentIso },
+  ];
+  ctx.maybeNotifyExpiredPatreonAccess(multiRows, 'u-multi');
+  ctx.maybeNotifyExpiredPatreonAccess(multiRows, 'u-multi'); // 2nd call with throwing localStorage must NOT repeat!
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].opts.ms, 9000);
+  assert.equal(toasts[0].opts.kind, 'warn');
+  assert.match(toasts[0].detail, /membership access on this site has ended/i);
 });
