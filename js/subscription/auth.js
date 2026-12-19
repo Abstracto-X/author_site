@@ -158,17 +158,9 @@ function maybeNotifyExpiredPatreonAccess(entitlements, userId){
     localStorage.setItem(seenKey, new Date(nowMs).toISOString());
   } catch (_) {}
 
-  const status = String(latestEnded.status || "").toLowerCase();
-  let detail = "Your Patreon membership access on this site has ended. Resubscribe on Patreon to restore access.";
-  if (status !== "revoked" && latestEnded.valid_until) {
-    const parsed = new Date(latestEnded.valid_until);
-    if (!Number.isNaN(parsed.getTime())) {
-      const dateText = parsed.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
-      detail = `Your Patreon access expired on ${dateText}. Resubscribe on Patreon to restore access.`;
-    }
-  }
+  const detail = "Your Patreon membership is no longer providing access to this site. If you're still subscribed, please check your linked Patreon account or contact support.";
   if (typeof toast === "function") {
-    toast("Patreon access ended", detail, { icon: "alert", kind: "warn", ms: 9000 });
+    toast("Patreon access has ended", detail, { icon: "alert", kind: "warn", ms: 9000 });
   }
 }
 async function refreshEntitlements(){

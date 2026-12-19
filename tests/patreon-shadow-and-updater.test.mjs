@@ -693,50 +693,53 @@ test('Phase 4 OAuth initial-grant handoff links identity without direct entitlem
 
   const UPDATER_URL = 'https://cqgrulawpwkrdvxagzez.supabase.co/functions/v1/patreon-reconcile-updater';
 
-  const makeAdminMock = (activeGrants = []) => {
-    const writes = [];
+  const makeAdminMock = (activeGrants = []) => ({
+    from(table) {
+      if (table === 'user_entitlements') {
+        return {
+          select() {
+            const chain = {
+              eq() { return chain; },
+              then(resolve) { return resolve({ data: activeGrants, error: null }); },
+            };
+            return chain;
+          },
+        };
+      }
+      throw new Error(`unexpected_table_access:${table}`);
+    },
+  });
+
+  const makeWorkerLinkMock = (overrideResult = {}) => {
+    const rpcCalls = [];
     return {
-      writes,
-      from(table) {
-        if (table === 'provider_connections') {
-          return {
-            upsert(vals) {
-              writes.push({ table, vals });
-              return {
-                select() {
-                  return {
-                    single: async () => ({
-                      data: { id: 'conn-1', user_id: vals.user_id, provider_user_id: vals.provider_user_id, status: 'active', updated_at: vals.updated_at },
-                      error: null,
-                    }),
-                  };
-                },
-              };
-            },
-          };
-        }
-        if (table === 'user_entitlements') {
-          return {
-            select() {
-              const chain = {
-                eq() { return chain; },
-                then(resolve) { return resolve({ data: activeGrants, error: null }); },
-              };
-              return chain;
-            },
-          };
-        }
-        throw new Error(`unexpected_table_access:${table}`);
+      rpcCalls,
+      rpc: async (name, params) => {
+        rpcCalls.push({ name, params });
+        return {
+          data: {
+            ok: true,
+            connection_id: 'conn-1',
+            previous_provider_user_id: null,
+            identity_switched: false,
+            relinked_after_disconnect: false,
+            revoked_count: 0,
+            ...overrideResult,
+          },
+          error: null,
+        };
       },
     };
   };
 
-  // 1. Immediate grant applied -> linked + grants: 1, zero writes to user_entitlements or provider_oauth_tokens.
-  const admin1 = makeAdminMock([{ id: 'e1', valid_from: '2026-12-01T00:00:00.000Z', valid_until: '2099-01-01T00:00:00.000Z' }]);
+  // 1. Immediate grant applied -> linked + grants: 1 via atomic patreon_reconciler_link_account RPC.
+  const admin1 = makeAdminMock([{ id: 'e1', valid_from: '2026-12-01T00:00:00.000Z', valid_until: '2099-01-01T00:00:00.000Z', metadata: { patreon_provider_user_id: '999' } }]);
+  const worker1 = makeWorkerLinkMock();
   let seenHeaders = null;
   let seenRedirect = null;
   const res1 = await handleReconcilerOAuthHandoff({
     adminClient: admin1,
+    workerClient: worker1,
     userId: 'u-new',
     identity: { patreonUserId: '999', accountLabel: 'patron@example.test', userAttributes: { full_name: 'Patron' } },
     updaterUrl: UPDATER_URL,
@@ -752,13 +755,14 @@ test('Phase 4 OAuth initial-grant handoff links identity without direct entitlem
   assert.equal(res1.grants, 1);
   assert.equal(seenRedirect, 'manual');
   assert.equal(seenHeaders['X-Reconciler-Worker-Token'], VALID_SECRET);
-  assert.equal(admin1.writes.length, 1);
-  assert.equal(admin1.writes[0].table, 'provider_connections');
+  assert.equal(worker1.rpcCalls.length, 1);
+  assert.equal(worker1.rpcCalls[0].name, 'patreon_reconciler_link_account');
 
   // 2. Updater completed cleanly, reader has no active paid tier -> no_matching_tier.
   const admin2 = makeAdminMock([]);
   const res2 = await handleReconcilerOAuthHandoff({
     adminClient: admin2,
+    workerClient: makeWorkerLinkMock(),
     userId: 'u-free',
     identity: { patreonUserId: '998', accountLabel: 'free@example.test' },
     updaterUrl: UPDATER_URL,
@@ -775,8 +779,10 @@ test('Phase 4 OAuth initial-grant handoff links identity without direct entitlem
     [302, null, 'redirect_blocked'],
   ]) {
     const adminDeferred = makeAdminMock([]);
+    const workerDeferred = makeWorkerLinkMock();
     const resDef = await handleReconcilerOAuthHandoff({
       adminClient: adminDeferred,
+      workerClient: workerDeferred,
       userId: 'u-def',
       identity: { patreonUserId: '997', accountLabel: 'def@example.test' },
       updaterUrl: UPDATER_URL,
@@ -787,7 +793,7 @@ test('Phase 4 OAuth initial-grant handoff links identity without direct entitlem
     assert.equal(resDef.grants, 0);
     assert.equal(resDef.handoff.outcome, 'deferred');
     assert.equal(resDef.handoff.reason, expectedReason);
-    assert.equal(adminDeferred.writes.length, 1);
+    assert.equal(workerDeferred.rpcCalls.length, 1);
   }
 });
 
@@ -951,28 +957,64 @@ test('Batch 2: Watchdog fails closed on missing destinations, fails over Resend-
   assert.equal(cdBody.alert_suppressed_cooldown, true);
   assert.equal(cooldownFetchCount, 0);
 
-  // 4. Snapshot DB/JWT failure STILL delivers critical alert before returning HTTP 502!
-  let snapAlertSent = false;
-  const snapFailRes = await handlePatreonWatchdog(
+  // 4. Snapshot DB/JWT error OR thrown exception STILL delivers critical alert before returning HTTP 502!
+  let snapAlertSent = 0;
+  for (const badClient of [
+    () => ({ rpc: async () => ({ data: null, error: { message: 'db down' } }) }),
+    () => ({ rpc: async () => { throw new Error('network reset'); } }),
+  ]) {
+    const snapFailRes = await handlePatreonWatchdog(
+      new Request('https://x.test', { method: 'POST', headers: { 'X-Watchdog-Worker-Token': VALID_SECRET } }),
+      {
+        watchdogWorkerSecret: VALID_SECRET,
+        alertWebhookUrl: 'https://failover.example/hook',
+        nowIso: NOW,
+        workerClient: badClient,
+        fetchFn: async (_url, init) => {
+          const b = JSON.parse(init.body);
+          assert.equal(b.alerts[0].code, 'watchdog_snapshot_failed');
+          snapAlertSent += 1;
+          return new Response('ok', { status: 200 });
+        },
+      },
+    );
+    assert.equal(snapFailRes.status, 502);
+  }
+  assert.equal(snapAlertSent, 2);
+
+  // 5. Cooldown RPC error is surfaced cleanly via cooldown_recorded: false
+  const cdErrRes = await handlePatreonWatchdog(
     new Request('https://x.test', { method: 'POST', headers: { 'X-Watchdog-Worker-Token': VALID_SECRET } }),
     {
       watchdogWorkerSecret: VALID_SECRET,
       alertWebhookUrl: 'https://failover.example/hook',
       nowIso: NOW,
-      workerClient: () => ({ rpc: async () => ({ data: null, error: { message: 'db down' } }) }),
-      fetchFn: async (_url, init) => {
-        const b = JSON.parse(init.body);
-        assert.equal(b.alerts[0].code, 'watchdog_snapshot_failed');
-        snapAlertSent = true;
-        return new Response('ok', { status: 200 });
-      },
+      workerClient: () => ({
+        rpc: async (name) => {
+          if (name === 'patreon_reconciler_record_watchdog_alert') {
+            return { data: null, error: { message: 'write_timeout' } };
+          }
+          return {
+            data: {
+              control: { is_paused: true, pause_reason: 'manual_pause', consecutive_failures: 0, last_healthy_sweep_at: NOW },
+              credential: { needs_manual_intervention: false },
+              latest_run: { destructive_lane_halted: false },
+              soonest_active_patreon_expiry: null,
+            },
+            error: null,
+          };
+        },
+      }),
+      fetchFn: async () => new Response('ok', { status: 200 }),
     },
   );
-  assert.equal(snapFailRes.status, 502);
-  assert.equal(snapAlertSent, true);
+  assert.equal(cdErrRes.status, 200);
+  const cdErrBody = await cdErrRes.json();
+  assert.equal(cdErrBody.alert_delivered, true);
+  assert.equal(cdErrBody.cooldown_recorded, false);
 });
 
-test('Batch 2: OAuth handoff pins exact origin, returns already_linked on 23505, revokes switched identity A->B, and distinguishes 401/500 misconfig', async () => {
+test('Batch 2: OAuth handoff pins exact origin, handles already_linked, paused deferral, atomic A->B switch, and 401/500 misconfig', async () => {
   const SUPA_ORIGIN = 'https://hrhoaodazzctmzuhsicp.supabase.co';
   assert.throws(() => validatePinnedUpdaterUrl('https://evil.example/functions/v1/patreon-reconcile-updater', SUPA_ORIGIN), /origin_mismatch/);
   assert.equal(
@@ -980,25 +1022,24 @@ test('Batch 2: OAuth handoff pins exact origin, returns already_linked on 23505,
     `${SUPA_ORIGIN}/functions/v1/patreon-reconcile-updater`,
   );
 
-  // 1. 23505 cross-user collision -> returns already_linked (NOT sync_failed!).
-  const dupAdmin = {
+  const emptyGrantsAdmin = {
     from() {
       return {
-        select() { return { eq() { return this; }, maybeSingle: async () => ({ data: null, error: null }) }; },
-        upsert() {
-          return {
-            select() {
-              return {
-                single: async () => ({ data: null, error: { code: '23505', message: 'duplicate key provider_connections_provider_provider_user_id_key' } }),
-              };
-            },
+        select() {
+          const chain = {
+            eq() { return chain; },
+            then(resolve) { return resolve({ data: [], error: null }); },
           };
+          return chain;
         },
       };
     },
   };
+
+  // 1. Cross-user collision -> returns already_linked (NOT sync_failed!).
   const dupRes = await handleReconcilerOAuthHandoff({
-    adminClient: dupAdmin,
+    adminClient: emptyGrantsAdmin,
+    workerClient: { rpc: async () => ({ data: { ok: false, error_code: 'already_linked' }, error: null }) },
     userId: 'u2',
     identity: { patreonUserId: '10001', accountLabel: 'dup@example.test' },
     updaterUrl: `${SUPA_ORIGIN}/functions/v1/patreon-reconcile-updater`,
@@ -1008,30 +1049,25 @@ test('Batch 2: OAuth handoff pins exact origin, returns already_linked on 23505,
   assert.equal(dupRes.status, 'already_linked');
   assert.equal(dupRes.grants, 0);
 
-  // 2. Identity switch A(10001) -> B(99999) revokes A immediately via workerClient AND ignores any legacy grant bound to A!
+  // 1b. Reconciler paused -> defers cleanly via sync_failed without committing a link!
+  const pausedRes = await handleReconcilerOAuthHandoff({
+    adminClient: emptyGrantsAdmin,
+    workerClient: { rpc: async () => ({ data: { ok: false, error_code: 'reconciler_paused' }, error: null }) },
+    userId: 'u2',
+    identity: { patreonUserId: '10001', accountLabel: 'paused@example.test' },
+    updaterUrl: `${SUPA_ORIGIN}/functions/v1/patreon-reconcile-updater`,
+    expectedSupabaseUrl: SUPA_ORIGIN,
+    workerSecret: VALID_SECRET,
+  });
+  assert.equal(pausedRes.status, 'sync_failed');
+  assert.equal(pausedRes.connectionId, null);
+  assert.equal(pausedRes.handoff.reason, 'reconciler_paused');
+
+  // 2. Atomic identity switch A(10001) -> B(99999) via patreon_reconciler_link_account AND ignores any stale grant bound to A!
   const switchRpcCalls = [];
   const swapAdmin = {
     from(table) {
-      if (table === 'provider_connections') {
-        return {
-          select() {
-            return {
-              eq() { return this; },
-              maybeSingle: async () => ({ data: { id: 'c1', provider_user_id: '10001', status: 'active' }, error: null }),
-            };
-          },
-          upsert(vals) {
-            return {
-              select() {
-                return {
-                  single: async () => ({ data: { id: 'c1', user_id: vals.user_id, provider_user_id: vals.provider_user_id, status: 'active' }, error: null }),
-                };
-              },
-            };
-          },
-        };
-      }
-      // Even if a stale active row bound to A ('10001') still appeared in a read, identitySwitched excludes it!
+      assert.equal(table, 'user_entitlements');
       return {
         select() {
           const chain = {
@@ -1053,7 +1089,17 @@ test('Batch 2: OAuth handoff pins exact origin, returns already_linked on 23505,
     workerClient: {
       rpc: async (name, params) => {
         switchRpcCalls.push({ name, params });
-        return { data: { ok: true, revoked_count: 1 }, error: null };
+        return {
+          data: {
+            ok: true,
+            connection_id: 'c1',
+            previous_provider_user_id: '10001',
+            identity_switched: true,
+            relinked_after_disconnect: false,
+            revoked_count: 1,
+          },
+          error: null,
+        };
       },
     },
     userId: 'u1',
@@ -1064,22 +1110,16 @@ test('Batch 2: OAuth handoff pins exact origin, returns already_linked on 23505,
     fetchImpl: async () => new Response(JSON.stringify({ ok: false, error_code: 'concurrent_run_active' }), { status: 409 }),
   });
   assert.equal(switchRpcCalls.length, 1);
-  assert.equal(switchRpcCalls[0].name, 'patreon_reconciler_revoke_switched_identity');
-  assert.equal(switchRpcCalls[0].params.p_old_provider_user_id, '10001');
-  assert.equal(switchRpcCalls[0].params.p_new_provider_user_id, '99999');
+  assert.equal(switchRpcCalls[0].name, 'patreon_reconciler_link_account');
+  assert.equal(switchRpcCalls[0].params.p_provider_user_id, '99999');
   assert.equal(swapRes.identitySwitched, true);
+  assert.equal(swapRes.switchedRevokedCount, 1);
   assert.equal(swapRes.grants, 0, 'A->B switch must NEVER carry over Account A grant count');
 
   // 3. 401/500 from updater surfaces sync_failed (distinguishable from 409 deferred!).
   const misconfRes = await handleReconcilerOAuthHandoff({
-    adminClient: {
-      from() {
-        return {
-          select() { return { eq() { return this; }, maybeSingle: async () => ({ data: null, error: null }) }; },
-          upsert(v) { return { select() { return { single: async () => ({ data: { id: 'c2', ...v }, error: null }) }; } }; },
-        };
-      },
-    },
+    adminClient: emptyGrantsAdmin,
+    workerClient: { rpc: async () => ({ data: { ok: true, connection_id: 'c2', identity_switched: false, revoked_count: 0 }, error: null }) },
     userId: 'u3',
     identity: { patreonUserId: '77777', accountLabel: 'test@example.test' },
     updaterUrl: `${SUPA_ORIGIN}/functions/v1/patreon-reconcile-updater`,
@@ -1192,7 +1232,20 @@ test('Batch 2: Reader maybeNotifyExpiredPatreonAccess fixes all 6 F-09 defects (
   ctx.maybeNotifyExpiredPatreonAccess(multiRows, 'u-multi');
   ctx.maybeNotifyExpiredPatreonAccess(multiRows, 'u-multi'); // 2nd call with throwing localStorage must NOT repeat!
   assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].title, 'Patreon access has ended');
+  assert.equal(
+    toasts[0].detail,
+    "Your Patreon membership is no longer providing access to this site. If you're still subscribed, please check your linked Patreon account or contact support.",
+  );
   assert.equal(toasts[0].opts.ms, 9000);
   assert.equal(toasts[0].opts.kind, 'warn');
-  assert.match(toasts[0].detail, /membership access on this site has ended/i);
+
+  // 5. Expired (non-revoked) recent row uses the exact same neutral owner-approved wording (no speculative expiry date)
+  ctx.maybeNotifyExpiredPatreonAccess([{ id: 'e-exp', provider: 'patreon', status: 'expired', valid_until: recentIso }], 'u-exp');
+  assert.equal(toasts.length, 2);
+  assert.equal(toasts[1].title, 'Patreon access has ended');
+  assert.equal(
+    toasts[1].detail,
+    "Your Patreon membership is no longer providing access to this site. If you're still subscribed, please check your linked Patreon account or contact support.",
+  );
 });

@@ -106,3 +106,25 @@ Passed **all 4 gates** (`pre-fence` AND `post-fence`) against real hosted PostgR
    - Verify `maybeNotifyExpiredPatreonAccess()` never fires for active subscribers, Boosty/manual/access-key holders, or `test_override` sessions, and fires at most once per expiry event.
 4. **Cutover Sequence Completeness:**
    - Confirm all remaining legacy Patreon writers (`sync-provider-entitlements`, Admin direct Patreon mutations, legacy webhook writer) are explicitly listed for retirement before Migration 2 (`fence_enabled = true`) is applied in production.
+
+---
+
+## 5. Re-Audit Addendum (2026-12-18 — Batches 1–3 Remediation & Deployed Staging Proof)
+
+All Critical, High, and Medium findings from both independent audits (`2026-12-17-phase4-independent-review.md`, `gemini_independent_patreon_audit_20261217.md`) and the cross-review (`gemini_astra_patreon_audit_review_20261217.md`) — including Traps 1–7 and Rollback modes 3A–3D — have been remediated and verified across **production-parity disposable PostgreSQL** AND **real deployed Deno Edge Functions on isolated staging `hrhoaodazzctmzuhsicp`**:
+
+- **Batch 1 (Database & Fence — `20261211120000` / `20261211121000`):**
+  - Dynamic default-ACL scrub revoking write/credential privileges from `ai_editor` (`BYPASSRLS`) while preserving read-only `SELECT` on operational tables (`F-01`, Trap 7).
+  - Verified parent-row FK cascade helper inside `enforce_patreon_entitlement_write_fence()` allowing `auth.users -> profiles ON DELETE CASCADE` and `provider_connections ON DELETE SET NULL` with `fence_enabled = true` (zero `pg_trigger_depth()` bypass; direct DML remains blocked) (`F-03`, Trap 1).
+  - Hardened 4-mode `patreon_reconciler_rollback_run()` (`3A` returning grant, `3B` legacy `NULL` upgrade, `3C` identity/exclusion drift, `3D` `23505` partial unique index guard) and revoked `rollback_run` from `patreon_reconciler_worker` (`F-02`, `F-05`).
+  - Post-lock `clock_timestamp()` + monotonic `credential_generation` single-use Vault token protection (Trap 2), deterministic `user_id` lock order + per-user advisory locks + Pass-2 savepoint subtransaction for mid-batch lease expiry (Trap 3), `fence_enabled` apply interlock, generation bump on `set_pause(true)`, crash-reap `consecutive_failures` increment, `patreon_reconciler_revoke_switched_identity()` (Trap 5), owner-only `patreon_reconciler_apply_historical_cleanup_cohort()` (Trap 4), and persistent watchdog cooldown RPC `patreon_reconciler_record_watchdog_alert()`.
+- **Batch 2 (Runtime Code, Legacy Retirement, Watchdog, Toast & Phase 4 Worker):**
+  - Retired legacy Patreon writers in `sync-provider-entitlements` (`410` for `admin_patreon_recheck` & `service_role` Patreon; zero-write HTTP `200` read-only shim for cached browser tabs; Boosty & read-only creator lookup preserved), `provider-webhook` (constant-time secret + `410` before connection upsert), `admin.html` (removed `Recheck Patreon` button, guarded Patreon rows as `Managed by reconciler`, allowlisted manual grant sources), and `js/subscription/auth.js` + `account-access.js` (`F-04`, Trap 6).
+  - Hardened `patreon-oauth-callback/handoff.mjs` + `index.ts` (exact `SUPABASE_URL` origin pin, `23505` -> `already_linked`, immediate `A -> B` switched-identity revocation, identity-scoped grant counting, `401`/`500` `misconfigured` -> `sync_failed`, fail-closed `PATREON_OAUTH_HANDOFF_MODE`) (`F-08`).
+  - Hardened `patreon-reconcile-updater` & `patreon-reconcile-watchdog` (unified `PATREON_RECONCILER_WORKER_SECRET` & `PATREON_RECONCILER_WORKER_JWT`, unconditional two-pass confirmation, explicit abort on failed confirmation scan, up-front `500` destination validation, Resend -> webhook runtime failover, DB snapshot outage alerting, persistent 180-minute DB cooldown, fixed `PostgrestFilterBuilder` thenable `await` caught in live Deno staging) (`F-06`, `F-07`, `F-10`).
+  - Created dedicated `workers/patreon-reconciler-cron/` (`crons = []` staged off, HTTP `404`, allowlisted origins, independent watchdog invocation even on updater failure).
+  - Fixed all 6 `F-09` defects in `js/subscription/auth.js` `maybeNotifyExpiredPatreonAccess()`.
+- **Batch 3 (Live Deployed Staging E2E Proof on `hrhoaodazzctmzuhsicp`):**
+  - Deployed all 5 Edge Functions to `hrhoaodazzctmzuhsicp` (`scripts/database/run-phase4-staging-deployed-e2e.mjs`): **7 / 7 live deployed gates PASSED** — including real Deno `patreon-reconcile-updater` (`401` / `409 reconciler_paused`), live Resend Gmail delivery (`200`) + immediate DB cooldown suppression (`alert_suppressed_cooldown = true`, `reader_email_queue = 0`), real GoTrue `DELETE /auth/v1/admin/users/:id` & `DELETE FROM provider_connections` with `fence_enabled = true`, real `sync-provider-entitlements` `410` / `200` reader shim, `provider-webhook` `410`, `patreon-oauth-callback` `302`, and live `workers/patreon-reconciler-cron` tick.
+  - Local regression suite: **69 / 69** Node + production-parity PostgreSQL tests + **4 / 4** Python tests passed. Production `cqgrulawpwkrdvxagzez` remains 100% untouched for Phase 4.
+

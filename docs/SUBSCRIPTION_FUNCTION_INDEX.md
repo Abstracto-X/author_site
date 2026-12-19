@@ -1,5 +1,10 @@
 # Subscription Reader Function Index
 
+## 2026-12-19 — Phase 4 server-managed Patreon sync & neutral expiry notice (staged locally, not yet live in prod)
+
+- `js/subscription/auth.js`: `refreshConnectedProviderAccess()` polls `boosty_discord` only (Patreon is server-managed by `patreon-reconcile-updater`); `syncProviderEntitlements('patreon')` performs a read-only DB refresh without invoking Edge Function writes; `showPatreonCallbackResult()` adds `already_linked` guidance; `maybeNotifyExpiredPatreonAccess()` shows a one-time neutral toast (`Patreon access has ended`) within a 30-day recency window when a non-admin reader without active entitlements or `test_override` has an ended Patreon row.
+- `js/subscription/views/account-access.js`: `providerVerificationText('patreon')` displays automatic server-managed verification and current lease cutoff rather than stale browser `last_synced_at`.
+
 ## 2026-12-14 - Chapter reader UI cleanup, chrome isolation & 75dvh chapter drawer
 
 - `js/subscription/router.js`: `removeAppChrome()` removes `.topbar`, `.bottomnav`, `.sidenav`, and `.studio-top` when entering chapter reader routes (`inReader`), and `render()` closes the chapter list drawer alongside reader preferences.

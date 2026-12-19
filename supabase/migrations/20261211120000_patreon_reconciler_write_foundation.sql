@@ -244,7 +244,7 @@ GRANT SELECT, INSERT, UPDATE ON TABLE public.patreon_reconciler_mutations TO pat
 GRANT SELECT, INSERT, UPDATE ON TABLE public.patreon_creator_credential_state TO patreon_reconciler_internal;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.user_entitlements TO patreon_reconciler_internal;
 GRANT INSERT ON TABLE public.entitlement_audit_log TO patreon_reconciler_internal;
-GRANT SELECT ON TABLE public.provider_connections TO patreon_reconciler_internal;
+GRANT SELECT, INSERT, UPDATE ON TABLE public.provider_connections TO patreon_reconciler_internal;
 GRANT SELECT ON TABLE public.provider_tier_mappings TO patreon_reconciler_internal;
 GRANT SELECT ON TABLE public.reader_access_tiers TO patreon_reconciler_internal;
 GRANT SELECT ON TABLE public.profiles TO patreon_reconciler_internal;
@@ -255,6 +255,14 @@ GRANT SELECT ON TABLE public.writer_test_account_tier_override TO patreon_reconc
 DROP POLICY IF EXISTS patreon_reconciler_internal_links_select ON public.provider_connections;
 CREATE POLICY patreon_reconciler_internal_links_select ON public.provider_connections
   FOR SELECT TO patreon_reconciler_internal USING (provider = 'patreon');
+
+DROP POLICY IF EXISTS patreon_reconciler_internal_links_insert ON public.provider_connections;
+CREATE POLICY patreon_reconciler_internal_links_insert ON public.provider_connections
+  FOR INSERT TO patreon_reconciler_internal WITH CHECK (provider = 'patreon');
+
+DROP POLICY IF EXISTS patreon_reconciler_internal_links_update ON public.provider_connections;
+CREATE POLICY patreon_reconciler_internal_links_update ON public.provider_connections
+  FOR UPDATE TO patreon_reconciler_internal USING (provider = 'patreon') WITH CHECK (provider = 'patreon');
 
 DROP POLICY IF EXISTS patreon_reconciler_internal_mappings_select ON public.provider_tier_mappings;
 CREATE POLICY patreon_reconciler_internal_mappings_select ON public.provider_tier_mappings
@@ -1099,16 +1107,26 @@ $$;
 ALTER FUNCTION public.patreon_reconciler_apply_batch(uuid, bigint, timestamptz, jsonb, jsonb, jsonb) OWNER TO patreon_reconciler_internal;
 
 -- ---------------------------------------------------------------------------
--- 5. Identity-switch revocation, owner historical cleanup cohort, emergency pause & safe rollback
+-- 5. Atomic Patreon account linking, owner historical cleanup cohort, emergency pause & safe rollback
 -- ---------------------------------------------------------------------------
 
--- Immediately revokes a prior Patreon account's active grant when a reader relinks
--- their Evil Archive profile from Patreon identity A to a DIFFERENT identity B (A <> B),
--- preventing burner-account revocation evasion while preserving unknown holds for A == A.
-CREATE OR REPLACE FUNCTION public.patreon_reconciler_revoke_switched_identity(
+-- Retire the superseded two-step identity-switch RPC cleanly (including when upgrading existing staging DBs).
+DROP FUNCTION IF EXISTS public.patreon_reconciler_revoke_switched_identity(uuid, text, text);
+
+-- Atomically saves a reader's verified Patreon link AND revokes any prior Patreon grant that does not
+-- belong to the newly linked identity in ONE transaction:
+--   - Refuses to mutate while fence_enabled = false or is_paused = true (cleanly defers OAuth during pause/rollback).
+--   - Serializes with apply_batch via the same per-user advisory lock (after locking control FOR SHARE).
+--   - Reads the existing provider_connections row inside the database (never trusts caller-supplied old ID).
+--   - Detects cross-user 23505 collisions and returns { ok: false, error_code: 'already_linked' }.
+--   - Handles A -> B switches, retries, and relinks after a deleted/inactive connection without ever
+--     allowing a reader to inherit an old or untagged Patreon grant onto a different Patreon account.
+--   - Preserves admin / writer_test_account_tier_override exclusions and logs prior grant state on revoke.
+CREATE OR REPLACE FUNCTION public.patreon_reconciler_link_account(
   p_user_id uuid,
-  p_old_provider_user_id text,
-  p_new_provider_user_id text
+  p_provider_user_id text,
+  p_account_label text DEFAULT NULL,
+  p_metadata jsonb DEFAULT '{}'::jsonb
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -1117,66 +1135,171 @@ SET search_path = ''
 AS $$
 DECLARE
   v_now timestamptz := clock_timestamp();
-  v_old_id text := NULLIF(trim(COALESCE(p_old_provider_user_id, '')), '');
-  v_new_id text := NULLIF(trim(COALESCE(p_new_provider_user_id, '')), '');
+  v_new_id text := NULLIF(trim(COALESCE(p_provider_user_id, '')), '');
+  v_label text := COALESCE(NULLIF(trim(COALESCE(p_account_label, '')), ''), 'Patreon ' || COALESCE(v_new_id, ''));
+  v_meta jsonb := CASE WHEN p_metadata IS NOT NULL AND jsonb_typeof(p_metadata) = 'object' THEN p_metadata ELSE '{}'::jsonb END;
+  v_ctrl public.patreon_reconciler_control%ROWTYPE;
+  v_old_conn public.provider_connections%ROWTYPE;
+  v_had_old_conn boolean := false;
+  v_old_pid text := NULL;
+  v_old_status text := NULL;
+  v_conn_id uuid;
+  v_same_active_link boolean := false;
+  v_identity_switched boolean := false;
+  v_relinked_after_disconnect boolean := false;
+  v_is_excluded boolean := false;
   v_existing public.user_entitlements%ROWTYPE;
+  v_grant_pid text;
+  v_should_revoke boolean;
+  v_revoke_reason text;
   v_revoked_count integer := 0;
 BEGIN
-  IF p_user_id IS NULL OR v_old_id IS NULL OR v_new_id IS NULL OR v_old_id = v_new_id THEN
-    RETURN jsonb_build_object('ok', true, 'revoked_count', 0, 'reason', 'not_an_identity_switch');
+  IF p_user_id IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'error_code', 'missing_user_id');
+  END IF;
+  IF v_new_id IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'error_code', 'missing_patreon_user_id');
   END IF;
 
-  -- Serialize with apply_batch on this user and self-verify DB genuinely holds v_new_id now.
+  -- Lock control row BEFORE per-user advisory lock (matching apply_batch lock ordering).
+  SELECT * INTO v_ctrl
+  FROM public.patreon_reconciler_control
+  WHERE id = 1
+  FOR SHARE;
+
+  IF NOT FOUND OR NOT v_ctrl.fence_enabled THEN
+    RETURN jsonb_build_object('ok', false, 'error_code', 'write_fence_not_enabled');
+  END IF;
+  IF v_ctrl.is_paused THEN
+    RETURN jsonb_build_object('ok', false, 'error_code', 'reconciler_paused');
+  END IF;
+
   PERFORM pg_advisory_xact_lock(hashtext('patreon_user:' || p_user_id::text));
 
-  PERFORM 1
+  -- Check cross-user collision before upsert as fast-path; also guard against concurrent 23505 below.
+  IF EXISTS (
+    SELECT 1
+    FROM public.provider_connections
+    WHERE provider = 'patreon'
+      AND provider_user_id = v_new_id
+      AND user_id <> p_user_id
+  ) THEN
+    RETURN jsonb_build_object('ok', false, 'error_code', 'already_linked');
+  END IF;
+
+  SELECT * INTO v_old_conn
   FROM public.provider_connections
   WHERE user_id = p_user_id
     AND provider = 'patreon'
-    AND status = 'active'
-    AND provider_user_id = v_new_id;
-  IF NOT FOUND THEN
-    RETURN jsonb_build_object('ok', false, 'error_code', 'connection_identity_mismatch');
+  FOR UPDATE;
+
+  IF FOUND THEN
+    v_had_old_conn := true;
+    v_old_pid := NULLIF(trim(COALESCE(v_old_conn.provider_user_id, '')), '');
+    v_old_status := LOWER(COALESCE(v_old_conn.status, ''));
   END IF;
 
-  FOR v_existing IN
-    SELECT *
-    FROM public.user_entitlements
-    WHERE user_id = p_user_id
-      AND provider = 'patreon'
-      AND status = 'active'
-    FOR UPDATE
-  LOOP
-    -- Only revoke grants NOT earned by the newly linked v_new_id.
-    IF NULLIF(v_existing.metadata->>'patreon_provider_user_id', '') IS DISTINCT FROM v_new_id THEN
-      UPDATE public.user_entitlements
-      SET status = 'revoked',
-          valid_until = v_now,
-          metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object(
-            'revoked_reason', 'patreon_identity_switched',
-            'prior_patreon_provider_user_id', v_old_id,
-            'new_patreon_provider_user_id', v_new_id
-          ),
+  BEGIN
+    INSERT INTO public.provider_connections (
+      user_id, provider, provider_user_id, provider_account_label, status, metadata, last_synced_at, updated_at
+    ) VALUES (
+      p_user_id, 'patreon', v_new_id, v_label, 'active', v_meta, v_now, v_now
+    )
+    ON CONFLICT (user_id, provider) DO UPDATE
+      SET provider_user_id = EXCLUDED.provider_user_id,
+          provider_account_label = EXCLUDED.provider_account_label,
+          status = 'active',
+          metadata = EXCLUDED.metadata,
+          last_synced_at = v_now,
           updated_at = v_now
-      WHERE id = v_existing.id;
+    RETURNING id INTO v_conn_id;
+  EXCEPTION WHEN unique_violation THEN
+    RETURN jsonb_build_object('ok', false, 'error_code', 'already_linked');
+  END;
 
-      INSERT INTO public.entitlement_audit_log (user_id, action, source, provider, entitlement_id, details)
-      VALUES (
-        p_user_id, 'patreon_identity_switched_revoke', 'patreon_reconciler', 'patreon', v_existing.id,
-        jsonb_build_object('old_provider_user_id', v_old_id, 'new_provider_user_id', v_new_id)
-      );
-      v_revoked_count := v_revoked_count + 1;
-    END IF;
-  END LOOP;
+  v_same_active_link := (v_had_old_conn AND v_old_status = 'active' AND v_old_pid IS NOT NULL AND v_old_pid = v_new_id);
+  v_identity_switched := (v_old_pid IS NOT NULL AND v_old_pid <> v_new_id);
+  v_relinked_after_disconnect := (NOT v_had_old_conn OR v_old_status <> 'active');
 
-  RETURN jsonb_build_object('ok', true, 'revoked_count', v_revoked_count);
+  SELECT EXISTS (
+    SELECT 1 FROM public.profiles WHERE id = p_user_id AND role = 'admin'
+  ) OR EXISTS (
+    SELECT 1 FROM public.writer_test_account_tier_override WHERE user_id = p_user_id
+  ) INTO v_is_excluded;
+
+  IF NOT v_is_excluded THEN
+    FOR v_existing IN
+      SELECT *
+      FROM public.user_entitlements
+      WHERE user_id = p_user_id
+        AND provider = 'patreon'
+        AND status = 'active'
+      FOR UPDATE
+    LOOP
+      v_grant_pid := NULLIF(trim(COALESCE(v_existing.metadata->>'patreon_provider_user_id', '')), '');
+      IF v_same_active_link THEN
+        -- Same active link reconnected: keep matching or legacy untagged grants, but revoke any stale
+        -- grant explicitly tagged to a different Patreon user ID (handles retries cleanly).
+        v_should_revoke := (v_grant_pid IS NOT NULL AND v_grant_pid <> v_new_id);
+      ELSE
+        -- Switched account (A -> B) OR relinked after deleted/inactive connection:
+        -- revoke any active Patreon grant not explicitly proven to belong to v_new_id.
+        v_should_revoke := (v_grant_pid IS DISTINCT FROM v_new_id);
+      END IF;
+
+      IF v_should_revoke THEN
+        v_revoke_reason := CASE
+          WHEN v_identity_switched THEN 'patreon_identity_switched'
+          WHEN v_relinked_after_disconnect THEN 'patreon_relinked_after_disconnect'
+          ELSE 'patreon_grant_identity_mismatch'
+        END;
+
+        UPDATE public.user_entitlements
+        SET status = 'revoked',
+            valid_until = v_now,
+            metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object(
+              'revoked_reason', v_revoke_reason,
+              'prior_patreon_provider_user_id', v_old_pid,
+              'new_patreon_provider_user_id', v_new_id
+            ),
+            updated_at = v_now
+        WHERE id = v_existing.id;
+
+        INSERT INTO public.entitlement_audit_log (user_id, action, source, provider, entitlement_id, details)
+        VALUES (
+          p_user_id, 'patreon_identity_switched_revoke', 'patreon_reconciler', 'patreon', v_existing.id,
+          jsonb_build_object(
+            'reason', v_revoke_reason,
+            'old_provider_user_id', v_old_pid,
+            'new_provider_user_id', v_new_id,
+            'prior_tier_id', v_existing.tier_id,
+            'prior_status', v_existing.status,
+            'prior_valid_until', v_existing.valid_until
+          )
+        );
+        v_revoked_count := v_revoked_count + 1;
+      END IF;
+    END LOOP;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'ok', true,
+    'connection_id', v_conn_id,
+    'previous_provider_user_id', v_old_pid,
+    'identity_switched', v_identity_switched,
+    'relinked_after_disconnect', v_relinked_after_disconnect,
+    'revoked_count', v_revoked_count
+  );
 END;
 $$;
-ALTER FUNCTION public.patreon_reconciler_revoke_switched_identity(uuid, text, text) OWNER TO patreon_reconciler_internal;
+ALTER FUNCTION public.patreon_reconciler_link_account(uuid, text, text, jsonb) OWNER TO patreon_reconciler_internal;
 
 -- Owner-invoked historical cleanup cohort RPC (callable ONLY by postgres / admin, NEVER by worker).
 -- Drains the verified historical ~109 expired backlog and bounds the 3 unknown NULL grants with
 -- full rollback-ledger entries without poisoning steady-state 24h rolling circuit breakers.
+-- Enforces: fence_enabled = true, is_paused = true, no active run, admin/override exclusions,
+-- exact provider_connections.provider_user_id verification (or explicit allow_unlinked), and
+-- valid_until IS NULL check on bound_unknown so renewed finite grants cannot be overwritten.
 CREATE OR REPLACE FUNCTION public.patreon_reconciler_apply_historical_cleanup_cohort(
   p_operations jsonb,
   p_reason text DEFAULT 'owner_historical_cleanup'
@@ -1197,6 +1320,9 @@ DECLARE
   v_expected_updated_at timestamptz;
   v_valid_until timestamptz;
   v_provider_uid text;
+  v_allow_unlinked boolean;
+  v_is_excluded boolean;
+  v_identity_matches boolean;
   v_existing public.user_entitlements%ROWTYPE;
   v_new_updated_at timestamptz;
   v_applied integer := 0;
@@ -1214,6 +1340,16 @@ BEGIN
   FROM public.patreon_reconciler_control
   WHERE id = 1
   FOR UPDATE;
+
+  IF NOT FOUND OR NOT v_ctrl.fence_enabled THEN
+    RETURN jsonb_build_object('ok', false, 'error_code', 'write_fence_not_enabled');
+  END IF;
+  IF NOT v_ctrl.is_paused THEN
+    RETURN jsonb_build_object('ok', false, 'error_code', 'reconciler_must_be_paused');
+  END IF;
+  IF v_ctrl.active_run_id IS NOT NULL THEN
+    RETURN jsonb_build_object('ok', false, 'error_code', 'active_run_in_progress');
+  END IF;
 
   v_now := clock_timestamp();
   v_next_gen := v_ctrl.current_generation + 1;
@@ -1237,9 +1373,49 @@ BEGIN
     v_expected_updated_at := NULLIF(v_op->>'expected_updated_at', '')::timestamptz;
     v_valid_until := NULLIF(v_op->>'valid_until', '')::timestamptz;
     v_provider_uid := NULLIF(trim(COALESCE(v_op->>'provider_user_id', '')), '');
+    v_allow_unlinked := COALESCE((v_op->>'allow_unlinked')::boolean, false);
 
     IF v_action NOT IN ('revoke', 'bound_unknown') THEN
       RAISE EXCEPTION 'invalid_cleanup_action:%', v_action;
+    END IF;
+
+    PERFORM pg_advisory_xact_lock(hashtext('patreon_user:' || v_user_id::text));
+
+    -- Skip excluded admin / writer test override accounts.
+    SELECT EXISTS (
+      SELECT 1 FROM public.profiles WHERE id = v_user_id AND role = 'admin'
+    ) OR EXISTS (
+      SELECT 1 FROM public.writer_test_account_tier_override WHERE user_id = v_user_id
+    ) INTO v_is_excluded;
+
+    IF v_is_excluded THEN
+      v_skipped := v_skipped + 1;
+      CONTINUE;
+    END IF;
+
+    -- Verify current Patreon connection identity matches the audited cohort target.
+    IF v_allow_unlinked THEN
+      SELECT NOT EXISTS (
+        SELECT 1
+        FROM public.provider_connections
+        WHERE user_id = v_user_id
+          AND provider = 'patreon'
+          AND status = 'active'
+      ) INTO v_identity_matches;
+    ELSE
+      SELECT (v_provider_uid IS NOT NULL) AND EXISTS (
+        SELECT 1
+        FROM public.provider_connections
+        WHERE user_id = v_user_id
+          AND provider = 'patreon'
+          AND status = 'active'
+          AND provider_user_id = v_provider_uid
+      ) INTO v_identity_matches;
+    END IF;
+
+    IF NOT v_identity_matches THEN
+      v_skipped := v_skipped + 1;
+      CONTINUE;
     END IF;
 
     SELECT * INTO v_existing
@@ -1278,6 +1454,11 @@ BEGIN
         'revoked', v_existing.tier_id, v_now, v_new_updated_at
       );
     ELSE
+      -- bound_unknown is strictly for legacy indefinite (valid_until IS NULL) grants.
+      IF v_existing.valid_until IS NOT NULL THEN
+        v_skipped := v_skipped + 1;
+        CONTINUE;
+      END IF;
       IF v_valid_until IS NULL OR v_valid_until <= v_now OR v_valid_until > v_now + interval '30 days' THEN
         RAISE EXCEPTION 'invalid_bound_unknown_cutoff';
       END IF;
@@ -1493,31 +1674,8 @@ BEGIN
           valid_until = v_m.prior_valid_until,
           updated_at = v_now
       WHERE id = v_m.entitlement_id;
-    ELSIF v_m.action = 'upgrade' AND v_m.prior_status = 'active' AND v_m.prior_valid_until IS NULL AND v_m.prior_tier_id IS NOT NULL THEN
-      -- 3B: Erroneous upgrade on a legacy NULL row -> revert tier_id cleanly without minting NULL or leaving higher tier!
-      UPDATE public.user_entitlements
-      SET status = 'active',
-          tier_id = v_m.prior_tier_id,
-          valid_until = LEAST(COALESCE(v_cur.valid_until, v_now + interval '192 hours'), v_now + interval '192 hours'),
-          updated_at = v_now
-      WHERE id = v_m.entitlement_id;
     ELSIF v_m.prior_status = 'active' THEN
-      -- NEVER mint fresh 192h access for a revoked legacy NULL or already-expired prior grant!
-      IF v_m.prior_valid_until IS NULL OR v_m.prior_valid_until <= v_now OR v_m.prior_tier_id IS NULL THEN
-        v_manual_review_required := v_manual_review_required + 1;
-        INSERT INTO public.entitlement_audit_log (user_id, actor_user_id, action, source, provider, entitlement_id, details)
-        VALUES (
-          v_m.user_id, public.patreon_reconciler_caller_uid(), 'patreon_reconcile_rollback_manual_review', 'patreon_reconciler', 'patreon', v_m.entitlement_id,
-          jsonb_build_object(
-            'rolled_back_run_id', p_run_id,
-            'mutation_id', v_m.id,
-            'reason', CASE WHEN v_m.prior_valid_until IS NULL THEN 'prior_indefinite_null_requires_review' ELSE 'prior_cutoff_expired_requires_review' END
-          )
-        );
-        CONTINUE;
-      END IF;
-
-      -- 3C: Recheck active Patreon connection identity & exclusions before restoring active access!
+      -- 3C: Recheck active Patreon connection identity & exclusions BEFORE any active restoration (including 3B)!
       SELECT EXISTS (
         SELECT 1 FROM public.profiles WHERE id = v_m.user_id AND role = 'admin'
       ) OR EXISTS (
@@ -1561,12 +1719,35 @@ BEGIN
         CONTINUE;
       END IF;
 
-      UPDATE public.user_entitlements
-      SET status = 'active',
-          tier_id = v_m.prior_tier_id,
-          valid_until = v_m.prior_valid_until,
-          updated_at = v_now
-      WHERE id = v_m.entitlement_id;
+      IF v_m.action = 'upgrade' AND v_m.prior_valid_until IS NULL AND v_m.prior_tier_id IS NOT NULL THEN
+        -- 3B: Erroneous upgrade on a legacy NULL row -> revert tier_id cleanly without minting NULL or leaving higher tier!
+        UPDATE public.user_entitlements
+        SET status = 'active',
+            tier_id = v_m.prior_tier_id,
+            valid_until = LEAST(COALESCE(v_cur.valid_until, v_now + interval '192 hours'), v_now + interval '192 hours'),
+            updated_at = v_now
+        WHERE id = v_m.entitlement_id;
+      ELSIF v_m.prior_valid_until IS NULL OR v_m.prior_valid_until <= v_now OR v_m.prior_tier_id IS NULL THEN
+        -- NEVER mint fresh 192h access for a revoked legacy NULL or already-expired prior grant!
+        v_manual_review_required := v_manual_review_required + 1;
+        INSERT INTO public.entitlement_audit_log (user_id, actor_user_id, action, source, provider, entitlement_id, details)
+        VALUES (
+          v_m.user_id, public.patreon_reconciler_caller_uid(), 'patreon_reconcile_rollback_manual_review', 'patreon_reconciler', 'patreon', v_m.entitlement_id,
+          jsonb_build_object(
+            'rolled_back_run_id', p_run_id,
+            'mutation_id', v_m.id,
+            'reason', CASE WHEN v_m.prior_valid_until IS NULL THEN 'prior_indefinite_null_requires_review' ELSE 'prior_cutoff_expired_requires_review' END
+          )
+        );
+        CONTINUE;
+      ELSE
+        UPDATE public.user_entitlements
+        SET status = 'active',
+            tier_id = v_m.prior_tier_id,
+            valid_until = v_m.prior_valid_until,
+            updated_at = v_now
+        WHERE id = v_m.entitlement_id;
+      END IF;
     ELSE
       -- Prior status was non-active (e.g. revoked/expired).
       UPDATE public.user_entitlements
@@ -1970,7 +2151,7 @@ BEGIN
     'public.patreon_reconciler_begin_run(text, integer)',
     'public.patreon_reconciler_finish_run(uuid, bigint, text, text, jsonb, jsonb)',
     'public.patreon_reconciler_apply_batch(uuid, bigint, timestamptz, jsonb, jsonb, jsonb)',
-    'public.patreon_reconciler_revoke_switched_identity(uuid, text, text)',
+    'public.patreon_reconciler_link_account(uuid, text, text, jsonb)',
     'public.patreon_reconciler_apply_historical_cleanup_cohort(jsonb, text)',
     'public.patreon_reconciler_rollback_run(uuid, uuid[])',
     'public.patreon_reconciler_set_pause(boolean, text)',
@@ -1989,12 +2170,12 @@ BEGIN
 END;
 $$;
 
--- Routine sync worker: ONLY run lifecycle, apply, identity-switch revoke, pause, and Vault refresh.
+-- Routine sync worker: ONLY run lifecycle, apply, atomic account link, pause, and Vault refresh.
 -- Explicitly NO rollback_run, NO historical_cleanup_cohort, NO watchdog RPCs!
 GRANT EXECUTE ON FUNCTION public.patreon_reconciler_begin_run(text, integer) TO patreon_reconciler_worker;
 GRANT EXECUTE ON FUNCTION public.patreon_reconciler_finish_run(uuid, bigint, text, text, jsonb, jsonb) TO patreon_reconciler_worker;
 GRANT EXECUTE ON FUNCTION public.patreon_reconciler_apply_batch(uuid, bigint, timestamptz, jsonb, jsonb, jsonb) TO patreon_reconciler_worker;
-GRANT EXECUTE ON FUNCTION public.patreon_reconciler_revoke_switched_identity(uuid, text, text) TO patreon_reconciler_worker;
+GRANT EXECUTE ON FUNCTION public.patreon_reconciler_link_account(uuid, text, text, jsonb) TO patreon_reconciler_worker;
 GRANT EXECUTE ON FUNCTION public.patreon_reconciler_set_pause(boolean, text) TO authenticated, patreon_reconciler_worker;
 GRANT EXECUTE ON FUNCTION public.patreon_credential_read_runtime_state() TO patreon_reconciler_worker;
 GRANT EXECUTE ON FUNCTION public.patreon_credential_acquire_refresh_lease(integer) TO patreon_reconciler_worker;

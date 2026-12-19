@@ -390,3 +390,8 @@ Auth.init onAuthStateChange callback is synchronous; SIGNED_IN schedules guarded
 ## 2026-11-09 — Two-identity integration and acceptance ledger
 
 Later Views.chapters override now normalizes selected story even for empty catalogs and clears editingChapterId when not new/not in selected story chapters. Gallery already validates selected character against current options.
+
+## 2026-12-19 — Phase 4 Patreon reconciler cutover readiness (staged locally, not yet live in prod)
+
+- `admin.html` (`AdminCRM.recheckPatreon` / `Views.users`): retired legacy mutating `Recheck Patreon` button and handler (never invokes `admin_patreon_recheck`); retained read-only `Look up Patreon tier` (`admin_patreon_creator_lookup`).
+- `admin.html` (`Forms.revokeEntitlement` / `Forms.manualGrantForm`): blocks direct admin revocation of `provider === 'patreon'` rows (`Managed by reconciler`) and constrains manual grants to allowlisted manual sources.

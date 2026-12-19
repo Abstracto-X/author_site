@@ -1,5 +1,75 @@
 # Project State
 
+## 2026-12-19 19:57 Asia/Kolkata — Patreon targeted final review
+
+Status: REVIEW COMPLETE / AWAITING OWNER AUTHORIZATION. 2026-12-19 22:37 Asia/Kolkata: confirmed corrected runbook, maintenance ordering and manual recovery notes; independently reran disposable PG integration including both Pass 0 outcomes (1/1 passed). No production action authorized.
+
+- Area: Phase 4. Files touched by reviewer: PROJECT_STATE.md only. Re-ran 82/82 Node/PostgreSQL + 4/4 Python locally. Hosted results reported by implementer, not independently repeated.
+- Remaining: at authorized cutover, verify zero adverse writes and reconcile actual positive and skipped rows against fresh evidence before separately approving cleanup. Follow the revised staging verification runbook for maintenance and recovery.
+
+## 2026-12-19 19:50 Asia/Kolkata — Phase 4 Minimal Final Remediation (Section 3A) complete & staging-verified; ready for ONE final targeted diff-only review
+
+Status: IMPLEMENTATION APPROVED / READY FOR OWNER PRODUCTION AUTHORIZATION (Independent diff-only review approved implementation with 82/82 Node/PG + 4/4 Python tests; operational cutover checklist corrected for Pass 0 `halted_circuit_breaker` vs `completed` status, pre-fence `PATREON_OAUTH_HANDOFF_MODE=maintenance` window, and manual recovery rules for legacy `NULL` rollback rows; verified locally on disposable PostgreSQL with `max_single_run_adverse = 0`; production `cqgrulawpwkrdvxagzez` remains 100% untouched awaiting explicit owner go-ahead)
+
+Area:
+- Phase 4 SQL write foundation (`supabase/migrations/20261211120000_patreon_reconciler_write_foundation.sql`)
+- OAuth handoff (`supabase/functions/patreon-oauth-callback/handoff.mjs`)
+- Independent Watchdog (`supabase/functions/patreon-reconcile-watchdog/watchdog-handler.mjs`)
+- Reader expiry notice (`js/subscription/auth.js`)
+- Local & isolated staging test suites (`tests/patreon-phase4-postgres-integration.test.mjs`, `tests/patreon-shadow-and-updater.test.mjs`, `tests/reader-access-refresh.test.js`, `scripts/database/run-phase4-staging-deployed-e2e.mjs`, `scripts/database/run-phase4-staging-gates.mjs`)
+- Docs & production cutover checklist (`docs/audits/2026-12-13-phase4-staging-verification-runbook.md`, `docs/ADMIN_FUNCTION_INDEX.md`, `docs/SUBSCRIPTION_FUNCTION_INDEX.md`)
+
+Summary:
+- **H1 + H2 + Retries + Deleted-Connection Relink (Atomic Link RPC):** Physically dropped superseded `patreon_reconciler_revoke_switched_identity(uuid, text, text)` on fresh install and upgrade; replaced two-step OAuth link + revoke with atomic `public.patreon_reconciler_link_account(uuid, text, text, jsonb)` (checks `fence_enabled` + `NOT is_paused`, handles `23505` `already_linked`, acquires control `FOR SHARE` then per-user advisory lock, reads prior connection inside DB, revokes non-matching/untagged active Patreon grants atomically on `A -> B` switch, retry mismatch, or relink after deleted/inactive connection, preserves admin/override exclusions, and audits prior grant state). Granted narrow `INSERT, UPDATE` + `provider = 'patreon'` RLS on `provider_connections` to `patreon_reconciler_internal`.
+- **H3 Historical Cleanup Cohort Guards:** Added `fence_enabled = true`, `is_paused = true`, `active_run_id IS NULL`, admin/override exclusion checks, verified `provider_connections.provider_user_id` match (or explicit `allow_unlinked: true`), and strict `valid_until IS NULL` requirement for `bound_unknown`.
+- **Med 1 Rollback `3B` Identity Drift Check:** Moved `3C` exclusion + active `provider_connections` identity verification and `3D` active-row conflict check above `3B` inside `patreon_reconciler_rollback_run()`.
+- **Med 2 Watchdog Hardening:** Wrapped `workerDb.rpc('patreon_reconciler_watchdog_snapshot')` in `try/catch` so thrown network/init exceptions also fire `watchdog_snapshot_failed` alerts before `502`; checked `{ error }` from `patreon_reconciler_record_watchdog_alert` and surfaced `cooldown_recorded` / `cooldown_cleared`.
+- **Med 3 Reader Expiry Notice (Owner Business Decision):** Unified `maybeNotifyExpiredPatreonAccess()` to neutral wording (`Title: "Patreon access has ended"`, `Message: "Your Patreon membership is no longer providing access to this site. If you're still subscribed, please check your linked Patreon account or contact support."`) within the 30-day recency window while preserving all suppression/dedup rules.
+- **Staging Runner Safety & Cutover Checklist:** Hardened `STAGING_DB_URL` host/user URL parsing and credential redaction in `run-phase4-staging-deployed-e2e.mjs`; added retired-RPC `404`, atomic link/switch/relink, and brief unpaused deployed updater smoke tests; added concise production cutover checklist with explicit Pass 0 supervised first-production-run gate (`max_single_run_adverse = 0`) to `docs/audits/2026-12-13-phase4-staging-verification-runbook.md`.
+
+Verification completed:
+- `node --check` on all touched JS/MJS files: exit 0.
+- `node --test tests/patreon-reconcile-readonly.test.mjs tests/patreon-shadow-and-updater.test.mjs tests/patreon-phase4-postgres-integration.test.mjs tests/admin-patreon-recheck.test.js tests/reader-membership-journey.test.js tests/reader-access-refresh.test.js`: **82 / 82 passed**.
+- `python -B tests/patreon-membership-audit-test.py`: **4 / 4 passed**.
+- Upgraded isolated staging DB `hrhoaodazzctmzuhsicp` + redeployed `patreon-oauth-callback` & `patreon-reconcile-watchdog`:
+  - `node scripts/database/run-phase4-staging-deployed-e2e.mjs`: **7 / 7 live deployed staging E2E gates PASSED** (including retired RPC `404`, atomic link paused deferral + `A -> B` switch + relink after deleted connection, unpaused updater smoke run exercising `begin_run` + Vault decrypt + 5-table snapshot + clean `oauth_refresh_rejected` abort, live Resend Gmail delivery with `cooldown_recorded: true` + immediate suppression, and real GoTrue user delete with `fence_enabled = true`).
+  - `node scripts/database/run-phase4-staging-gates.mjs --phase post-fence`: **ALL POST-FENCE STAGING GATES (A–D) PASSED**.
+
+Remaining work:
+- ONE final targeted diff-only review of this remediation pass.
+- Explicit owner production cutover approval (production `cqgrulawpwkrdvxagzez` remains 100% untouched).
+- Supervised Pass 0 first-production-run gate (with `max_single_run_adverse = 0`) before enabling recurring 5-minute Cron automation.
+
+## 2026-12-19 14:13 Asia/Kolkata — Patreon independent re-audit: production NO-GO
+
+Status: BLOCKED — supersedes the earlier readiness note for Phase 4 cutover.
+
+- Area / files: Patreon Phases 2–4; investigation only, `docs/audits/2026-12-19-phase4-independent-reaudit.md` and `PROJECT_STATE.md`.
+- Local verification: 69 Node/PG and 4 Python tests passed. Additional probes reproduced a failed switch retry counting old access, pre-fence paused revocation and historical cleanup extending a finite grant despite identity mismatch. No hosted changes or verification.
+- Remaining: address H1–H4 and rollback drift; add regression coverage and repeat authorized staging checks including successful deployed OAuth and unpaused apply. Keep production writer retirement, OAuth change, fence, cleanup and cron on hold pending re-review. See report for evidence and release gates.
+
+## 2026-12-18 23:19 Asia/Kolkata — Batch 3 live deployed staging E2E PASSED (7/7 gates + live Resend Gmail + GoTrue cascade with fence ON); ready for final independent GO/NO-GO re-audit
+
+Status: BATCHES 1–3 COMPLETE / READY FOR FINAL INDEPENDENT RE-AUDIT (All 5 Phase 4 Edge Functions deployed to isolated staging `hrhoaodazzctmzuhsicp` ONLY; 7/7 live deployed E2E gates passed including live Resend Gmail delivery, persistent DB cooldown suppression after fixing `@supabase/supabase-js` thenable `await`, real GoTrue `DELETE /auth/v1/admin/users/:id` + `DELETE FROM provider_connections` with `fence_enabled = true`, and live `workers/patreon-reconciler-cron` tick; `69/69` Node/PG + `4/4` Python tests passing; production `cqgrulawpwkrdvxagzez` remains 100% untouched for Phase 4)
+
+Area:
+- Phase 4 deployed staging E2E verification (`hrhoaodazzctmzuhsicp`), watchdog `PostgrestFilterBuilder` cooldown persistence fix, updated audit handoff brief
+
+Files touched:
+- `supabase/functions/patreon-reconcile-watchdog/watchdog-handler.mjs` (caught live on Deno staging: replaced `.catch?.()` on `@supabase/supabase-js` `PostgrestFilterBuilder` thenable with `try { await workerDb.rpc('patreon_reconciler_record_watchdog_alert', ...); } catch {}` so cooldown persists across live invocations)
+- `scripts/database/run-phase4-staging-deployed-e2e.mjs` (new Batch 3 live deployed staging E2E suite strictly allowlisted to `hrhoaodazzctmzuhsicp`)
+- `docs/audits/2026-12-17-phase4-independent-audit-brief.md` (added Section 5 Re-Audit Addendum covering Batches 1–3)
+- `PROJECT_STATE.md`
+
+Verification completed:
+- `node scripts/database/run-phase4-staging-deployed-e2e.mjs`: **7 / 7 live deployed staging gates PASSED** on `hrhoaodazzctmzuhsicp`.
+- `node --test tests/patreon-reconcile-readonly.test.mjs tests/patreon-shadow-and-updater.test.mjs tests/patreon-phase4-postgres-integration.test.mjs tests/admin-patreon-recheck.test.js tests/reader-membership-journey.test.js`: **69 / 69 passed**.
+- `python -B tests/patreon-membership-audit-test.py`: **4 / 4 passed**.
+
+Remaining work:
+- Independent final GO/NO-GO re-audit on the updated codebase & [2026-12-17-phase4-independent-audit-brief.md](docs/audits/2026-12-17-phase4-independent-audit-brief.md).
+- Owner explicit production cutover authorization following a GO verdict (staging `hrhoaodazzctmzuhsicp` remains safely isolated on `$0` Free org `RateX`).
+
 ## 2026-12-18 23:03 Asia/Kolkata — Batch 2 code remediation complete (all audit findings F-04, F-06, F-07, F-08, F-09, F-10 & Traps 5–6 resolved)
 
 Status: BATCH 2 DONE / READY FOR BATCH 3 DEPLOYED STAGING REPLAY (All local code, reader sync/toast, legacy Patreon writer retirement, OAuth identity-switch/23505/origin-pin, updater, watchdog failover/cooldown/snapshot-outage, Phase 4 Cron Worker, and unified secret contracts completed & verified: `69/69` Node + production-parity PostgreSQL tests, `4/4` Python tests, and hosted staging post-fence gates passing; zero production `cqgrulawpwkrdvxagzez` mutations performed)

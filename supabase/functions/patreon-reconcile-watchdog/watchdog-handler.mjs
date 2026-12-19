@@ -143,8 +143,18 @@ export async function handlePatreonWatchdog(req, deps) {
   const nowIso = deps.nowIso || new Date().toISOString();
   const nowMs = Date.parse(nowIso);
   const fetchFn = deps.fetchFn || globalThis.fetch;
-  const workerDb = deps.workerClient();
-  const { data: snap, error: snapErr } = await workerDb.rpc('patreon_reconciler_watchdog_snapshot');
+  let workerDb = null;
+  let snap = null;
+  let snapErr = null;
+  try {
+    workerDb = deps.workerClient();
+    const res = await workerDb.rpc('patreon_reconciler_watchdog_snapshot');
+    snap = res?.data ?? null;
+    snapErr = res?.error ?? null;
+  } catch {
+    snap = null;
+    snapErr = { message: 'watchdog_snapshot_exception' };
+  }
 
   // If the DB/JWT snapshot fails, STILL deliver a critical alert before returning HTTP 502!
   if (snapErr || !snap) {
@@ -185,8 +195,18 @@ export async function handlePatreonWatchdog(req, deps) {
 
   if (health.healthy) {
     // Clear prior alert signature so any future incident alerts immediately.
+    let cooldownCleared = true;
     if (snap.control?.last_alert_signature) {
-      await workerDb.rpc('patreon_reconciler_record_watchdog_alert', { p_signature: '' }).catch?.(() => {});
+      try {
+        const clearRes = await workerDb.rpc('patreon_reconciler_record_watchdog_alert', { p_signature: '' });
+        if (clearRes?.error) {
+          cooldownCleared = false;
+          console.warn('patreon-reconcile-watchdog: failed to clear alert cooldown');
+        }
+      } catch {
+        cooldownCleared = false;
+        console.warn('patreon-reconcile-watchdog: exception clearing alert cooldown');
+      }
     }
     return jsonResponse({
       ok: true,
@@ -196,6 +216,7 @@ export async function handlePatreonWatchdog(req, deps) {
       alert_channel: null,
       alert_delivered: false,
       alert_suppressed_cooldown: false,
+      cooldown_cleared: cooldownCleared,
       alert_status: null,
     }, 200);
   }
@@ -243,7 +264,19 @@ export async function handlePatreonWatchdog(req, deps) {
   }
 
   // Persist alert signature & timestamp for cross-invocation cooldown.
-  await workerDb.rpc('patreon_reconciler_record_watchdog_alert', { p_signature: signature }).catch?.(() => {});
+  // NOTE: @supabase/supabase-js rpc() returns a PostgrestFilterBuilder (thenable, not a native Promise),
+  // so it MUST be awaited directly inside try/catch rather than using .catch?.().
+  let cooldownRecorded = false;
+  try {
+    const recRes = await workerDb.rpc('patreon_reconciler_record_watchdog_alert', { p_signature: signature });
+    if (recRes?.error) {
+      console.warn('patreon-reconcile-watchdog: failed to persist alert cooldown');
+    } else {
+      cooldownRecorded = true;
+    }
+  } catch {
+    console.warn('patreon-reconcile-watchdog: exception persisting alert cooldown');
+  }
 
   return jsonResponse({
     ok: true,
@@ -253,6 +286,7 @@ export async function handlePatreonWatchdog(req, deps) {
     alert_channel: delivery.alertChannel,
     alert_delivered: true,
     alert_suppressed_cooldown: false,
+    cooldown_recorded: cooldownRecorded,
     alert_status: delivery.alertStatus,
   }, 200);
 }

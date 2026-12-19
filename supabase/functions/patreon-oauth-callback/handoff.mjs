@@ -1,13 +1,13 @@
 // Phase 4 OAuth initial-grant handoff for patreon-oauth-callback.
-// Separates identity linking (provider_connections) from fenced Patreon entitlement
-// writes (patreon-reconcile-updater) so new links and reconnects keep working cleanly
-// after the database-enforced legacy Patreon writer fence is enabled.
+// Separates identity linking (via atomic patreon_reconciler_link_account RPC) from fenced Patreon
+// entitlement grants (patreon-reconcile-updater) so new links, switches, retries, and reconnects
+// keep working cleanly after the database-enforced legacy Patreon writer fence is enabled.
 //
 // Security invariants:
 //   1. Pins updater URL to exact SUPABASE_URL origin + exact /functions/v1/patreon-reconcile-updater path.
-//   2. Detects 23505 cross-user Patreon account collisions and returns safe status 'already_linked'.
-//   3. Detects same-user identity switches (Account A -> Account B) and immediately revokes A's
-//      prior active Patreon grant via patreon_reconciler_revoke_switched_identity() before checking B.
+//   2. Saves provider_connections AND revokes non-matching/prior active Patreon grants in ONE atomic DB
+//      transaction via patreon_reconciler_link_account() (rejecting paused/unfenced mutations cleanly).
+//   3. Detects 23505 cross-user Patreon account collisions inside DB and returns safe status 'already_linked'.
 //   4. Counts only active Patreon grants bound to the newly linked Patreon identity.
 
 const REQUIRED_UPDATER_PATH = '/functions/v1/patreon-reconcile-updater';
@@ -48,50 +48,28 @@ function isUniqueViolation(error) {
 }
 
 export async function savePatreonIdentityLink({
-  adminClient,
+  workerClient,
   userId,
   identity,
   campaignIdFilter = null,
-  nowIso = new Date().toISOString(),
 }) {
   if (!userId) throw new Error('missing_user_id');
   const newProviderUserId = String(identity?.patreonUserId || '').trim();
   if (!newProviderUserId) throw new Error('missing_patreon_user_id');
-
-  // Read any existing Patreon connection for this user to detect A -> B identity switches.
-  let previousProviderUserId = null;
-  const connTable = adminClient.from('provider_connections');
-  if (typeof connTable.select === 'function') {
-    const existingRes = await connTable
-      .select('id,provider_user_id,status')
-      .eq('user_id', userId)
-      .eq('provider', 'patreon')
-      .maybeSingle();
-    if (existingRes?.data?.provider_user_id) {
-      previousProviderUserId = String(existingRes.data.provider_user_id).trim();
-    }
+  if (!workerClient || typeof workerClient.rpc !== 'function') {
+    throw new Error('missing_worker_client_for_link_account');
   }
 
-  const connectionValues = {
-    user_id: userId,
-    provider: 'patreon',
-    provider_user_id: newProviderUserId,
-    provider_account_label: String(identity.accountLabel || `Patreon ${newProviderUserId}`),
-    status: 'active',
-    metadata: {
+  const { data, error } = await workerClient.rpc('patreon_reconciler_link_account', {
+    p_user_id: userId,
+    p_provider_user_id: newProviderUserId,
+    p_account_label: String(identity.accountLabel || `Patreon ${newProviderUserId}`),
+    p_metadata: {
       patreon_user: identity.userAttributes || {},
       campaign_id_filter: campaignIdFilter || null,
       linked_via: 'patreon_oauth_reconciler_handoff',
     },
-    last_synced_at: nowIso,
-    updated_at: nowIso,
-  };
-
-  const { data: connection, error } = await adminClient
-    .from('provider_connections')
-    .upsert(connectionValues, { onConflict: 'user_id,provider' })
-    .select('id,user_id,provider_user_id,status,updated_at')
-    .single();
+  });
 
   if (error) {
     if (isUniqueViolation(error)) {
@@ -99,14 +77,36 @@ export async function savePatreonIdentityLink({
       dupErr.code = 'already_linked';
       throw dupErr;
     }
-    throw new Error(`connection_upsert_failed:${error?.message || 'no_row'}`);
-  }
-  if (!connection) {
-    throw new Error('connection_upsert_failed:no_row');
+    throw new Error(`patreon_link_account_failed:${error.message || 'rpc_error'}`);
   }
 
-  const identitySwitched = Boolean(previousProviderUserId && previousProviderUserId !== newProviderUserId);
-  return { connection, previousProviderUserId, identitySwitched };
+  if (!data || data.ok !== true) {
+    const code = String(data?.error_code || 'unknown');
+    if (code === 'already_linked') {
+      const dupErr = new Error('patreon_account_already_linked');
+      dupErr.code = 'already_linked';
+      throw dupErr;
+    }
+    if (code === 'reconciler_paused' || code === 'write_fence_not_enabled') {
+      const defErr = new Error(`patreon_link_deferred:${code}`);
+      defErr.code = code;
+      throw defErr;
+    }
+    throw new Error(`patreon_link_account_failed:${code}`);
+  }
+
+  return {
+    connection: {
+      id: data.connection_id,
+      user_id: userId,
+      provider_user_id: newProviderUserId,
+      status: 'active',
+    },
+    previousProviderUserId: data.previous_provider_user_id || null,
+    identitySwitched: Boolean(data.identity_switched),
+    relinkedAfterDisconnect: Boolean(data.relinked_after_disconnect),
+    switchedRevokedCount: Number(data.revoked_count || 0),
+  };
 }
 
 export async function triggerReconcilerHandoff({
@@ -222,48 +222,48 @@ export async function handleReconcilerOAuthHandoff({
   campaignIdFilter = null,
   fetchImpl = fetch,
   timeoutMs = 15_000,
-  nowIso = new Date().toISOString(),
 }) {
   const newProviderUserId = String(identity?.patreonUserId || '').trim();
 
-  // 1. Persist verified Patreon identity link only (never writes user_entitlements).
+  // 1. Atomically persist verified Patreon identity link AND revoke any prior grant that does not
+  //    belong to the newly linked Patreon account (honors pause & write-fence state inside DB).
   let linkResult;
   try {
     linkResult = await savePatreonIdentityLink({
-      adminClient,
+      workerClient,
       userId,
       identity,
       campaignIdFilter,
-      nowIso,
     });
   } catch (err) {
     if (err?.code === 'already_linked') {
-      return { status: 'already_linked', grants: 0, connectionId: null, identitySwitched: false, handoff: null };
+      return {
+        status: 'already_linked',
+        grants: 0,
+        connectionId: null,
+        identitySwitched: false,
+        relinkedAfterDisconnect: false,
+        switchedRevokedCount: 0,
+        handoff: null,
+      };
+    }
+    if (err?.code === 'reconciler_paused' || err?.code === 'write_fence_not_enabled') {
+      return {
+        status: 'sync_failed',
+        grants: 0,
+        connectionId: null,
+        identitySwitched: false,
+        relinkedAfterDisconnect: false,
+        switchedRevokedCount: 0,
+        handoff: { outcome: 'deferred', reason: err.code, httpStatus: 409 },
+      };
     }
     throw err;
   }
 
-  const { connection, previousProviderUserId, identitySwitched } = linkResult;
+  const { connection, identitySwitched, relinkedAfterDisconnect, switchedRevokedCount } = linkResult;
 
-  // 2. If user switched Patreon identity A -> B, immediately revoke A's old grant via narrow
-  //    internal RPC so burner-account relinking cannot inherit A's access while B is deferred/unknown.
-  let switchedRevokedCount = 0;
-  if (identitySwitched) {
-    if (!workerClient || typeof workerClient.rpc !== 'function') {
-      throw new Error('missing_worker_client_for_identity_switch');
-    }
-    const { data: swData, error: swErr } = await workerClient.rpc('patreon_reconciler_revoke_switched_identity', {
-      p_user_id: userId,
-      p_old_provider_user_id: previousProviderUserId,
-      p_new_provider_user_id: newProviderUserId,
-    });
-    if (swErr || !swData?.ok) {
-      throw new Error(`identity_switch_revoke_failed:${swErr?.message || swData?.error_code || 'unknown'}`);
-    }
-    switchedRevokedCount = Number(swData.revoked_count || 0);
-  }
-
-  // 3. Ask the fenced Phase 4 updater to run an immediate creator-side reconciliation.
+  // 2. Ask the fenced Phase 4 updater to run an immediate creator-side reconciliation.
   const handoff = await triggerReconcilerHandoff({
     updaterUrl,
     expectedSupabaseUrl,
@@ -273,25 +273,33 @@ export async function handleReconcilerOAuthHandoff({
   });
 
   if (handoff.outcome === 'misconfigured') {
-    return { status: 'sync_failed', grants: 0, connectionId: connection.id, identitySwitched, switchedRevokedCount, handoff };
+    return {
+      status: 'sync_failed',
+      grants: 0,
+      connectionId: connection.id,
+      identitySwitched,
+      relinkedAfterDisconnect,
+      switchedRevokedCount,
+      handoff,
+    };
   }
 
-  // 4. Read back effective Patreon access scoped to the verified new identity (read-only).
+  // 3. Read back effective Patreon access scoped to the verified new identity (read-only).
   const grants = await readActivePatreonGrantCount({
     adminClient,
     userId,
     expectedProviderUserId: newProviderUserId,
-    identitySwitched,
+    identitySwitched: identitySwitched || relinkedAfterDisconnect || switchedRevokedCount > 0,
     nowIso: new Date().toISOString(),
   });
 
   if (grants > 0) {
-    return { status: 'linked', grants, connectionId: connection.id, identitySwitched, switchedRevokedCount, handoff };
+    return { status: 'linked', grants, connectionId: connection.id, identitySwitched, relinkedAfterDisconnect, switchedRevokedCount, handoff };
   }
   if (handoff.outcome === 'applied') {
-    return { status: 'no_matching_tier', grants: 0, connectionId: connection.id, identitySwitched, switchedRevokedCount, handoff };
+    return { status: 'no_matching_tier', grants: 0, connectionId: connection.id, identitySwitched, relinkedAfterDisconnect, switchedRevokedCount, handoff };
   }
   // Link is saved safely; the updater was busy, paused, or transiently unavailable,
   // so the next 5-minute sweep will grant access automatically.
-  return { status: 'linked', grants: 0, connectionId: connection.id, identitySwitched, switchedRevokedCount, handoff };
+  return { status: 'linked', grants: 0, connectionId: connection.id, identitySwitched, relinkedAfterDisconnect, switchedRevokedCount, handoff };
 }

@@ -131,7 +131,11 @@ test('Phase 4 disposable PostgreSQL integration (production parity): default ACL
         user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
         provider text NOT NULL,
         provider_user_id text NOT NULL,
+        provider_account_label text,
         status text NOT NULL DEFAULT 'active',
+        metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
+        last_synced_at timestamptz,
+        updated_at timestamptz NOT NULL DEFAULT now(),
         UNIQUE (user_id, provider),
         CONSTRAINT provider_connections_provider_provider_user_id_key UNIQUE (provider, provider_user_id)
       );
@@ -203,7 +207,9 @@ test('Phase 4 disposable PostgreSQL integration (production parity): default ACL
         ('44444444-4444-4444-4444-444444444444'),
         ('55555555-5555-5555-5555-555555555555'),
         ('66666666-6666-6666-6666-666666666666'),
-        ('77777777-7777-7777-7777-777777777777');
+        ('77777777-7777-7777-7777-777777777777'),
+        ('88888888-8888-8888-8888-888888888888'),
+        ('99999999-9999-9999-9999-999999999999');
       INSERT INTO public.profiles (id, role) VALUES
         ('11111111-1111-1111-1111-111111111111', 'reader'),
         ('22222222-2222-2222-2222-222222222222', 'reader'),
@@ -211,7 +217,9 @@ test('Phase 4 disposable PostgreSQL integration (production parity): default ACL
         ('44444444-4444-4444-4444-444444444444', 'admin'),
         ('55555555-5555-5555-5555-555555555555', 'reader'),
         ('66666666-6666-6666-6666-666666666666', 'reader'),
-        ('77777777-7777-7777-7777-777777777777', 'reader');
+        ('77777777-7777-7777-7777-777777777777', 'reader'),
+        ('88888888-8888-8888-8888-888888888888', 'reader'),
+        ('99999999-9999-9999-9999-999999999999', 'reader');
 
       INSERT INTO public.provider_connections (id, user_id, provider, provider_user_id, status) VALUES
         ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1', '11111111-1111-1111-1111-111111111111', 'patreon', '10001', 'active'),
@@ -220,24 +228,49 @@ test('Phase 4 disposable PostgreSQL integration (production parity): default ACL
         ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa4', '44444444-4444-4444-4444-444444444444', 'patreon', '10004', 'active'),
         ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa5', '55555555-5555-5555-5555-555555555555', 'patreon', '10005', 'active'),
         ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa6', '66666666-6666-6666-6666-666666666666', 'patreon', '10006', 'active'),
-        ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa7', '77777777-7777-7777-7777-777777777777', 'patreon', '10007', 'active');
+        ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa7', '77777777-7777-7777-7777-777777777777', 'patreon', '10007', 'active'),
+        ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa8', '88888888-8888-8888-8888-888888888888', 'patreon', '10008', 'active'),
+        ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa9', '99999999-9999-9999-9999-999999999999', 'patreon', '10009', 'active');
 
       -- u2: legacy NULL Licker(10); u3: finite Licker(10) + manual; u5: expired status='active' returning member;
-      -- u6: finite Nemesis(30) for rollback 3C/3D; u7: legacy NULL for historical cleanup + connection cascade.
+      -- u6: finite Nemesis(30) for rollback 3C/3D; u7: legacy NULL for unlinked cleanup + connection cascade;
+      -- u8: legacy NULL Licker(10) for Med 1 Rollback 3B identity-drift; u9: legacy NULL for H3 linked bound_unknown.
       INSERT INTO public.user_entitlements (user_id, tier_id, source, provider, provider_connection_id, status, valid_until) VALUES
         ('22222222-2222-2222-2222-222222222222', '00000000-0000-0000-0000-000000000010', 'provider', 'patreon', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2', 'active', NULL),
         ('33333333-3333-3333-3333-333333333333', '00000000-0000-0000-0000-000000000010', 'provider', 'patreon', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa3', 'active', now() + interval '5 days'),
         ('33333333-3333-3333-3333-333333333333', '00000000-0000-0000-0000-000000000030', 'manual', NULL, NULL, 'active', now() + interval '30 days'),
         ('55555555-5555-5555-5555-555555555555', '00000000-0000-0000-0000-000000000030', 'provider', 'patreon', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa5', 'active', now() - interval '1 day'),
         ('66666666-6666-6666-6666-666666666666', '00000000-0000-0000-0000-000000000030', 'provider', 'patreon', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa6', 'active', now() + interval '6 days'),
-        ('77777777-7777-7777-7777-777777777777', '00000000-0000-0000-0000-000000000030', 'provider', 'patreon', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa7', 'active', NULL);
+        ('77777777-7777-7777-7777-777777777777', '00000000-0000-0000-0000-000000000030', 'provider', 'patreon', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa7', 'active', NULL),
+        ('88888888-8888-8888-8888-888888888888', '00000000-0000-0000-0000-000000000010', 'provider', 'patreon', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa8', 'active', NULL),
+        ('99999999-9999-9999-9999-999999999999', '00000000-0000-0000-0000-000000000030', 'provider', 'patreon', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa9', 'active', NULL);
 
       SELECT vault.create_secret('initial_access_tok', 'patreon_creator_access_token');
       SELECT vault.create_secret('initial_refresh_tok', 'patreon_creator_refresh_token');
     `);
 
+    // Seed a legacy pre-upgrade stub for the retired unsafe RPC to prove Migration 1 drops it cleanly on upgrade!
+    runPsql(port, `
+      CREATE OR REPLACE FUNCTION public.patreon_reconciler_revoke_switched_identity(uuid, text, text)
+      RETURNS jsonb LANGUAGE sql AS $$ SELECT '{"legacy":true}'::jsonb; $$;
+    `);
+
     // 2. Apply Migration 1 (INERT INFRASTRUCTURE)
     runPsqlFile(port, path.resolve('supabase/migrations/20261211120000_patreon_reconciler_write_foundation.sql'));
+
+    // Verify retired unsafe RPC was physically dropped by Migration 1
+    assert.equal(
+      runPsql(port, `SELECT count(*) FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname = 'patreon_reconciler_revoke_switched_identity';`),
+      '0',
+      'Migration 1 must drop the superseded patreon_reconciler_revoke_switched_identity RPC on upgrade',
+    );
+
+    // Verify atomic link_account rejects unfenced inert install cleanly
+    const linkUnfenced = JSON.parse(runPsql(port, `
+      SELECT public.patreon_reconciler_link_account('11111111-1111-1111-1111-111111111111'::uuid, '10001', 'u1')::text;
+    `, { role: 'patreon_reconciler_worker' }));
+    assert.equal(linkUnfenced.ok, false);
+    assert.equal(linkUnfenced.error_code, 'write_fence_not_enabled');
 
     // F-01 / Probe 2: Verify ai_editor (BYPASSRLS) can SELECT control/runs/mutations ONLY,
     // and is STRICTLY DENIED UPDATE/INSERT on control AND SELECT/UPDATE on credential state & all RPCs!
@@ -317,7 +350,7 @@ test('Phase 4 disposable PostgreSQL integration (production parity): default ACL
     const cutoff14d = new Date(Date.now() + 14 * 86400_000).toISOString();
     const cleanupRes = JSON.parse(runPsql(port, `
       SELECT public.patreon_reconciler_apply_historical_cleanup_cohort(
-        jsonb_build_array(jsonb_build_object('action','bound_unknown','user_id','77777777-7777-7777-7777-777777777777','expected_updated_at','${u7Upd}','valid_until','${cutoff14d}')),
+        jsonb_build_array(jsonb_build_object('action','bound_unknown','user_id','77777777-7777-7777-7777-777777777777','allow_unlinked',true,'expected_updated_at','${u7Upd}','valid_until','${cutoff14d}')),
         'owner_bound_3_unknowns'
       )::text;
     `));
@@ -465,14 +498,182 @@ test('Phase 4 disposable PostgreSQL integration (production parity): default ACL
     assert.equal(rb3CD.skipped_version_drift_count, 1, '3D: newer active row E2 must skip cleanly without 23505 crash');
     assert.equal(runPsql(port, `SELECT is_paused::text FROM public.patreon_reconciler_control WHERE id = 1;`), 'true', '3D: emergency pause MUST persist');
 
-    // 7. Trap 5: Identity-switch revocation (u6 switches 10006 -> 88888 -> immediately revokes 10006's active grant!)
-    runPsql(port, `UPDATE public.provider_connections SET provider_user_id = '88888' WHERE id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa6';`);
-    const swRes = JSON.parse(runPsql(port, `
-      SELECT public.patreon_reconciler_revoke_switched_identity('66666666-6666-6666-6666-666666666666'::uuid, '10006', '88888')::text;
+    // 7. Atomic patreon_reconciler_link_account: paused deferral, 23505 already_linked, A->B switch,
+    //    idempotent retry, relink after deleted connection revoking untagged grant, and admin exclusion!
+    // 7a. While paused (rb3CD left reconciler paused), link_account MUST defer cleanly without modifying provider_connections!
+    const linkPaused = JSON.parse(runPsql(port, `
+      SELECT public.patreon_reconciler_link_account('66666666-6666-6666-6666-666666666666'::uuid, '88888', 'burner')::text;
     `, { role: 'patreon_reconciler_worker' }));
-    assert.equal(swRes.ok, true);
-    assert.equal(swRes.revoked_count, 1);
+    assert.equal(linkPaused.ok, false);
+    assert.equal(linkPaused.error_code, 'reconciler_paused');
+    assert.equal(runPsql(port, `SELECT provider_user_id FROM public.provider_connections WHERE user_id = '66666666-6666-6666-6666-666666666666' AND provider = 'patreon';`), '10006');
+
+    // Unpause for live atomic link tests
+    runPsql(port, `SELECT public.patreon_reconciler_set_pause(false, 'test_atomic_link');`, { role: 'patreon_reconciler_worker' });
+
+    // 7b. Cross-user 23505 collision returns { ok: false, error_code: 'already_linked' } without erroring
+    const linkDup = JSON.parse(runPsql(port, `
+      SELECT public.patreon_reconciler_link_account('66666666-6666-6666-6666-666666666666'::uuid, '10002', 'stolen-u2')::text;
+    `, { role: 'patreon_reconciler_worker' }));
+    assert.equal(linkDup.ok, false);
+    assert.equal(linkDup.error_code, 'already_linked');
+
+    // 7c. Atomic A(10006) -> B(88888) switch updates connection AND revokes 10006's active grant in ONE txn + logs prior snapshot!
+    const linkSwitch = JSON.parse(runPsql(port, `
+      SELECT public.patreon_reconciler_link_account('66666666-6666-6666-6666-666666666666'::uuid, '88888', 'burner-B')::text;
+    `, { role: 'patreon_reconciler_worker' }));
+    assert.equal(linkSwitch.ok, true);
+    assert.equal(linkSwitch.identity_switched, true);
+    assert.equal(linkSwitch.revoked_count, 1);
+    assert.equal(runPsql(port, `SELECT provider_user_id FROM public.provider_connections WHERE user_id = '66666666-6666-6666-6666-666666666666' AND provider = 'patreon';`), '88888');
     assert.equal(runPsql(port, `SELECT count(*) FROM public.user_entitlements WHERE user_id = '66666666-6666-6666-6666-666666666666' AND provider = 'patreon' AND status = 'active';`), '0');
+    assert.equal(
+      runPsql(port, `SELECT (details ? 'prior_tier_id' AND details ? 'prior_valid_until')::text FROM public.entitlement_audit_log WHERE user_id = '66666666-6666-6666-6666-666666666666' AND action = 'patreon_identity_switched_revoke' ORDER BY created_at DESC LIMIT 1;`),
+      'true',
+    );
+
+    // 7d. Retry of same identity B(88888) is idempotent
+    const linkRetry = JSON.parse(runPsql(port, `
+      SELECT public.patreon_reconciler_link_account('66666666-6666-6666-6666-666666666666'::uuid, '88888', 'burner-B')::text;
+    `, { role: 'patreon_reconciler_worker' }));
+    assert.equal(linkRetry.ok, true);
+    assert.equal(linkRetry.identity_switched, false);
+    assert.equal(linkRetry.revoked_count, 0);
+
+    // 7e. Relink after deleted connection MUST revoke an untagged legacy active grant (cannot launder access by deleting link!)
+    runPsql(port, `
+      SET ROLE patreon_reconciler_internal;
+      INSERT INTO public.user_entitlements (user_id, tier_id, source, provider, status, valid_until, metadata)
+      VALUES ('66666666-6666-6666-6666-666666666666', '00000000-0000-0000-0000-000000000030', 'provider_sync', 'patreon', 'active', clock_timestamp() + interval '7 days', '{}'::jsonb);
+      RESET ROLE;
+      DELETE FROM public.provider_connections WHERE user_id = '66666666-6666-6666-6666-666666666666' AND provider = 'patreon';
+    `);
+    const linkAfterDel = JSON.parse(runPsql(port, `
+      SELECT public.patreon_reconciler_link_account('66666666-6666-6666-6666-666666666666'::uuid, '77777', 'new-after-del')::text;
+    `, { role: 'patreon_reconciler_worker' }));
+    assert.equal(linkAfterDel.ok, true);
+    assert.equal(linkAfterDel.relinked_after_disconnect, true);
+    assert.equal(linkAfterDel.revoked_count, 1, 'Relinking after deleted connection must revoke untagged legacy grant');
+    assert.equal(runPsql(port, `SELECT count(*) FROM public.user_entitlements WHERE user_id = '66666666-6666-6666-6666-666666666666' AND provider = 'patreon' AND status = 'active';`), '0');
+
+    // 7f. Med 1: Rollback 3B (legacy NULL upgrade on u8) MUST check identity drift BEFORE restoring active access!
+    const u8NullUpd = runPsql(port, `SELECT updated_at::text FROM public.user_entitlements WHERE user_id = '88888888-8888-8888-8888-888888888888' AND provider = 'patreon';`);
+    const run3BDrift = JSON.parse(runPsql(port, `SELECT public.patreon_reconciler_begin_run('apply', 120)::text;`, { role: 'patreon_reconciler_worker' }));
+    const apply3BDrift = JSON.parse(runPsql(port, `
+      SELECT public.patreon_reconciler_apply_batch(
+        '${run3BDrift.run_id}'::uuid, ${run3BDrift.generation}, clock_timestamp(),
+        jsonb_build_array(
+          jsonb_build_object('action','upgrade','user_id','88888888-8888-8888-8888-888888888888','provider_connection_id','aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa8','provider_user_id','10008','provider_tier_id','29035411','tier_id','00000000-0000-0000-0000-000000000040','valid_until','${leaseValidIso}','expected_updated_at','${u8NullUpd}')
+        )
+      )::text;
+    `, { role: 'patreon_reconciler_worker' }));
+    assert.equal(apply3BDrift.positive_applied_count, 1);
+    // Simulate u8 unlinking Patreon before rollback -> 3B must skip as identity drift (NOT restore active access!)
+    runPsql(port, `UPDATE public.provider_connections SET status = 'revoked' WHERE id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa8';`);
+    const rb3BDrift = JSON.parse(runPsql(port, `SELECT public.patreon_reconciler_rollback_run('${run3BDrift.run_id}'::uuid)::text;`));
+    assert.equal(rb3BDrift.ok, true);
+    assert.equal(rb3BDrift.reverted_count, 0);
+    assert.equal(rb3BDrift.skipped_identity_drift_count, 1, 'Med 1: Rollback 3B must skip when Patreon identity is no longer active');
+
+    // 7g. H3: Historical cleanup cohort guards (requires paused, verifies provider_user_id, enforces valid_until IS NULL on bound_unknown)
+    runPsql(port, `SELECT public.patreon_reconciler_set_pause(false, 'test_h3_unpaused');`, { role: 'patreon_reconciler_worker' });
+    const cleanupUnpaused = JSON.parse(runPsql(port, `
+      SELECT public.patreon_reconciler_apply_historical_cleanup_cohort('[]'::jsonb, 'test_unpaused')::text;
+    `));
+    assert.equal(cleanupUnpaused.ok, false);
+    assert.equal(cleanupUnpaused.error_code, 'reconciler_must_be_paused');
+
+    // Pause now -> test mismatched provider_user_id (on u9) AND finite row on bound_unknown (on u2) -> both MUST be skipped!
+    runPsql(port, `SELECT public.patreon_reconciler_set_pause(true, 'test_h3_paused');`, { role: 'patreon_reconciler_worker' });
+    const u2FiniteUpd = runPsql(port, `SELECT updated_at::text FROM public.user_entitlements WHERE user_id = '22222222-2222-2222-2222-222222222222' AND provider = 'patreon';`);
+    const u9LegacyNullUpd = runPsql(port, `SELECT updated_at::text FROM public.user_entitlements WHERE user_id = '99999999-9999-9999-9999-999999999999' AND provider = 'patreon';`);
+    const boundCutoff = new Date(Date.now() + 7 * 86400_000).toISOString();
+    const cleanupBadPidAndFinite = JSON.parse(runPsql(port, `
+      SELECT public.patreon_reconciler_apply_historical_cleanup_cohort(
+        jsonb_build_array(
+          jsonb_build_object('action','revoke','user_id','99999999-9999-9999-9999-999999999999','provider_user_id','WRONG_PID','expected_updated_at','${u9LegacyNullUpd}'),
+          jsonb_build_object('action','bound_unknown','user_id','22222222-2222-2222-2222-222222222222','provider_user_id','10002','expected_updated_at','${u2FiniteUpd}','valid_until','${boundCutoff}')
+        ),
+        'test_h3_guards'
+      )::text;
+    `));
+    assert.equal(cleanupBadPidAndFinite.ok, true);
+    assert.equal(cleanupBadPidAndFinite.applied_count, 0, 'H3: mismatched provider_user_id and finite row on bound_unknown must both skip');
+    assert.equal(cleanupBadPidAndFinite.skipped_count, 2);
+
+    // Valid bound_unknown on u9 (pre-existing legacy NULL row with matching provider_user_id '10009') MUST apply cleanly!
+    const cleanupValidBound = JSON.parse(runPsql(port, `
+      SELECT public.patreon_reconciler_apply_historical_cleanup_cohort(
+        jsonb_build_array(
+          jsonb_build_object('action','bound_unknown','user_id','99999999-9999-9999-9999-999999999999','provider_user_id','10009','expected_updated_at','${u9LegacyNullUpd}','valid_until','${boundCutoff}')
+        ),
+        'test_h3_valid_bound'
+      )::text;
+    `));
+    assert.equal(cleanupValidBound.ok, true);
+    assert.equal(cleanupValidBound.applied_count, 1);
+    assert.equal(runPsql(port, `SELECT (valid_until IS NOT NULL)::text FROM public.user_entitlements WHERE user_id = '99999999-9999-9999-9999-999999999999' AND provider = 'patreon';`), 'true');
+
+    // 7h. Supervised Pass 0 verification (max_single_run_adverse = 0):
+    //   Case A (mixed positive renew + proposed revoke): positive renewal succeeds, revoke is blocked,
+    //     destructive_lane_halted = true, and run status = 'halted_circuit_breaker' (NOT 'completed').
+    //   Case B (positive renew only, 0 adverse proposed): positive renewal succeeds,
+    //     destructive_lane_halted = false, and run status = 'completed'.
+    runPsql(port, `UPDATE public.patreon_reconciler_control SET max_single_run_adverse = 0 WHERE id = 1;`);
+    runPsql(port, `SELECT public.patreon_reconciler_set_pause(false, 'test_pass0_zero_adverse');`, { role: 'patreon_reconciler_worker' });
+
+    const u9UpdA = runPsql(port, `SELECT updated_at::text FROM public.user_entitlements WHERE user_id = '99999999-9999-9999-9999-999999999999' AND provider = 'patreon';`);
+    const u2UpdA = runPsql(port, `SELECT updated_at::text FROM public.user_entitlements WHERE user_id = '22222222-2222-2222-2222-222222222222' AND provider = 'patreon';`);
+    const runPass0Mixed = JSON.parse(runPsql(port, `SELECT public.patreon_reconciler_begin_run('apply', 120)::text;`, { role: 'patreon_reconciler_worker' }));
+    const applyPass0Mixed = JSON.parse(runPsql(port, `
+      SELECT public.patreon_reconciler_apply_batch(
+        '${runPass0Mixed.run_id}'::uuid, ${runPass0Mixed.generation}, clock_timestamp(),
+        jsonb_build_array(
+          jsonb_build_object('action','renew','user_id','99999999-9999-9999-9999-999999999999','provider_connection_id','aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa9','provider_user_id','10009','provider_tier_id','28946791','tier_id','00000000-0000-0000-0000-000000000030','valid_until','${leaseValidIso}','expected_updated_at','${u9UpdA}'),
+          jsonb_build_object('action','revoke','user_id','22222222-2222-2222-2222-222222222222','provider_connection_id','aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2','provider_user_id','10002','expected_updated_at','${u2UpdA}')
+        )
+      )::text;
+    `, { role: 'patreon_reconciler_worker' }));
+    assert.equal(applyPass0Mixed.ok, true);
+    assert.equal(applyPass0Mixed.renewals_applied_count, 1, 'Pass 0 with max_single_run_adverse=0 must still apply positive renewals');
+    assert.equal(applyPass0Mixed.adverse_applied_count, 0, 'Pass 0 with max_single_run_adverse=0 must block proposed adverse changes');
+    assert.equal(applyPass0Mixed.adverse_skipped_count, 1);
+    assert.equal(applyPass0Mixed.destructive_lane_halted, true);
+    assert.equal(
+      runPsql(port, `SELECT status FROM public.patreon_reconciler_runs WHERE id = '${runPass0Mixed.run_id}'::uuid;`),
+      'halted_circuit_breaker',
+      'Pass 0 run status must be halted_circuit_breaker when destructive_lane_halted = true',
+    );
+    assert.equal(
+      runPsql(port, `SELECT status FROM public.user_entitlements WHERE user_id = '22222222-2222-2222-2222-222222222222' AND provider = 'patreon';`),
+      'active',
+      'Blocked revoke must leave target active entitlement untouched',
+    );
+
+    // Case B: 0 adverse proposed under max_single_run_adverse = 0 -> status = 'completed', destructive_lane_halted = false
+    const u9UpdB = runPsql(port, `SELECT updated_at::text FROM public.user_entitlements WHERE user_id = '99999999-9999-9999-9999-999999999999' AND provider = 'patreon';`);
+    const runPass0Clean = JSON.parse(runPsql(port, `SELECT public.patreon_reconciler_begin_run('apply', 120)::text;`, { role: 'patreon_reconciler_worker' }));
+    const applyPass0Clean = JSON.parse(runPsql(port, `
+      SELECT public.patreon_reconciler_apply_batch(
+        '${runPass0Clean.run_id}'::uuid, ${runPass0Clean.generation}, clock_timestamp(),
+        jsonb_build_array(
+          jsonb_build_object('action','renew','user_id','99999999-9999-9999-9999-999999999999','provider_connection_id','aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa9','provider_user_id','10009','provider_tier_id','28946791','tier_id','00000000-0000-0000-0000-000000000030','valid_until','${leaseValidIso}','expected_updated_at','${u9UpdB}')
+        )
+      )::text;
+    `, { role: 'patreon_reconciler_worker' }));
+    assert.equal(applyPass0Clean.ok, true);
+    assert.equal(applyPass0Clean.renewals_applied_count, 1);
+    assert.equal(applyPass0Clean.adverse_applied_count, 0);
+    assert.equal(applyPass0Clean.destructive_lane_halted, false);
+    assert.equal(
+      runPsql(port, `SELECT status FROM public.patreon_reconciler_runs WHERE id = '${runPass0Clean.run_id}'::uuid;`),
+      'completed',
+      'When 0 adverse operations are proposed under max_single_run_adverse=0, run status must be completed',
+    );
+
+    // Restore control limits and pause state for remaining tests
+    runPsql(port, `UPDATE public.patreon_reconciler_control SET max_single_run_adverse = 15 WHERE id = 1;`);
+    runPsql(port, `SELECT public.patreon_reconciler_set_pause(true, 'test_pass0_done');`, { role: 'patreon_reconciler_worker' });
 
     // 8. Trap 2 / Probe 1: Two-session Vault refresh lock-wait with credential_generation!
     const lease1 = JSON.parse(runPsql(port, `SELECT public.patreon_credential_acquire_refresh_lease(60)::text;`, { role: 'patreon_reconciler_worker' }));

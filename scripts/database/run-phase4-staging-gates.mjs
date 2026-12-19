@@ -314,10 +314,11 @@ async function run() {
   // -------------------------------------------------------------------------
   console.log(`\n[Gate D] Testing OAuth handoff & fence behavior (${phaseArg})...`);
   const serviceSupa = makeSupabaseLikeClient(serviceRest);
+  const workerSupa = makeSupabaseLikeClient(workerRest);
 
-  const handoffRes = await handleReconcilerOAuthHandoff({
+  const handoffDeferred = await handleReconcilerOAuthHandoff({
     adminClient: serviceSupa,
-    workerClient: makeSupabaseLikeClient(workerRest),
+    workerClient: workerSupa,
     userId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1',
     identity: {
       patreonUserId: '90000001',
@@ -330,9 +331,13 @@ async function run() {
     campaignIdFilter: '16299373',
     fetchImpl: async () => new Response(JSON.stringify({ ok: false, error_code: 'reconciler_paused' }), { status: 409 }),
   });
-  assert.equal(handoffRes.status, 'linked');
-  assert.equal(handoffRes.handoff.outcome, 'deferred');
-  console.log('  PASS: OAuth reconciler handoff saved provider_connections cleanly without touching user_entitlements');
+  assert.equal(handoffDeferred.status, 'sync_failed');
+  assert.equal(handoffDeferred.handoff.outcome, 'deferred');
+  assert.equal(
+    handoffDeferred.handoff.reason,
+    phaseArg === 'pre-fence' ? 'write_fence_not_enabled' : 'reconciler_paused',
+  );
+  console.log(`  PASS: atomic OAuth handoff deferred cleanly while ${handoffDeferred.handoff.reason}`);
 
   // Test direct service_role write to provider='patreon'
   const directPatreon = await serviceRest.request('POST', 'user_entitlements', {
@@ -371,43 +376,73 @@ async function run() {
     if (akId) await serviceRest.request('DELETE', `user_entitlements?id=eq.${akId}`);
     console.log('  PASS (post-fence): Non-Patreon (access_key/manual/boosty) writes remain 100% unaffected!');
 
-    // Confirm patreon_reconciler_worker atomic apply STILL works with fence ON!
+    // Unpause -> confirm atomic OAuth handoff + patreon_reconciler_worker atomic apply STILL work with fence ON!
     const unpause = await workerRest.rpc('patreon_reconciler_set_pause', { p_paused: false, p_reason: 'staging_gate_d' });
     assert.equal(unpause.status, 200);
-    const beginApply = await workerRest.rpc('patreon_reconciler_begin_run', { p_mode: 'apply', p_lease_seconds: 90 });
-    assert.equal(beginApply.status, 200);
-    assert.equal(beginApply.data?.ok, true, `Worker begin_run failed: ${JSON.stringify(beginApply)}`);
-
-    const nowIso = new Date().toISOString();
-    const validUntil = new Date(Date.now() + 192 * 3600_000).toISOString();
-    const applyRes = await workerRest.rpc('patreon_reconciler_apply_batch', {
-      p_run_id: beginApply.data.run_id,
-      p_generation: beginApply.data.generation,
-      p_observed_at: nowIso,
-      p_operations: [
-        {
-          user_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1',
-          provider_connection_id: handoffRes.connectionId,
-          provider_user_id: '90000001',
-          action: 'grant',
-          tier_id: '11111111-1111-4111-8111-111111111130',
-          provider_tier_id: '28946791',
-          valid_until: validUntil,
-          reason: 'staging_gate_d_grant',
+    try {
+      const handoffRes = await handleReconcilerOAuthHandoff({
+        adminClient: serviceSupa,
+        workerClient: workerSupa,
+        userId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1',
+        identity: {
+          patreonUserId: '90000001',
+          accountLabel: 'staging-patron-1',
+          userAttributes: { full_name: 'Staging Patron 1' },
         },
-      ],
-      p_summary: { staging_gate_d: true },
-      p_telemetry: { duration_ms: 10 },
-    });
-    assert.equal(applyRes.status, 200, `Worker apply_batch failed: ${JSON.stringify(applyRes)}`);
-    assert.equal(applyRes.data?.ok, true, `apply_batch returned not ok: ${JSON.stringify(applyRes.data)}`);
-    assert.equal(applyRes.data?.positive_applied_count, 1, `Expected 1 grant applied, got: ${JSON.stringify(applyRes.data)}`);
-    console.log('  PASS (post-fence): patreon_reconciler_worker atomic grant SUCCEEDED through fenced DB!');
+        updaterUrl: `${baseUrl}/functions/v1/patreon-reconcile-updater`,
+        expectedSupabaseUrl: baseUrl,
+        workerSecret: crypto.randomBytes(24).toString('hex'),
+        campaignIdFilter: '16299373',
+        fetchImpl: async () => new Response(JSON.stringify({ ok: false, error_code: 'reconciler_busy' }), { status: 409 }),
+      });
+      assert.equal(handoffRes.status, 'linked');
+      assert.ok(handoffRes.connectionId, `Expected connectionId from atomic link_account: ${JSON.stringify(handoffRes)}`);
+      console.log('  PASS (post-fence): atomic OAuth handoff saved provider_connections cleanly through patreon_reconciler_link_account');
 
-    // Re-pause staging cleanly (rollback_run is now owner/admin-only, NOT worker!)
-    const repause = await workerRest.rpc('patreon_reconciler_set_pause', { p_paused: true, p_reason: 'staging_gate_d_complete' });
-    assert.equal(repause.status, 200);
-    console.log('  PASS (post-fence): patreon_reconciler_worker re-paused cleanly (rollback_run strictly reserved for owner/admin)');
+      const existingEnt = await serviceRest.request(
+        'GET',
+        'user_entitlements?user_id=eq.aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1&provider=eq.patreon&status=eq.active&select=id,updated_at',
+      );
+      const existingRow = Array.isArray(existingEnt.data) ? existingEnt.data[0] : null;
+      const opAction = existingRow ? 'renew' : 'grant';
+
+      const beginApply = await workerRest.rpc('patreon_reconciler_begin_run', { p_mode: 'apply', p_lease_seconds: 90 });
+      assert.equal(beginApply.status, 200);
+      assert.equal(beginApply.data?.ok, true, `Worker begin_run failed: ${JSON.stringify(beginApply)}`);
+
+      const nowIso = new Date().toISOString();
+      const validUntil = new Date(Date.now() + 192 * 3600_000).toISOString();
+      const applyRes = await workerRest.rpc('patreon_reconciler_apply_batch', {
+        p_run_id: beginApply.data.run_id,
+        p_generation: beginApply.data.generation,
+        p_observed_at: nowIso,
+        p_operations: [
+          {
+            user_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1',
+            provider_connection_id: handoffRes.connectionId,
+            provider_user_id: '90000001',
+            action: opAction,
+            tier_id: '11111111-1111-4111-8111-111111111130',
+            provider_tier_id: '28946791',
+            valid_until: validUntil,
+            ...(existingRow ? { expected_updated_at: existingRow.updated_at } : {}),
+            reason: `staging_gate_d_${opAction}`,
+          },
+        ],
+        p_summary: { staging_gate_d: true },
+        p_telemetry: { duration_ms: 10 },
+      });
+      assert.equal(applyRes.status, 200, `Worker apply_batch failed: ${JSON.stringify(applyRes)}`);
+      assert.equal(applyRes.data?.ok, true, `apply_batch returned not ok: ${JSON.stringify(applyRes.data)}`);
+      const appliedCount = opAction === 'renew' ? applyRes.data?.renewals_applied_count : applyRes.data?.positive_applied_count;
+      assert.equal(appliedCount, 1, `Expected 1 ${opAction} applied, got: ${JSON.stringify(applyRes.data)}`);
+      console.log(`  PASS (post-fence): patreon_reconciler_worker atomic ${opAction} SUCCEEDED through fenced DB!`);
+    } finally {
+      // Re-pause staging cleanly (rollback_run is owner/admin-only, NOT worker!)
+      const repause = await workerRest.rpc('patreon_reconciler_set_pause', { p_paused: true, p_reason: 'staging_gate_d_complete' });
+      assert.equal(repause.status, 200);
+      console.log('  PASS (post-fence): patreon_reconciler_worker re-paused cleanly (rollback_run strictly reserved for owner/admin)');
+    }
   }
 
   console.log(`\nALL ${phaseArg.toUpperCase()} STAGING GATES PASSED!\n`);
