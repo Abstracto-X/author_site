@@ -1,5 +1,38 @@
 # Project State
 
+## 2026-12-20 00:55 Asia/Kolkata — Patreon Entitlement Incident & Phase 4 Production Cutover COMPLETE (CLOSED)
+
+Status: DONE (Full Phase 4 automated server-side Patreon reconciler, database write fence, Vault creator credential management, independent Resend Gmail watchdog, atomic OAuth linking, historical cleanup cohort, and 5-minute Cloudflare Cron Worker `evil-archive-patreon-reconciler` are LIVE and verified across 8 consecutive healthy scheduled production ticks on `cqgrulawpwkrdvxagzez`)
+
+Summary:
+- **Backup:** Confirmed physical Supabase Pro backup `19 Dec 2026 02:20:14 (+0000)`.
+- **Pass 0 (`2dd160d9-79b4-4b91-8f03-dc5774b566d9`, `generation = 3`):** Positive-only (`max_single_run_adverse = 0`) converted/granted `295` paying patrons (`290` renewals, `4` grants, `1` upgrade) alongside `23` already-fresh finite paying patrons (`318` total), with `0` adverse applied.
+- **Step 7 Historical Cleanup (`82188b5f-86a5-4702-835e-b5cd68e02504`, `generation = 5`):** Two-pass freshly verified against live Patreon V2 API (`748` campaign members across `8` pages). Applied `106 / 106` (`skipped_count = 0`): revoked `103` confirmed expired memberships (`101` former, `2` declined) and bounded `3` unresolved `missing_from_roster` legacy `NULL` rows to a 14-day finite grace period. Preserved `1` intentionally excluded Writer test-override account untouched (`0` non-excluded indefinite Patreon rows remain).
+- **Step 8 Steady-State & 5-Minute Automation (`generations 6–14`):** Restored `max_single_run_adverse = 15`, switched `PATREON_OAUTH_HANDOFF_MODE = reconciler`, unpaused, verified steady-state (`generation 6`, `0` mutations, Watchdog `healthy: true`), deployed `evil-archive-patreon-reconciler` (`*/5 * * * *`, HTTP `404` on public requests), and verified **8 consecutive healthy scheduled ticks** (`00:15`–`00:50 IST`, `6.2–8.9s` updater, `0.4–1.6s` watchdog, `0` failures, `consecutive_failures = 0`).
+- **Non-Patreon independence verified live:** Boosty (`5` active / `3` expired), access keys (`100 → 101` live reader redemption succeeded with fence ON), manual grants (`2` active), writer override (`1`), `reader_email_queue` (`32,285` untouched).
+
+Optional future follow-ups (separate future tasks, not blockers):
+- Commit helper scripts (`scripts/database/phase4-prod-deploy.env.template`, `scripts/database/deploy-phase4-prod-stage-a.ps1`, `scripts/database/prepare-step7-cleanup.mjs`), `workers/patreon-reconciler-cron/wrangler.toml`, and these doc/changelog updates to `main`.
+- Future Phase 5: add native Patreon webhooks and relax Cloudflare fallback sweep interval from `*/5 * * * *` to `*/15 * * * *`.
+- Tear down or pause the isolated `$0` Free-org staging project `hrhoaodazzctmzuhsicp` whenever no longer needed.
+
+## 2026-12-19 23:48 Asia/Kolkata — Production Stage A + Supervised Positive-Only Pass 0 SUCCEEDED & RE-PAUSED (awaiting owner approval for Historical Cleanup + Cron)
+
+Status: IN PROGRESS — PAUSED AT PASS 0 STOP GATE (`cqgrulawpwkrdvxagzez` has Migration 1 & 2 applied, `fence_enabled = true`, `is_paused = true`, `max_single_run_adverse = 0`, `PATREON_OAUTH_HANDOFF_MODE = maintenance`; Pass 0 run `2dd160d9-79b4-4b91-8f03-dc5774b566d9` succeeded cleanly; historical cleanup and recurring 5-min Cron remain OFF pending explicit owner approval)
+
+Summary:
+- **Backup confirmed:** Physical Supabase Pro backup `19 Dec 2026 02:20:14 (+0000)` on `ShitlerEconomy`.
+- **Stage A passed:** Committed Patreon files at `791dfa5`; created outside-repo deployment workflow (`scripts/database/phase4-prod-deploy.env.template`, `scripts/database/deploy-phase4-prod-stage-a.ps1`); deployed all 5 approved Edge Functions + 9 allowlisted secrets; verified `401` unauth, `409 reconciler_paused`, and live Gmail Watchdog alert (`200`, `cooldown_recorded = true`, `reader_email_queue = 32,285` untouched).
+- **Stage B / Pass 0 (`2dd160d9-79b4-4b91-8f03-dc5774b566d9`, `generation = 3`, 12.67s, 748 Patreon members across 8 pages):**
+  - Initial attempt (`47c619fc-ef29-4a19-95f5-4edb952b45ee`) cleanly aborted with `creator_not_configured` (0 writes) due to a 1-byte stray space in the Vault secret name `patreon_creator_access_token`; trimmed in Vault UI and re-ran cleanly.
+  - **Positive updates applied:** `295` paying patrons (`290` renewals [280 converted from legacy `NULL` + 10 finite topped up], `4` grants [3 brand-new + 1 returning patron restored from expired], `1` upgrade) + `23` already-fresh finite paying patrons (`lease_fresh_noop = 23`) = `318` paying patrons holding renewable 8-day (`192h`) leases.
+  - **Adverse changes applied:** `0` (`adverse_applied_count = 0`, `adverse_skipped_count = 103`, `destructive_lane_halted = true`, `status = 'halted_circuit_breaker'`, `version_conflict_skipped_count = 0`).
+  - **Remaining un-renewed effective Patreon rows:** `103` two-pass confirmed expired memberships + `3` unresolved active memberships + `1` excluded admin/test account (`106` total `valid_until IS NULL` rows remaining down from `386`, plus `1` non-fresh finite row). Across all 629 active links, `70` linked rows were `unknown_held` (`67` with no active Patreon entitlement + `3` holding an active entitlement).
+  - **Non-Patreon access verified 100% untouched:** Boosty (`5` active / `3` expired), access keys (`100` active), manual grants (`2` active), writer override (`1`), `reader_email_queue` (`32,285`), recent OAuth switch revokes (`0`).
+
+Remaining work (blocked on explicit owner approval):
+- Owner approval to run Step 7 (audited historical cleanup cohort for the `103` confirmed expired rows + finite cutoff for the `3` unresolved active rows) and Step 8 (restore `max_single_run_adverse = 15`, switch `PATREON_OAUTH_HANDOFF_MODE = reconciler`, unpause, verify 1 steady-state sweep, and arm `workers/patreon-reconciler-cron` at `*/5 * * * *`).
+
 ## 2026-12-19 19:57 Asia/Kolkata — Patreon targeted final review
 
 Status: REVIEW COMPLETE / AWAITING OWNER AUTHORIZATION. 2026-12-19 22:37 Asia/Kolkata: confirmed corrected runbook, maintenance ordering and manual recovery notes; independently reran disposable PG integration including both Pass 0 outcomes (1/1 passed). No production action authorized.

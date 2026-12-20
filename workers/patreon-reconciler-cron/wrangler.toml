@@ -7,15 +7,14 @@ main = "src/worker.mjs"
 compatibility_date = "2026-12-01"
 
 [triggers]
-# Staged OFF locally (crons = []). Enable ["*/5 * * * *"] ONLY upon authorized cutover
-# (and later adjust to ["*/15 * * * *"] after native Patreon webhooks are proven reliable).
-crons = []
+# Production 5-minute full sweep + independent watchdog schedule (Step 8 authorized cutover).
+# Reduce to ["*/15 * * * *"] later after native Patreon webhooks are implemented and proven.
+crons = ["*/5 * * * *"]
 
 [vars]
 # Exact pinned Supabase HTTPS origin (no path, no query).
-# Staging ref: https://hrhoaodazzctmzuhsicp.supabase.co
 # Production ref: https://cqgrulawpwkrdvxagzez.supabase.co
-SUPABASE_ORIGIN = "https://hrhoaodazzctmzuhsicp.supabase.co"
+SUPABASE_ORIGIN = "https://cqgrulawpwkrdvxagzez.supabase.co"
 
 # Required Cloudflare Worker secrets (set via `wrangler secret put`):
 #   PATREON_RECONCILER_WORKER_SECRET  (>= 32 random chars, shared ONLY with patreon-reconcile-updater)

@@ -4,6 +4,14 @@ Generated from the linked Supabase project on 2026-06-29. This is the compact so
 
 ## Architecture
 
+### Live Phase 4 server-side Patreon reconciler, write fence & Vault credentials (LIVE 2026-12-19)
+
+Applied to production `cqgrulawpwkrdvxagzez` via `supabase/migrations/20261211120000_patreon_reconciler_write_foundation.sql` and `supabase/migrations/20261211121000_patreon_reconciler_enable_write_fence.sql`:
+- **Tables:** `public.patreon_reconciler_control` (singleton control row: `fence_enabled`, `is_paused`, monotonic `current_generation`, circuit breaker limits `15/run` & `25/24h`, persistent watchdog alert cooldown), `public.patreon_reconciler_runs`, `public.patreon_reconciler_mutations` (version-checked rollback ledger with `user_id_snapshot`), and `public.patreon_creator_credential_state` (Vault secret name references `patreon_creator_access_token` / `patreon_creator_refresh_token`, committed refresh lease, monotonic `credential_generation`). Default ACLs are scrubbed so `ai_editor` has `SELECT`-only access on control/runs/mutations and zero access to credential state or reconciler RPCs.
+- **Roles & RLS:** Narrow non-`BYPASSRLS` internal owner role `patreon_reconciler_internal` (scoped `provider = 'patreon'` RLS policies on links, entitlements, mappings, audit log), `patreon_reconciler_worker` (run lifecycle, atomic apply, atomic `patreon_reconciler_link_account`, pause, Vault refresh), and `patreon_reconciler_watchdog` (strictly `patreon_reconciler_watchdog_snapshot` and `patreon_reconciler_record_watchdog_alert`). Owner/admin-only RPCs (`patreon_reconciler_rollback_run`, `patreon_reconciler_apply_historical_cleanup_cohort`) reject workers.
+- **Database write fence:** Trigger `trg_enforce_patreon_entitlement_write_fence` on `public.user_entitlements` blocks all non-`patreon_reconciler_internal` writes touching `provider = 'patreon'` (OLD or NEW) and blocks indefinite `valid_until IS NULL` active Patreon grants once `fence_enabled = true`, while permitting verified parent FK cascades (`DELETE` from `auth.users`/`profiles`/`reader_access_tiers`, and `provider_connections` `ON DELETE SET NULL`) and leaving `boosty_discord`, `manual`, `access_key`, and `writer_test_account_tier_override` completely unaffected.
+- **Retired RPC:** Superseded `patreon_reconciler_revoke_switched_identity(uuid, text, text)` is dropped; atomic `patreon_reconciler_link_account(uuid, text, text, jsonb)` handles linking, `A -> B` switches, retries, and post-disconnect relinks in one transaction.
+
 ### Pending owner-reviewed Webnovel mature-threshold & hosted `is_nsfw` gating migration (2026-12-13)
 
 `supabase/migrations/20261213211500_webnovel_mature_threshold_access_code.sql` is **staged and verified on disposable local PostgreSQL (`tests/webnovel-mature-threshold-postgres.test.mjs`), NOT applied to production** (independent of the Patreon Phase 4 reconciler). It:

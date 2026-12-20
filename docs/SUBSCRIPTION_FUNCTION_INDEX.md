@@ -1,6 +1,6 @@
 # Subscription Reader Function Index
 
-## 2026-12-19 — Phase 4 server-managed Patreon sync & neutral expiry notice (staged locally, not yet live in prod)
+## 2026-12-19 — Phase 4 server-managed Patreon sync & neutral expiry notice (LIVE in production)
 
 - `js/subscription/auth.js`: `refreshConnectedProviderAccess()` polls `boosty_discord` only (Patreon is server-managed by `patreon-reconcile-updater`); `syncProviderEntitlements('patreon')` performs a read-only DB refresh without invoking Edge Function writes; `showPatreonCallbackResult()` adds `already_linked` guidance; `maybeNotifyExpiredPatreonAccess()` shows a one-time neutral toast (`Patreon access has ended`) within a 30-day recency window when a non-admin reader without active entitlements or `test_override` has an ended Patreon row.
 - `js/subscription/views/account-access.js`: `providerVerificationText('patreon')` displays automatic server-managed verification and current lease cutoff rather than stale browser `last_synced_at`.

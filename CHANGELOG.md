@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-20 00:55 Asia/Kolkata - Live production cutover of automated Phase 4 server-side Patreon reconciler
+
+Area: database, Edge Functions, Cloudflare Worker, reader, admin
+
+- Deployed and verified the full automated server-side Patreon entitlement system on production (`cqgrulawpwkrdvxagzez`), eliminating routine reader OAuth polling and indefinite `valid_until IS NULL` Patreon entitlements in favor of renewable 8-day (`192h`, renewed below `169h`) leases driven solely by Patreon V2 `currently_entitled_tiers`.
+- Applied Migrations `20261211120000_patreon_reconciler_write_foundation.sql` and `20261211121000_patreon_reconciler_enable_write_fence.sql` (database-enforced write fence active, narrow non-`BYPASSRLS` roles, Supabase Vault creator token management with monotonic `credential_generation`, atomic `patreon_reconciler_link_account()`, two-pass destructive confirmation, per-run `15` and rolling 24h `25` circuit breakers, emergency pause, and version-checked rollback).
+- Deployed `patreon-reconcile-updater`, `patreon-reconcile-watchdog` (direct Resend Gmail alerting with persistent DB cooldown, isolated from `reader_email_queue`), `patreon-oauth-callback` (`PATREON_OAUTH_HANDOFF_MODE=reconciler`), `sync-provider-entitlements` (read-only Patreon shim; retired `admin_patreon_recheck` & `service_role` Patreon sync; Boosty intact), and `provider-webhook` (Patreon rejected `410`).
+- Published updated reader/admin frontend (`js/subscription/auth.js`, `js/subscription/views/account-access.js`, `admin.html`) with server-managed Patreon status, neutral 30-day expired-access toast, and retired Admin `Recheck Patreon` button (retaining read-only `Look up Patreon tier`).
+- Executed supervised positive-only Pass 0 (`2dd160d9-79b4-4b91-8f03-dc5774b566d9`: `295` paying patrons updated/granted + `23` already-fresh = `318` paying patrons on finite leases; `0` adverse applied) and two-pass verified historical cleanup cohort (`82188b5f-86a5-4702-835e-b5cd68e02504`: `103` confirmed expired memberships revoked, `3` unresolved legacy `NULL` memberships bounded to a 14-day finite grace period, `1` excluded Writer test-override account preserved untouched).
+- Deployed isolated Cloudflare 5-minute Cron Worker `evil-archive-patreon-reconciler` (`workers/patreon-reconciler-cron`, `*/5 * * * *`, HTTP `404` on public requests) and verified **8 consecutive healthy scheduled ticks** (`generations 7–14`, `0` failures, Watchdog `healthy: true`, Boosty/manual/access-key/Writer overrides/email queue 100% unaffected).
+- Files changed: `supabase/migrations/20261211120000_patreon_reconciler_write_foundation.sql`, `supabase/migrations/20261211121000_patreon_reconciler_enable_write_fence.sql`, `supabase/functions/{patreon-reconcile-updater,patreon-reconcile-watchdog,patreon-oauth-callback,sync-provider-entitlements,provider-webhook}/*`, `workers/patreon-reconciler-cron/*`, `js/subscription/{auth.js,views/account-access.js}`, `admin.html`, `scripts/database/{phase4-prod-deploy.env.template,deploy-phase4-prod-stage-a.ps1,prepare-step7-cleanup.mjs}`, `docs/{CODEBASE_OVERVIEW.md,DATABASE_CONTEXT.md,ADMIN_FUNCTION_INDEX.md,SUBSCRIPTION_FUNCTION_INDEX.md}`, `CHANGELOG.md`, `PROJECT_STATE.md`.
+
 ## 2026-12-14 15:45 Asia/Kolkata - Contrast-aware light/parchment reader color bridge
 
 Area: reader
