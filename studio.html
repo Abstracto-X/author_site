@@ -3,42 +3,112 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Author Studio</title>
+  <title>EvilArchives Studio</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23101014' stroke='%23e9c66c' stroke-opacity='0.45'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='Georgia,serif' font-weight='700' font-size='14' fill='%23e9c66c'%3EEA%3C/text%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="styles/studio.css?v=4">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Lora:ital,wght@0,400;0,500;0,600;1,400&family=Manrope:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="https://cdn.quilljs.com/1.3.6/quill.snow.css">
+  <link rel="stylesheet" href="styles/studio.css?v=6">
+  <link rel="stylesheet" href="styles/studio-writer.css?v=3">
+  <link rel="stylesheet" href="styles/studio-admin.css?v=1">
 </head>
-<body class="studio-host">
+<body class="studio-host mode-writer">
   <a class="studio-skip" href="#studio-main">Skip to workspace</a>
   <div class="studio-shell" id="studio-shell">
-    <!-- Collapsible Slim Studio Rail (Tobto Neutral Obsidian DNA) -->
+    <!-- Collapsible Slim Obsidian Rail (64px / 204px; becomes bottom nav on <=720px) -->
     <aside class="studio-rail" aria-label="Studio navigation">
-      <a class="studio-monogram" href="#/media" aria-label="Author Studio home" data-tip="Author Studio">
-        <span class="monogram-mark">E</span>
-        <span class="rail-label">Author Studio</span>
+      <a class="studio-monogram" href="#/writer/chapters" aria-label="EvilArchives Studio home" data-tip="EvilArchives Studio">
+        <span class="monogram-mark">EA</span>
+        <span class="rail-label monogram-title">EvilArchives</span>
       </a>
 
-      <nav class="studio-rail-nav">
-        <a class="studio-rail-link" href="#/media" aria-current="page" data-tip="Media Posts">
+      <!-- Stacked W/A Mode Switcher (Writer | Admin) -->
+      <div class="rail-mode-switch" id="rail-mode-switch" role="tablist" aria-label="Studio mode">
+        <button type="button" role="tab" data-mode="writer" data-tip="Writer Mode" aria-selected="true" class="is-active">
+          <span class="mode-abbr" aria-hidden="true">W</span>
+          <span class="mode-full">Writer</span>
+        </button>
+        <button type="button" role="tab" data-mode="admin" data-tip="Admin Mode" aria-selected="false">
+          <span class="mode-abbr" aria-hidden="true">A</span>
+          <span class="mode-full">Admin</span>
+        </button>
+      </div>
+
+      <!-- Dynamic Section Navigation (toggled cleanly by active mode) -->
+      <nav class="studio-rail-nav" id="studio-nav" aria-label="Studio sections">
+        <!-- Writer Mode -->
+        <a class="studio-rail-link" href="#/writer/chapters" data-section="writer" data-route-key="writer/chapters" aria-current="page" data-tip="Chapters">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+          <span class="rail-label">Chapters</span>
+        </a>
+        <a class="studio-rail-link" href="#/writer/editor" data-section="writer" data-route-key="writer/editor" data-tip="Editor">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
+          <span class="rail-label">Editor</span>
+        </a>
+        <a class="studio-rail-link" href="#/writer/context" data-section="writer" data-route-key="writer/context" data-tip="Context">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6a2 2 0 0 1 2-2h5l2 2h5a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"/><path d="M9 12h6M9 16h4"/></svg>
+          <span class="rail-label">Context</span>
+        </a>
+        <a class="studio-rail-link" href="#/media" data-section="writer" data-route-key="writer/media" data-tip="Media">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="9.5" r="1.5"/><path d="m4 17 5-5 4 4 3-3 4 4"/></svg>
           <span class="rail-label">Media</span>
         </a>
-        <a class="studio-rail-link" href="writer.html" data-tip="Chapter Writer">
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-          <span class="rail-label">Writer</span>
+        <a class="studio-rail-link" href="#/writer/ai" data-section="writer" data-route-key="writer/ai" data-tip="AI Chat">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
+          <span class="rail-label">AI Chat</span>
         </a>
-        <a class="studio-rail-link" href="admin.html" data-tip="Admin CMS">
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-          <span class="rail-label">Admin CMS</span>
+        <a class="studio-rail-link" href="#/writer/summaries" data-section="writer" data-route-key="writer/summaries" data-tip="Summaries">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>
+          <span class="rail-label">Summaries</span>
         </a>
-        <a class="studio-rail-link" href="index.html#/media" data-tip="Open Live Reader">
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-          <span class="rail-label">Live Reader</span>
+
+        <!-- Admin Mode -->
+        <a class="studio-rail-link" href="#/admin/readers" data-section="admin" data-route-key="admin/readers" data-tip="Readers" hidden>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          <span class="rail-label">Readers</span>
+        </a>
+        <a class="studio-rail-link" href="#/admin/access" data-section="admin" data-route-key="admin/access" data-tip="Access &amp; Rolling" hidden>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></svg>
+          <span class="rail-label">Access &amp; Rolling</span>
+        </a>
+        <a class="studio-rail-link" href="#/admin/stories" data-section="admin" data-route-key="admin/stories" data-tip="Stories" hidden>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+          <span class="rail-label">Stories</span>
+        </a>
+        <a class="studio-rail-link" href="#/admin/gallery" data-section="admin" data-route-key="admin/gallery" data-tip="Gallery &amp; Cast" hidden>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+          <span class="rail-label">Gallery &amp; Cast</span>
+        </a>
+        <a class="studio-rail-link" href="#/admin/community" data-section="admin" data-route-key="admin/community" data-tip="Community" hidden>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z"/></svg>
+          <span class="rail-label">Community</span>
+        </a>
+        <a class="studio-rail-link" href="#/admin/settings" data-section="admin" data-route-key="admin/settings" data-tip="Settings" hidden>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1 1.42 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+          <span class="rail-label">Settings</span>
         </a>
       </nav>
 
+      <!-- Bottom Misc Utility Tools -->
       <div class="studio-rail-bottom">
+        <div class="studio-rail-sep" aria-hidden="true"></div>
+        <button type="button" class="studio-rail-link" id="rail-test-account" data-tip="Test Account">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+          <span class="rail-label">Test Account</span>
+        </button>
+        <button type="button" class="studio-rail-link" id="rail-censorship" data-tip="Censorship">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>
+          <span class="rail-label">Censorship</span>
+        </button>
+        <button type="button" class="studio-rail-link" id="rail-sysbox-toggle" aria-pressed="true" data-tip="System boxes: Rendered">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 9h10M7 13h6"/></svg>
+          <span class="rail-label">System boxes</span>
+        </button>
+        <a class="studio-rail-link" href="index.html" target="_blank" rel="noopener" data-tip="Live Reader">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+          <span class="rail-label">Live Reader</span>
+        </a>
         <button type="button" class="studio-rail-link" id="rail-collapse-btn" aria-label="Toggle sidebar" data-tip="Expand sidebar">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2.5"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
           <span class="rail-label">Collapse</span>
@@ -47,13 +117,22 @@
     </aside>
 
     <main class="studio-main" id="studio-main" tabindex="-1">
-      <header class="studio-header">
+      <!-- Non-dismissible sticky banner for uncertain writes -->
+      <div id="studio-uncertain-banner" class="studio-uncertain-banner" role="alert" hidden></div>
+
+      <!-- Sticky Shell Header (hidden automatically on self-headed Writer views) -->
+      <header class="studio-header" id="studio-shell-header">
         <div class="studio-heading">
+          <div class="studio-seg compact header-mobile-mode" id="mobile-mode-switch" role="tablist" aria-label="Studio mode">
+            <button type="button" role="tab" data-mode="writer" aria-selected="true" class="is-active">Writer</button>
+            <button type="button" role="tab" data-mode="admin" aria-selected="false">Admin</button>
+          </div>
           <button id="back-posts" type="button" class="studio-back" aria-label="Back to All Posts" hidden data-tip="Back to All Posts">
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m14 6-6 6 6 6"/></svg>
           </button>
           <h1 id="page-title" tabindex="-1">All Posts</h1>
           <span id="editor-state" class="studio-tag" hidden>Draft</span>
+          <span id="header-meta" class="header-meta-inline" hidden></span>
         </div>
 
         <button class="btn story" type="button" id="new-post" hidden>
@@ -71,26 +150,40 @@
           <button type="button" class="btn ghost" id="unpublish-post" hidden>Unpublish</button>
           <button type="button" class="btn story" id="save-live">Publish post</button>
         </div>
+
+        <div class="studio-actions" id="view-header-actions" hidden></div>
       </header>
 
       <!-- Floating Toast Notice (never shifts header height!) -->
       <p id="studio-notice" class="studio-notice" role="status" aria-live="polite" hidden></p>
 
-      <!-- Auth / Setup Gate -->
+      <!-- Auth / Setup Gate (built-in Obsidian email/password login) -->
       <section id="studio-gate" class="studio-panel" aria-labelledby="gate-heading">
         <h2 id="gate-heading">Checking access</h2>
         <p id="gate-message" role="status">Checking your administrator session…</p>
+        <form id="gate-login-form" hidden style="display:grid;gap:12px;margin-top:16px;" novalidate>
+          <label class="field-label" for="gate-email">Email
+            <input id="gate-email" class="studio-input" type="email" autocomplete="username" placeholder="admin@example.com" required>
+          </label>
+          <label class="field-label" for="gate-password">Password
+            <input id="gate-password" class="studio-input" type="password" autocomplete="current-password" placeholder="••••••••" required>
+          </label>
+          <p id="gate-login-error" class="warn-banner" role="alert" hidden style="margin:0;"></p>
+          <button type="submit" class="btn story" id="gate-login-submit">Sign in to Studio</button>
+        </form>
         <div class="gate-actions">
-          <a href="admin.html" id="gate-signin" class="btn story" hidden>Open Admin sign-in</a>
+          <a href="admin.html" id="gate-signin" class="btn ghost" hidden>Open Admin sign-in</a>
           <button type="button" class="btn ghost" id="gate-retry" hidden>Reload Studio</button>
         </div>
       </section>
 
-      <!-- ALL POSTS LIBRARY -->
+      <!-- Unified mount root for Writer & Admin views -->
+      <div id="studio-view-root" hidden></div>
+
+      <!-- ALL POSTS LIBRARY (Media Studio) -->
       <section id="studio-library" hidden aria-label="All media posts">
         <div class="studio-tools studio-library-tools">
           <div class="studio-library-left">
-            <!-- Sliding Segmented Filter (syncs hidden #post-filter) -->
             <div class="studio-seg" data-sync-select="post-filter" role="tablist" aria-label="Filter posts">
               <span class="seg-thumb" aria-hidden="true"></span>
               <button type="button" data-value="all" class="is-active" role="tab" aria-selected="true">All posts</button>
@@ -105,7 +198,6 @@
             </select>
           </div>
 
-          <!-- Grid Density Switcher (from Tobto reference!) -->
           <div class="density-group" id="grid-density" role="group" aria-label="Grid density">
             <button type="button" data-density="compact" title="Compact grid" aria-pressed="false">
               <svg viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="3" width="4.5" height="4.5" rx="1"/><rect x="9.75" y="3" width="4.5" height="4.5" rx="1"/><rect x="16.5" y="3" width="4.5" height="4.5" rx="1"/><rect x="3" y="9.75" width="4.5" height="4.5" rx="1"/><rect x="9.75" y="9.75" width="4.5" height="4.5" rx="1"/><rect x="16.5" y="9.75" width="4.5" height="4.5" rx="1"/><rect x="3" y="16.5" width="4.5" height="4.5" rx="1"/><rect x="9.75" y="16.5" width="4.5" height="4.5" rx="1"/><rect x="16.5" y="16.5" width="4.5" height="4.5" rx="1"/></svg>
@@ -123,13 +215,12 @@
         <button type="button" class="btn ghost studio-load-more" id="load-more-posts" hidden>Load more posts</button>
       </section>
 
-      <!-- OPENED POST EDITOR -->
+      <!-- OPENED POST EDITOR (Media Studio) -->
       <section id="studio-editor" hidden aria-label="Edit media post">
         <fieldset id="editor-fields" class="studio-editor-grid">
           <legend class="studio-sr">Post editor</legend>
 
           <section class="studio-work" id="studio-upload" aria-labelledby="attachments-heading">
-            <!-- Quiet Single-Row Command Bar (no nested boxes, zero native selects!) -->
             <div class="studio-tools studio-canvas-heading">
               <div class="studio-canvas-title">
                 <h2 id="attachments-heading">Media</h2>
@@ -143,18 +234,19 @@
                   <button type="button" data-value="author" class="is-active">Author</button>
                   <button type="button" data-value="guest">Guest</button>
                   <button type="button" data-value="registered">Signed-in</button>
+                  <button type="button" data-value="key">Access Key</button>
                   <button type="button" data-value="paid">Paid</button>
                 </div>
                 <select id="viewer" class="studio-sr" aria-hidden="true" tabindex="-1">
                   <option value="author">Author</option>
                   <option value="guest">Guest</option>
                   <option value="registered">Signed-in</option>
+                  <option value="key">Access Key (Rank 5)</option>
                   <option value="paid">Eligible paid member</option>
                 </select>
               </div>
             </div>
 
-            <!-- Sleek Upload Bar (expands into inviting canvas dropzone only when empty) -->
             <div class="studio-upload">
               <div class="studio-upload-prompt">
                 <input class="studio-sr" id="media-files" type="file" multiple accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" aria-describedby="canvas-empty">
@@ -180,18 +272,15 @@
               </div>
             </div>
 
-            <!-- Living Uncropped Masonry Canvas -->
             <div id="studio-canvas" class="studio-canvas" aria-describedby="canvas-help"></div>
             <p id="canvas-help" class="studio-muted" hidden>Click to select · Shift for range · Space for Quick Look · Drag from a gap to marquee-select.</p>
 
-            <!-- Floating Contextual Bottom Glass Pill (slides up ONLY when tiles are selected!) -->
             <div class="studio-bulk" id="studio-bulk" hidden>
               <span id="selected-count" aria-live="polite">0 selected</span>
               <span class="bulk-sep" aria-hidden="true"></span>
               <button type="button" class="btn ghost sm" id="select-all">Select all</button>
               <button type="button" class="btn ghost sm" id="clear-selection" hidden>Clear</button>
 
-              <!-- Custom Popover: Content Label -->
               <div class="studio-popover-wrap" id="bulk-label-wrap" hidden>
                 <button type="button" class="btn ghost sm popover-trigger" data-popover="pop-label">
                   Label <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
@@ -209,7 +298,6 @@
                 </select>
               </div>
 
-              <!-- Custom Popover: Audience -->
               <div class="studio-popover-wrap" id="bulk-audience-wrap" hidden>
                 <button type="button" class="btn ghost sm popover-trigger" data-popover="pop-audience">
                   Audience <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
@@ -217,14 +305,22 @@
                 <div class="studio-popover" id="pop-audience" data-sync-action="bulk-audience">
                   <button type="button" data-value="public">Public (Everyone)</button>
                   <button type="button" data-value="registered">Signed-in Readers</button>
-                  <button type="button" data-value="paid">Paid Subscribers</button>
+                  <button type="button" data-value="paid">Gated (Tier / Key)</button>
                 </div>
                 <select id="bulk-audience" class="studio-sr" aria-hidden="true" tabindex="-1">
                   <option value="">Audience…</option>
                   <option value="public">Public</option>
                   <option value="registered">Signed-in</option>
-                  <option value="paid">Paid</option>
+                  <option value="paid">Gated (Tier / Key)</option>
                 </select>
+              </div>
+
+              <div class="studio-popover-wrap" id="bulk-tier-wrap" hidden>
+                <button type="button" class="btn ghost sm popover-trigger" data-popover="pop-tier">
+                  Tier <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+                <div class="studio-popover" id="pop-tier" data-sync-action="bulk-tier"></div>
+                <select id="bulk-tier" class="studio-sr" aria-hidden="true" tabindex="-1"></select>
               </div>
 
               <button type="button" class="btn ghost sm" id="play-selected" hidden>Play video</button>
@@ -232,7 +328,6 @@
             </div>
           </section>
 
-          <!-- Smooth Right Inspector Panel -->
           <aside id="post-settings" class="studio-panel studio-settings" aria-labelledby="settings-heading" hidden>
             <div class="studio-settings-head">
               <h2 id="settings-heading" tabindex="-1">Post details</h2>
@@ -243,15 +338,23 @@
             <label for="post-title">Title<input id="post-title" maxlength="180" placeholder="Untitled drop…" required></label>
             <label for="post-story">Story<select id="post-story"></select></label>
             <label for="post-caption">Caption<textarea id="post-caption" rows="5" maxlength="10000" placeholder="Optional scene notes…"></textarea></label>
-            <label for="post-tier">Required paid tier<select id="post-tier" aria-describedby="tier-help"></select></label>
-            <p id="tier-help" class="studio-muted">Applies only to paid attachments.</p>
+            <label for="post-tier">Minimum gating tier (default)<select id="post-tier" aria-describedby="tier-help"></select></label>
+            <p id="tier-help" class="studio-muted">Default minimum tier for gated items (includes Access Key). Individual items can require a higher tier.</p>
           </aside>
         </fieldset>
       </section>
     </main>
   </div>
 
-  <!-- Glassmorphic Right-Click Context Menu -->
+  <!-- 480px Slide-Over Reader Dossier -->
+  <div class="dossier-backdrop" id="dossier-backdrop" hidden></div>
+  <aside class="studio-dossier" id="studio-dossier" hidden aria-label="Reader dossier"></aside>
+
+  <!-- Modal & Toast Roots -->
+  <div id="studio-modal-root"></div>
+  <div id="studio-toast-root"></div>
+
+  <!-- Glassmorphic Right-Click Context Menu (Media Studio) -->
   <div class="studio-ctx-menu" id="studio-ctx-menu" role="menu" hidden>
     <button type="button" role="menuitem" data-ctx="toggle-multi">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>
@@ -274,7 +377,10 @@
     <div class="ctx-section-label">Audience</div>
     <button type="button" role="menuitem" data-ctx="audience" data-val="public">Public (Everyone)</button>
     <button type="button" role="menuitem" data-ctx="audience" data-val="registered">Signed-in Readers</button>
-    <button type="button" role="menuitem" data-ctx="audience" data-val="paid">Paid Subscribers</button>
+    <button type="button" role="menuitem" data-ctx="audience" data-val="paid">Gated (Tier / Key)</button>
+    <div class="ctx-sep" id="ctx-tier-sep"></div>
+    <div class="ctx-section-label" id="ctx-tier-label">Tier override</div>
+    <div id="ctx-tier-list"></div>
     <div class="ctx-sep"></div>
     <button type="button" role="menuitem" class="danger" data-ctx="remove" id="ctx-remove">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
@@ -291,17 +397,67 @@
     <div class="ql-stage" id="ql-stage"></div>
   </div>
 
-  <noscript>JavaScript is required to use Author Studio.</noscript>
+  <noscript>JavaScript is required to use EvilArchives Studio.</noscript>
+
+  <!-- 1. Site config, storage & author lifetime guard -->
   <script src="js/subscription/site-config.js?v=20261109.28"></script>
   <script src="js/subscription/site-settings.js?v=20261109.28"></script>
   <script src="js/subscription/site-bootstrap.js?v=20261109.28"></script>
-  <script src="vendor/supabase/supabase-2.111.0.min.js"></script>
+  <script src="js/subscription/site-storage.js?v=20261109.28"></script>
   <script src="js/author-session.js?v=20261109.26"></script>
+
+  <!-- 2. Pinned Supabase SDK -->
+  <script src="vendor/supabase/supabase-2.111.0.min.js"></script>
+
+  <!-- 3. External editor/markdown helpers (matching writer.html) -->
+  <script src="https://cdn.quilljs.com/1.3.6/quill.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script src="https://unpkg.com/turndown/dist/turndown.js"></script>
+
+  <!-- 4. Deep Chat bundle -->
+  <script type="module" src="vendor/deep-chat/deepChat.bundle.js"></script>
+
+  <!-- 5. Shared media helpers -->
   <script src="js/shared/media-layout.js?v=1"></script>
   <script src="js/shared/media-storage.js?v=20261124.2"></script>
-  <script src="js/studio/media-model.js?v=1"></script>
-  <script src="js/studio/shell.js?v=2"></script>
-  <script src="js/studio/media.js?v=3"></script>
-  <script src="js/studio/ui-polish.js?v=1"></script>
+
+  <!-- 6. Studio Phase 1 core -->
+  <script src="js/studio/icons.js?v=1"></script>
+  <script src="js/studio/studio-ui.js?v=1"></script>
+  <script src="js/studio/studio-state.js?v=1"></script>
+  <script src="js/studio/studio-db.js?v=3"></script>
+
+  <!-- 7. Auth shell (must precede media.js) -->
+  <script src="js/studio/shell.js?v=3"></script>
+
+  <!-- 8. Hash router -->
+  <script src="js/studio/studio-router.js?v=1"></script>
+
+  <!-- 9. Media Studio -->
+  <script src="js/studio/media-model.js?v=2"></script>
+  <script src="js/studio/media.js?v=5"></script>
+
+  <!-- 10. Writer engine & workbench -->
+  <script src="js/studio/writer-editor.js?v=3"></script>
+  <script src="js/studio/writer-workbench.js?v=1"></script>
+
+  <!-- 11. Writer & Admin views -->
+  <script src="js/studio/views/chapters.js?v=1"></script>
+  <script src="js/studio/views/editor.js?v=2"></script>
+  <script src="js/studio/views/context.js?v=1"></script>
+  <script src="js/studio/views/ai.js?v=1"></script>
+  <script src="js/studio/views/summaries.js?v=1"></script>
+  <script src="js/studio/views/readers.js?v=1"></script>
+  <script src="js/studio/views/access.js?v=1"></script>
+  <script src="js/studio/views/stories.js?v=1"></script>
+  <script src="js/studio/views/gallery.js?v=1"></script>
+  <script src="js/studio/views/community.js?v=1"></script>
+  <script src="js/studio/views/settings.js?v=1"></script>
+
+  <!-- 12. Media UI polish & interaction layer -->
+  <script src="js/studio/ui-polish.js?v=2"></script>
+
+  <!-- 13. Unified bootstrapper (loaded last) -->
+  <script src="js/studio/studio-boot.js?v=1"></script>
 </body>
 </html>

@@ -1,5 +1,77 @@
 # Changelog
 
+## 2026-12-20 23:14 Asia/Kolkata - Fix inline chapter embed race condition & feed fallback recovery
+
+Area: reader, tests, docs
+
+- **Fixed silent embed omission when `D.MEDIA_POSTS` is empty/stale (`js/subscription/backend.js`, `js/subscription/views/chapter-media-embed.js`, `js/subscription/state.js`, `js/subscription/events.js`, `index.html`):**
+  - `loadMediaPostsByIdsBackend()` now falls back (deduplicated via `mediaFeedFallbackPromise`) to `loadMediaPostsFeed(null, 40, 0)` when the optional `get_media_posts_by_ids` RPC is missing, fails, or misses requested IDs, and populates `D.MEDIA_POSTS` via `setMediaFeedRows()`.
+  - `setMediaFeedRows()` schedules `ChapterMediaEmbed.mountAll()` when on `route.name === "read"` and any `.chapter-media-embed` is omitted or unmounted.
+  - `ChapterMediaEmbed.mountAll()` re-reads `D.MEDIA_POSTS`/`D.GALLERY_IMAGES` after async fetches, clears `hidden`/`data-state="omitted"` when an embed resolves, and logs a `console.warn` when a post genuinely cannot be resolved.
+  - Added `ChapterMediaEmbed.clearCache()`, invoked from `switchReaderAccount()` (`state.js`) and `redeemKey()` (`events.js`), and refreshed `D.MEDIA_POSTS` after access-key redemption so newly unlocked embeds display immediately.
+  - Bumped cache-busting query strings in `index.html` (`state.js?v=20261220.1`, `backend.js?v=20261220.2`, `chapter-media-embed.js?v=20261220.3`, `events.js?v=20261220.2`).
+- Verified: `node --check` passed on all 4 JS files, `60/60` Node tests passed (including new fallback/recovery test in `tests/reader-media-embed.test.js`), legacy diff guard empty, and Chrome Playwright verified missing-RPC fallback from `D.MEDIA_POSTS = []` + recovery of an omitted/hidden embed rendering all 3 slides (`692×725px`, `0` page errors).
+- Files changed: `js/subscription/{backend,state,events}.js`, `js/subscription/views/chapter-media-embed.js`, `index.html`, `tests/reader-media-embed.test.js`, `docs/SUBSCRIPTION_FUNCTION_INDEX.md`, `CHANGELOG.md`.
+
+## 2026-12-20 22:53 Asia/Kolkata - Media Studio minimum gating tier, higher per-item overrides & Access Key support
+
+Area: studio, reader, tests, docs
+
+- **No SQL migration required:** Live Supabase audit confirmed `reader_access_tiers` already contains active `webnovel-pass` (`Mature Access Pass`, `tier_rank = 5`), and `has_active_entitlement()`, `studio_media_audience_allows()`, `studio_media_can_read()`, and `save_studio_media_post()` already enforce cumulative `tier_rank` and persist distinct per-item `required_tier_id` values.
+- **Media Studio tier model & UI (`js/studio/{media-model,media,ui-polish}.js`, `styles/studio.css`, `studio.html`):**
+  - Added pure tier helpers on `window.StudioMedia`: `tierRank`, `inferBaseTierId`, `resolveItemTier`, `setItemTier` (auto-promotes to `paid`, rejects tiers below the post minimum, supports `__default__` reset), and `applyBaseTierChange` (moves inherited items, floor-clamps lower overrides, preserves higher overrides). Switching away from `'paid'` clears `required_tier_id` and `has_custom_tier`.
+  - Upgraded `#post-tier` to `Minimum gating tier (default)` including `Mature Access Pass (Access Key · Rank 5)`.
+  - Added per-item higher-tier override controls via floating bulk bar (`#bulk-tier-wrap`, `#pop-tier`, `#bulk-tier`), right-click context menu (`#ctx-tier-list`, `ui-polish.js` `tier` action), and Editorial Gold `.studio-badge.is-tier-override` (`↑`) tile badges.
+  - Added `Access Key` (`data-value="key"`, rank 5) preview mode and relabeled paid audience controls to `Gated (Tier / Key)`.
+  - Fixed `save(publish)` to persist each item's resolved `required_tier_id` instead of overwriting every gated item with a single post tier, and added mixed-tier summaries on library cards.
+- **Live Reader Access Key fixes (`js/subscription/views/{chapter-media-embed,media-stream}.js`, `index.html`):**
+  - Fixed the NSFW reveal trap in `chapter-media-embed.js`: server-unlocked items (`!item.serverLocked && item.src`) now always permit `Show NSFW` for `webnovel-pass` Access Key holders instead of requiring rank `10+`.
+  - Added tier-aware locked CTAs: `Redeem access key` (`redeem-key` → `sheetRedeem` if signed in, `sheetPersona` if guest) for `Mature Access Pass` items, and `Unlock <Tier>` (`unlock` → `/access`) for higher paid tiers.
+  - Updated `media-stream.js` `buildHomeMediaPosts()` mixed-tier badge labels and `renderTileInner()` signed-in locked routing (`data-sheet="redeem"` / `data-nav="/access"`).
+- **Verification:** Added tier-gating unit test in `tests/media-first-studio.test.js`; `node --check` passed on all 5 JS files; `102/102` Node tests passed; legacy diff check empty (`admin.html`, `writer.html`, `js/writer-ai-chat.js`, `js/writer-summary-manager.js`); Chrome Playwright verified reader CTAs/reveal and Studio post tier options, inherited/override badges, bulk tier popover, `Access Key` preview screenshot, and `save_studio_media_post` RPC payload (`[null, 't-key', 't-tyrant', 't-nemesis']`).
+- Files changed: `js/studio/{media-model,media,ui-polish}.js`, `styles/studio.css`, `studio.html`, `js/subscription/views/{chapter-media-embed,media-stream}.js`, `index.html`, `tests/media-first-studio.test.js`, `docs/{STUDIO_FUNCTION_INDEX,SUBSCRIPTION_FUNCTION_INDEX}.md`, `CHANGELOG.md`, `PROJECT_STATE.md`.
+
+## 2026-12-20 20:23 Asia/Kolkata - Fix collapsed Gallery picker thumbnails & add expandable Media Post/Gallery previews in Studio
+
+Area: studio, writer
+
+- **Fixed collapsed 63-item Gallery picker grid (`styles/studio-writer.css`, `js/studio/writer-editor.js`):** Added `grid-auto-rows: max-content; align-content: start; align-items: start;`, explicit thumb heights (`144px` gallery / `128px` media post, `flex: 0 0 auto`), `object-position: center 20%`, widened modal (`.embed-modal-xl`, `min(840px, 100%)`), and eager loading for the first 16 gallery cards so rows never crush to `0px` inside `max-height`.
+- **Added full multi-image preview before and after insert (`js/studio/studio-db.js`, `js/studio/writer-editor.js`, `styles/studio-writer.css`, `studio.html`):**
+  - `getMediaPostsLookup()` now resolves and batch-signs `thumb_url` for every item in each post (sorted by `sort_order`), plus `duration_seconds`, `content_label`, and full `caption`.
+  - `Embed Media Post` modal displays a live `.embed-modal-preview` shelf below the grid showing all item thumbnails (`▶` duration, bottom-right `NSFW` pill) + caption snippet before insertion.
+  - Inline editor embed chips now have a `Preview ▾` / `Hide ▴` toggle (also clicking the bar title) expanding a horizontal thumbnail strip (+ caption note for Media Posts) with click-to-zoom quick-view modal, strictly excluded from saved HTML (`cleanChapterEditorHtml`) and exports (`stripMediaEmbedsFromHtml`).
+- Verified: `node --check` passed, `66/66` Studio/Writer/Embed Node tests passed, and Chrome Playwright verified `64` gallery items (`minCardH: 202px`, `minThumbH: 144px`, `12/12` visible images loaded), `4`-item Media Post modal preview shelf (`minImgH: 90px`, `4/4` loaded), and expanded inline chips (`mpMinH: 102px`, `galMinH: 102px`, zero HTML/URL leakage).
+- Files changed: `studio.html`, `styles/studio-writer.css`, `js/studio/{studio-db,writer-editor}.js`, `CHANGELOG.md`, `PROJECT_STATE.md`.
+
+## 2026-12-20 18:56 Asia/Kolkata - Live reader inline chapter carousels, Botanical 10-slice Author's Note & Studio visual slash-command pickers
+
+Area: reader, studio, writer, database (staged migration), tests, docs
+
+- **Live Reader (`index.html`, `styles/chapter-media-embed.css`, `js/subscription/views/chapter-media-embed.js`, `js/subscription/{backend,events,router}.js`, `js/subscription/views/story-reader.js`):**
+  - Promoted the approved Variable-Width Cinematic Carousel and 10-slice Botanical Copperplate Author's Note (`assets/author-note-frame/*.png?v=2`) into the live reader for BOTH inline Media Posts (`data-media-post-id`) and Character Gallery Carousels (`data-gallery-ids` + optional `data-gallery-label`).
+  - Wrapped `#rstage` in `.cme-flow` (`container-type: inline-size`) inside `readerShell()` so `100cqi` full-bleed breakouts have zero horizontal overflow while keeping fixed `.reader-top`, `.reader-progress`, and `.reader-bar` viewport-pinned.
+  - Updated `textToBlocks()` to validate and preserve `media_post` and `gallery_embed` tokens before generic attribute stripping (fail-closed on invalid UUIDs), added `loadMediaPostsByIdsBackend()` with graceful fallback when the optional RPC is not yet deployed, and extended `scheduleMediaFeedRefresh()` to perform in-place signed URL swaps on `route.name === "read"` without resetting scroll, active slide, playing `<video>`, or open comment drawer drafts.
+  - Neutralized `.prose p::first-letter` drop-cap and parchment dark text inheritance inside `.cme-carousel` lock overlays, and added `visibility: hidden` to closed `.cme-comment-drawer` / `.cme-lightbox` overlays.
+- **Studio Writer Editor (`js/studio/{studio-db,writer-editor}.js`, `js/studio/views/editor.js`, `styles/studio-writer.css`, `studio.html`):**
+  - Upgraded `getMediaPostsLookup()` to return signed first-item `preview_url` thumbnails and added `getGalleryImagesLookup()`.
+  - Upgraded `MediaPostEmbedBlot` to dual-kind UUID-only markers (`media_post` and `gallery`) with compact 1-row `36×26` inline mini preview thumbnails (`margin: 0` override against `.ql-editor img`), in-place `Edit ↗` for gallery carousels, and clean stripping from all exports & word counts.
+  - Upgraded inline `/` slash commands (`/media`, `/gallery`, `/scene`, `/image`, `/clean`, `Enter`/`Tab`/`↑`/`↓`/`Esc`) and replaced the text-only `Media Post ▾` popover with **Visual Thumbnail Picker Modals**: `openMediaPostPickerModal` and ordered multi-select `openGalleryPickerModal` (numbered `1, 2, 3…` selection badges, character/search filters, optional heading, `At Start | At Cursor | At End` placement).
+- **Staged Optional SQL Migration (not applied):** Added `supabase/migrations/20261220190000_get_media_posts_by_ids.sql` (owner-review-only) mirroring `get_media_post_feed` entitlements, capped at 20 UUIDs.
+- **Tests & Docs:** Added `tests/reader-media-embed.test.js` (`7/7`), updated `tests/studio-parity-and-safety.test.js` legacy diff assertion to guard `admin.html`, `writer.html`, `js/writer-ai-chat.js`, and `js/writer-summary-manager.js`. Verified `101/101` Node tests passing, `8/8` `node --check` passing, and Chrome Playwright visual verification across `Dark`, `Light`, `Parchment` (`1440×900` & `390×844`) and Studio slash/modal/chip flows (`0` page/console errors, `0` overflow, `10/10` botanical slices HTTP `200`, `crest ratio 0.897`, `proseRect === noteBgRect = 692px`, `258px -> 526px` note expand). Updated `docs/{CODEBASE_OVERVIEW,SUBSCRIPTION_FUNCTION_INDEX,STUDIO_FUNCTION_INDEX,DATABASE_CONTEXT}.md`, `CHANGELOG.md`, and `PROJECT_STATE.md`.
+- Files changed: `index.html`, `styles/chapter-media-embed.css`, `js/subscription/views/chapter-media-embed.js`, `js/subscription/{backend,events,router}.js`, `js/subscription/views/story-reader.js`, `studio.html`, `styles/studio-writer.css`, `js/studio/{studio-db,writer-editor}.js`, `js/studio/views/editor.js`, `supabase/migrations/20261220190000_get_media_posts_by_ids.sql`, `tests/{reader-media-embed,studio-parity-and-safety}.test.js`, `docs/{CODEBASE_OVERVIEW,SUBSCRIPTION_FUNCTION_INDEX,STUDIO_FUNCTION_INDEX,DATABASE_CONTEXT}.md`, `CHANGELOG.md`, `PROJECT_STATE.md`.
+
+## 2026-12-20 15:56 Asia/Kolkata - Unified Author Studio (`studio.html`) integration & Track 0 reader embed prototype
+
+Area: studio, writer, admin, media, reader-prototype, docs
+
+- Integrated the full Run 2 unified Author Studio into `studio.html` (preserving `admin.html`, `writer.html`, `index.html`, and `styles.css` untouched as legacy/reader surfaces):
+  - **Core & Styles (`styles/studio*.css`, `js/studio/icons.js`, `studio-ui.js`, `studio-state.js`, `studio-db.js`, `studio-router.js`):** Warm Obsidian & Editorial Gold design system (`Cinzel`, `Manrope`, `Lora`, `JetBrains Mono`; zero `Inter`, zero Tailwind CDN, zero FontAwesome CDN, zero reader `styles.css` cascade), inline SVG icon registry, custom Obsidian modals/popovers/toasts (zero native `alert`/`confirm`/`prompt`), sticky `saveOutcomeUncertain` safety lock, unified Supabase data layer enforcing `writer_context_blocks.block_type`, Patreon Phase 4 write fence, read-only `admin_patreon_creator_lookup`, and UUID/username/display_name-only `profiles` search. Fixed `js/studio/studio-db.js:322` to order `writer_context_preset_items` by `position` (matching live schema).
+  - **Shell & Bootstrap (`studio.html`, `js/studio/shell.js`, `js/studio/studio-boot.js`):** Added built-in Obsidian email/password login gate inside `#studio-gate` (preserving `#gate-heading`, `#gate-message`, `#gate-signin`, `#gate-retry`), `AuthorSession.fetch` lifetime guard, 20s auth/profile deadlines, `SiteStorage.bindAuthor(user.id)`, and fail-closed `onAuthStateChange` lockdown hiding all panes (`#studio-library`, `#studio-editor`, `#studio-view-root`, `#studio-dossier`, `#dossier-backdrop`, etc.). Added stacked `W`/`A` **Writer | Admin** mode switcher, dynamic section rail (converting to mobile bottom bar on `<= 720px`), bottom misc tools (`Test Account`, `Censorship`, `System boxes`, `Live Reader`, `Collapse`), automatic hiding of `#studio-shell-header` on self-headed Writer views to prevent double headers, diagnostic `writer_save_uncertain` startup warning, and `#/media` deep-link preservation with default route `#/writer/chapters`.
+  - **Writer, Media & Admin Views (`js/studio/media.js`, `writer-editor.js`, `writer-workbench.js`, `js/studio/views/*.js`):** Wired all 12 routes — Writer (`chapters`, `editor`, `context`, `media`, `ai`, `summaries`) and Admin (`readers` with `480px` Dossier slide-over, `access`, `stories`, `gallery` with Characters & Wallpapers, `community`, `settings`). Preserved all 32 `$('id')` Media Studio IDs verbatim and adapted `media.js` to register under `StudioRouter` with `init`/`mount`/`unmount`/`isDirty`/`flush`.
+  - **Tests & Docs:** Minimally updated `tests/media-first-studio.test.js` to ignore external `https://` script URLs and check the 3 local Studio stylesheets (`7/7` passing). Added `docs/STUDIO_FUNCTION_INDEX.md` and updated `docs/CODEBASE_OVERVIEW.md`, `CHANGELOG.md`, and `PROJECT_STATE.md`.
+- Track 0 (prototype only, awaiting owner review): built interactive standalone Front-End Chapter Reader Media Post Author-Note Widget prototype under `docs/studio-rebuild-research/reader-embed-prototype/` (`index.html`, `embed-reader.css`, `embed-reader.js`), verified across 4 themes (`Dark`, `Light`, `Sepia`, `Midnight`) and desktop/mobile viewports without modifying production reader files.
+- Files changed: `studio.html`, `js/studio/{shell,studio-boot,studio-db,icons,studio-ui,studio-state,studio-router,media,writer-editor,writer-workbench}.js`, `js/studio/views/{chapters,editor,context,ai,summaries,readers,access,stories,gallery,community,settings}.js`, `styles/{studio,studio-writer,studio-admin}.css`, `tests/media-first-studio.test.js`, `docs/{CODEBASE_OVERVIEW,STUDIO_FUNCTION_INDEX}.md`, `docs/studio-rebuild-research/reader-embed-prototype/*`, `CHANGELOG.md`, `PROJECT_STATE.md`.
+
 ## 2026-12-20 00:55 Asia/Kolkata - Live production cutover of automated Phase 4 server-side Patreon reconciler
 
 Area: database, Edge Functions, Cloudflare Worker, reader, admin

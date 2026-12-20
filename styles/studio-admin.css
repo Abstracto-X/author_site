@@ -1,0 +1,451 @@
+/* ==========================================================================
+   EvilArchives Author Studio — Admin Mode Styles
+   Readers Table + 480px Dossier Tabs/Timeline, Access & Rolling Matrix,
+   Stories Cover/BG Cards, Gallery 63-Image Grid + Drop Bar + Tag Chips,
+   Community Comments/Reactions, Settings Cards & JSON Editor.
+   Zero horizontal overflow down to 390px.
+   ========================================================================== */
+
+/* ==========================================================================
+   READERS DIRECTORY & 480px DOSSIER
+   ========================================================================== */
+.reader-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  background: var(--elev-3);
+  border: 1px solid var(--control-line);
+  color: var(--text);
+  font: 700 11px/1 var(--ui);
+  display: grid;
+  place-items: center;
+  flex: none;
+  overflow: hidden;
+}
+.reader-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.reader-avatar.lg { width: 42px; height: 42px; font-size: 13.5px; }
+
+.reader-id-cell { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.reader-id-stack { display: grid; gap: 1px; min-width: 0; }
+.reader-id-stack strong {
+  font-size: 13px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reader-id-stack span {
+  font: 500 11.5px/1.3 var(--mono);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dossier-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+}
+.dossier-tab {
+  position: relative;
+  padding: 10px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  border-bottom: 2px solid transparent;
+  transition: color 120ms ease, border-color 120ms ease;
+}
+.dossier-tab:hover { color: var(--text-soft); }
+.dossier-tab.is-active {
+  color: var(--brand);
+  border-bottom-color: var(--brand);
+}
+
+.dossier-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--elev-3);
+  border: 1px solid var(--line);
+  font-size: 12.5px;
+}
+.dossier-row-main { min-width: 0; overflow-wrap: anywhere; display: grid; gap: 3px; }
+.dossier-row-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; flex: none; }
+
+.diag-subcard {
+  padding: 14px;
+  border-radius: var(--r-md);
+  background: var(--elev-1);
+  border: 1px solid var(--line);
+  display: grid;
+  gap: 10px;
+}
+.diag-output {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-soft);
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--elev-0);
+  border: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.audit-timeline { display: grid; gap: 0; padding-left: 8px; }
+.audit-event {
+  position: relative;
+  padding: 0 0 14px 18px;
+  border-left: 2px solid var(--line);
+  display: grid;
+  gap: 2px;
+}
+.audit-event:last-child { padding-bottom: 0; border-left-color: transparent; }
+.audit-event::before {
+  content: '';
+  position: absolute;
+  left: -5px;
+  top: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--brand);
+  border: 2px solid var(--elev-2);
+}
+.audit-event-ts { font: 500 11px/1.3 var(--mono); color: var(--muted); }
+.audit-event-msg { font-size: 12.5px; color: var(--text-soft); overflow-wrap: anywhere; }
+
+/* ==========================================================================
+   ACCESS & ROLLING MATRIX
+   ========================================================================== */
+.admin-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  max-width: 1180px;
+}
+.admin-panel {
+  padding: 18px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--line);
+  background: var(--elev-2);
+  box-shadow: var(--inset-hi);
+  display: grid;
+  gap: 14px;
+  align-content: start;
+  min-width: 0;
+}
+.admin-panel.full-span { grid-column: 1 / -1; }
+.admin-panel h2 {
+  margin: 0;
+  font: 600 14.5px/1.3 var(--ui);
+  letter-spacing: -0.015em;
+  color: var(--text);
+}
+
+.tier-window-row { display: grid; gap: 6px; }
+.tier-window-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.tier-window-bar-track { height: 5px; border-radius: 999px; background: var(--elev-0); overflow: hidden; }
+.tier-window-bar-fill { height: 100%; border-radius: 999px; }
+
+.usage-bar-track { width: 68px; height: 4px; border-radius: 999px; background: var(--elev-0); overflow: hidden; margin-top: 4px; }
+.usage-bar-fill { height: 100%; border-radius: 999px; background: var(--brand); }
+
+.rolling-matrix {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 6px;
+}
+.rolling-matrix-cell {
+  padding: 7px 9px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--elev-1);
+  display: grid;
+  gap: 2px;
+  font-size: 11px;
+  min-width: 0;
+}
+.rolling-matrix-cell strong {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text);
+}
+.rolling-matrix-cell span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+/* ==========================================================================
+   STORIES COVER & BACKGROUND CARDS
+   ========================================================================== */
+.story-media-previews { display: flex; align-items: flex-start; gap: 12px; }
+.story-preview-box {
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: radial-gradient(circle at 30% 25%, #281a1d, #111014);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-soft);
+  overflow: hidden;
+}
+.story-preview-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.story-preview-box.cover { width: 84px; height: 126px; flex: none; }
+.story-preview-box.bg { flex: 1; min-width: 0; height: 126px; }
+
+.repo-lock-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 11px;
+  border-radius: var(--r-md);
+  background: var(--elev-0);
+  border: 1px dashed var(--control-line);
+  color: var(--text-soft);
+  font-size: 12.5px;
+}
+.color-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: var(--r-xs);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  flex: none;
+}
+
+/* ==========================================================================
+   GALLERY 63-IMAGE GRID, DROP BAR & TAG CHIPS
+   ========================================================================== */
+.gallery-drop-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 12px 16px;
+  border: 1px dashed var(--control-line);
+  border-radius: var(--r-lg);
+  background: var(--elev-1);
+  color: var(--muted);
+  font-size: 12.5px;
+  margin-bottom: 16px;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+.gallery-drop-bar.is-over {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  color: var(--text);
+}
+
+.gallery-masonry {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 216px), 1fr));
+  gap: 14px;
+}
+.gallery-tile {
+  border-radius: var(--r-lg);
+  border: 1px solid var(--line);
+  background: var(--elev-2);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  transition: border-color 140ms ease, transform 140ms ease;
+}
+.gallery-tile:hover { border-color: var(--control-line); transform: translateY(-2px); }
+.gallery-thumb {
+  aspect-ratio: 4 / 5;
+  background: var(--chrome);
+  position: relative;
+  overflow: hidden;
+}
+.gallery-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.gallery-thumb-art {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  text-align: center;
+  font: 600 12px/1.35 var(--ui);
+  color: var(--muted);
+  background: radial-gradient(circle at 30% 25%, #27272d, #121216);
+}
+.gallery-nsfw-veil {
+  position: absolute;
+  inset: 0;
+  background: rgba(9, 9, 11, 0.62);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: grid;
+  place-items: center;
+  color: var(--bad);
+  font: 700 11px/1 var(--mono);
+  letter-spacing: 0.06em;
+}
+.gallery-idx-chip {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 2px 6px;
+  border-radius: var(--r-xs);
+  background: rgba(9, 9, 11, 0.82);
+  color: var(--text-soft);
+  font: 600 10px/1 var(--mono);
+}
+.gallery-tile-foot { padding: 10px 11px; display: grid; gap: 6px; min-width: 0; }
+.gallery-tile-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 4px;
+  padding-top: 2px;
+  min-width: 0;
+}
+.gallery-tile-actions .status-pill {
+  padding: 2px 6px;
+  font-size: 11px;
+  flex: 0 0 auto;
+}
+.gallery-tile-icon-pair {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.gallery-tile-icon-pair .icon-btn {
+  width: 24px;
+  height: 24px;
+}
+.gallery-tags-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--elev-3);
+  color: var(--text-soft);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.tag-chip.is-nsfw {
+  background: var(--bad-soft);
+  border-color: rgba(240, 113, 120, 0.36);
+  color: var(--bad);
+}
+.tag-chip button {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+}
+.tag-chip button:hover { color: var(--text); }
+
+/* ==========================================================================
+   COMMUNITY COMMENTS & REACTIONS
+   ========================================================================== */
+.comment-row {
+  display: grid;
+  gap: 8px;
+  padding: 13px 14px;
+  border-bottom: 1px solid var(--line);
+  transition: background 120ms ease;
+}
+.comment-row:last-child { border-bottom: 0; }
+.comment-row:hover { background: rgba(246, 241, 232, 0.025); }
+.comment-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+}
+.comment-row-body {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-soft);
+  overflow-wrap: anywhere;
+}
+
+.reaction-row { display: grid; gap: 5px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.reaction-row:last-child { border-bottom: 0; }
+.reaction-row-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12.5px; }
+.reaction-count { font-family: var(--mono); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text); }
+
+/* ==========================================================================
+   SETTINGS CARDS, FLAGS & JSON EDITOR
+   ========================================================================== */
+.flags-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 10px;
+}
+.flag-card {
+  padding: 11px 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--elev-1);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.json-editor {
+  width: 100%;
+  min-height: 180px;
+  padding: 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--elev-0);
+  box-shadow: var(--inset-recess);
+  color: var(--text-soft);
+  font: 12.5px/1.6 var(--mono);
+  resize: vertical;
+}
+.json-editor:focus { border-color: var(--brand-border); outline: none; }
+
+/* ==========================================================================
+   RESPONSIVE ADMIN BREAKPOINTS (zero horizontal overflow down to 390px)
+   ========================================================================== */
+@media (max-width: 860px) {
+  .admin-form-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 720px) {
+  .readers-table th:nth-child(n+2),
+  .readers-table td:nth-child(n+2) { display: none; }
+  .studio-dossier { width: 100vw; border-left: 0; }
+  .gallery-masonry { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .gallery-tile-foot { padding: 8px; }
+  .gallery-tile-actions { gap: 3px; }
+  .gallery-tile-actions .status-pill { padding: 2px 5px; }
+  .gallery-tile-icon-pair .icon-btn { width: 22px; height: 22px; }
+  .story-media-previews { flex-direction: column; }
+  .story-preview-box.cover, .story-preview-box.bg { width: 100%; height: 140px; }
+  .admin-panel { padding: 14px; }
+  .rolling-matrix { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

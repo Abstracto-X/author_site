@@ -4,6 +4,10 @@ Generated from the linked Supabase project on 2026-06-29. This is the compact so
 
 ## Architecture
 
+### Staged owner-reviewed optional RPC: `public.get_media_posts_by_ids(uuid[])` (2026-12-20)
+
+`supabase/migrations/20261220190000_get_media_posts_by_ids.sql` is **staged for manual owner review/execution, NOT applied to production**. It is an additive, read-only, `STABLE SECURITY DEFINER` RPC (`REVOKE ALL ... FROM PUBLIC; GRANT EXECUTE ... TO anon, authenticated;`) capped at 20 UUIDs (`p_ids[1:20]`) that mirrors `public.get_media_post_feed` entitlements and redaction rules (`is_published`, `studio_media_story_published`, `studio_media_audience_allows`, `has_active_entitlement`, `blur_teaser` vs `hard_lock`). It allows inline chapter embeds on `index.html` to resolve older published Media Posts that fall outside the initial latest-40 feed page. The reader degrades gracefully when this RPC is not yet deployed (resolving posts from `D.MEDIA_POSTS` and silently omitting unresolved embeds).
+
 ### Live Phase 4 server-side Patreon reconciler, write fence & Vault credentials (LIVE 2026-12-19)
 
 Applied to production `cqgrulawpwkrdvxagzez` via `supabase/migrations/20261211120000_patreon_reconciler_write_foundation.sql` and `supabase/migrations/20261211121000_patreon_reconciler_enable_write_fence.sql`:

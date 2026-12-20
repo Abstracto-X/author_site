@@ -64,6 +64,7 @@ function render(options = {}){
   const inStudio = /^studio/.test(route.name);
   if (typeof closeReaderPreferences === "function") closeReaderPreferences();
   if (typeof closeChapterDrawer === "function") closeChapterDrawer();
+  if (!inReader && window.ChapterMediaEmbed && typeof window.ChapterMediaEmbed.unmount === "function") window.ChapterMediaEmbed.unmount();
   document.body.classList.toggle("in-reader", inReader);
   document.body.classList.toggle("in-studio", inStudio);
   document.body.classList.toggle("in-gallery", route.name === "gallery" || route.name === "galleryChar");

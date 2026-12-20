@@ -117,7 +117,7 @@
       required_tier_id: tierForChapter(n, isNsfw, true),
       words: 2150 + ((n * 137) % 1450),
       updated_at: `${month} ${day}, 2026`,
-      body: `<p>The containment alarm inside Sub-Level Three dropped to a low, rhythmic pulse. Rebecca Chambers pressed her back against the reinforced bulkhead, checking the remaining shells in her shotgun before glancing at the cracked terminal screen.</p><div class="sys-msg-box">[BIO-TELEMETRY: T-STRAIN SATURATION 14% · HEART RATE 118 BPM · CLEARANCE LEVEL: BRAVO MEDIC]</div><p>She exhaled slowly and wiped condensation from the visor. Somewhere beyond the heavy blast door, heavy footsteps dragged across wet concrete—measured, deliberate, and closing fast.</p><hr class="scene-break"><p>On the far console, a secondary alert flared crimson as the automated lockdown engaged.</p><div class="sys-msg-box sys-msg-caption">[WARNING: BREEDING PROTOCOL ACTIVE — <a href="#/reader/ch-${n}">VIEW MATURE LOG #${n}</a>]</div><p>"Not today," Rebecca whispered, chambering a fresh round.</p>`
+      body: `<p>The containment alarm inside Sub-Level Three dropped to a low, rhythmic pulse. Rebecca Chambers pressed her back against the reinforced bulkhead, checking the remaining shells in her shotgun before glancing at the cracked terminal screen.</p><div class="sys-msg-box">[BIO-TELEMETRY: T-STRAIN SATURATION 14% · HEART RATE 118 BPM · CLEARANCE LEVEL: BRAVO MEDIC]</div><p>She exhaled slowly and wiped condensation from the visor. Somewhere beyond the heavy blast door, heavy footsteps dragged across wet concrete—measured, deliberate, and closing fast.</p><hr class="scene-break"><p>On the far console, a secondary alert flared crimson as the automated lockdown engaged.</p><div class="sys-msg-box sys-msg-caption">[WARNING: BREEDING PROTOCOL ACTIVE — <a href="#/reader/ch-${n}">VIEW MATURE LOG #${n}</a>]</div><p>"Not today," Rebecca whispered, chambering a fresh round.</p>${n === 91 ? '<div class="chapter-media-embed" data-media-post-id="mp-1"></div>' : ''}`
     });
   }
   // Add 2 active unpublished drafts (Ch. 92 & 93)
@@ -221,37 +221,63 @@
     { id: 'ak-3', prefix: 'NV40', label: 'Legacy Launch Key', campaign: 'Archive Launch', tier_id: 't-licker', max_uses: 10, uses: 10, status: 'revoked', created_at: 'Oct 14, 2026' }
   ];
 
-  // 2 media_posts (9 items total)
+  // 2 media_posts (9 items total) + 1 draft post for embed testing
   const INITIAL_MEDIA_POSTS = [
     {
       id: 'mp-1',
       title: 'Rebecca Chambers — Arklay Lab Set',
       story_id: STORY.id,
-      caption: 'High-res character renders from Sub-Level Three & Medbay.',
+      caption: 'Author Note: High-res character renders from Sub-Level Three & Medbay. Notice the S.T.A.R.S. bio-telemetry bracelet on her left wrist—that detail carries straight into Chapter 92.',
       required_tier_id: 't-nemesis',
       is_published: true,
       updated_at: 'Dec 12, 2026',
+      likes: 24,
+      userLiked: false,
+      comments: [
+        { id: 'mpc-1', author: 'Leon Kennedy', text: 'The lighting in the Sector 4 Corridor frame nails the Arklay mood.', created_at: '3h ago' },
+        { id: 'mpc-2', author: 'Jill Valentine', text: 'Love having the renders right under the chapter instead of hunting the gallery!', created_at: '1d ago' }
+      ],
       items: [
-        { id: 'mpi-1', label: 'Medbay Flashlight', kind: 'image', nsfw: false, paid: false, ratio: '3:4' },
-        { id: 'mpi-2', label: 'Sector 4 Corridor', kind: 'image', nsfw: false, paid: true, ratio: '16:9' },
-        { id: 'mpi-3', label: 'Bio-Hazard Suit', kind: 'image', nsfw: true, paid: true, ratio: '3:4' },
-        { id: 'mpi-4', label: 'Lab Terminal Variant', kind: 'image', nsfw: true, paid: true, ratio: '4:5' },
-        { id: 'mpi-5', label: 'Extraction Loop', kind: 'video', nsfw: false, paid: true, ratio: '16:9' }
+        { id: 'mpi-1', label: 'Medbay Flashlight', kind: 'image', nsfw: false, paid: false, ratio: '3:4', tint: '#1b2638' },
+        { id: 'mpi-2', label: 'Sector 4 Corridor', kind: 'image', nsfw: false, paid: true, ratio: '16:9', tint: '#261f2c' },
+        { id: 'mpi-3', label: 'Bio-Hazard Suit', kind: 'image', nsfw: true, paid: true, ratio: '3:4', tint: '#331b22' },
+        { id: 'mpi-4', label: 'Lab Terminal Variant', kind: 'image', nsfw: true, paid: true, ratio: '4:5', tint: '#2c221b' },
+        { id: 'mpi-5', label: 'Extraction Loop', kind: 'video', nsfw: false, paid: true, ratio: '16:9', tint: '#182b27' }
       ]
     },
     {
       id: 'mp-2',
       title: 'Protocol Omega — Teaser Stills',
       story_id: STORY.id,
-      caption: 'Preview frames for Ch. 91 release.',
+      caption: 'Author Note: Preview frames for the Ch. 91 lockdown sequence and the Red Queen alert terminal.',
+      required_tier_id: 't-re',
+      is_published: true,
+      updated_at: 'Dec 13, 2026',
+      likes: 17,
+      userLiked: true,
+      comments: [
+        { id: 'mpc-3', author: 'Ada Wong', text: 'Red Queen Alert frame looks super sharp.', created_at: '5h ago' }
+      ],
+      items: [
+        { id: 'mpi-6', label: 'Cryo Pod 01', kind: 'image', nsfw: false, paid: false, ratio: '4:5', tint: '#1a2433' },
+        { id: 'mpi-7', label: 'Containment Glass', kind: 'image', nsfw: true, paid: true, ratio: '3:4', tint: '#341c24' },
+        { id: 'mpi-8', label: 'Red Queen Alert', kind: 'image', nsfw: false, paid: true, ratio: '16:9', tint: '#2f1a1a' },
+        { id: 'mpi-9', label: 'Heliport Dawn', kind: 'image', nsfw: false, paid: false, ratio: '16:9', tint: '#29241b' }
+      ]
+    },
+    {
+      id: 'mp-3',
+      title: 'Deep Vault Stasis Concepts (Draft)',
+      story_id: STORY.id,
+      caption: 'Early lighting tests for Ch. 93 stasis pods. Not published yet.',
       required_tier_id: 't-re',
       is_published: false,
-      updated_at: 'Dec 13, 2026',
+      updated_at: 'Dec 18, 2026',
+      likes: 0,
+      userLiked: false,
+      comments: [],
       items: [
-        { id: 'mpi-6', label: 'Cryo Pod 01', kind: 'image', nsfw: false, paid: false, ratio: '4:5' },
-        { id: 'mpi-7', label: 'Containment Glass', kind: 'image', nsfw: true, paid: true, ratio: '3:4' },
-        { id: 'mpi-8', label: 'Red Queen Alert', kind: 'image', nsfw: false, paid: true, ratio: '16:9' },
-        { id: 'mpi-9', label: 'Heliport Dawn', kind: 'image', nsfw: false, paid: false, ratio: '16:9' }
+        { id: 'mpi-10', label: 'Stasis Pod Draft', kind: 'image', nsfw: false, paid: true, ratio: '16:9', tint: '#1f262e' }
       ]
     }
   ];
@@ -380,6 +406,11 @@
     editorInspector: null, // null | 'settings' | 'notes'
     systemBoxRender: true,
     exportPopoverOpen: false,
+    mediaEmbedPickerOpen: false,
+    mediaEmbedInsertPos: 'end', // 'start' | 'cursor' | 'end'
+    mediaEmbedSearch: '',
+    mediaEmbedActiveSlide: {}, // postId -> itemIdx
+    mediaEmbedCommentPostId: null,
     confirmUnpublish: false,
     scratchpads: INITIAL_SCRATCHPADS,
 
@@ -514,7 +545,11 @@
   }
 
   function stripHtml(html) {
-    return String(html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    return String(html || '')
+      .replace(/<div[^>]*class=["'][^"']*chapter-media-embed[^"']*["'][^>]*>[\s\S]*?<\/div>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
   }
 
   function applyCensorship(text) {
@@ -570,6 +605,7 @@
     State.copyPromptPopoverOpen = false;
     State.chapterSortPopoverOpen = false;
     State.grantTierPopoverOpen = false;
+    State.mediaEmbedPickerOpen = false;
     const targetHash = `#/${route}`;
     if (location.hash !== targetHash) {
       history.replaceState(null, '', targetHash);
@@ -1035,6 +1071,90 @@
       `;
     }
 
+    const renderChapterBodyHtml = (rawHtml) => {
+      const tmp = document.createElement('div');
+      tmp.innerHTML = rawHtml || '';
+      tmp.querySelectorAll('.chapter-media-embed[data-media-post-id]').forEach(node => {
+        const pid = node.getAttribute('data-media-post-id');
+        const post = State.mediaPosts.find(p => p.id === pid);
+        const wrapper = document.createElement('div');
+        wrapper.className = 'chapter-media-embed';
+        wrapper.setAttribute('data-media-post-id', pid);
+        wrapper.setAttribute('contenteditable', 'false');
+        if (!post) {
+          wrapper.innerHTML = `
+            <div class="embed-chrome-bar">
+              <span class="embed-tag">MEDIA POST · MISSING</span>
+              <button type="button" class="btn sm ghost" data-action="remove-media-embed" data-post="${esc(pid)}">Remove</button>
+            </div>
+            <div class="embed-note-body"><p class="studio-muted" style="margin:0;">This embedded media post (${esc(pid)}) is no longer available.</p></div>
+          `;
+        } else {
+          const activeIdx = Math.min(State.mediaEmbedActiveSlide[pid] || 0, Math.max(0, post.items.length - 1));
+          const activeItem = post.items[activeIdx] || { label: 'Preview', kind: 'image', ratio: '16:9', tint: '#1b2638', nsfw: false };
+          const postTier = getTier(post.required_tier_id);
+          const vidCount = post.items.filter(x => x.kind === 'video').length;
+          const imgCount = post.items.filter(x => x.kind === 'image').length;
+          const summaryTxt = vidCount ? `${vidCount} Video${imgCount ? ` · ${imgCount} Stills` : ''}` : `${imgCount} ${imgCount === 1 ? 'Still' : 'Stills'}`;
+          wrapper.innerHTML = `
+            <div class="embed-chrome-bar">
+              <div class="embed-chrome-left">
+                <span class="embed-tag">AUTHOR NOTE · MEDIA POST</span>
+                <span class="status-pill" data-live="${post.is_published}">${post.is_published ? 'Live' : 'Draft — Hidden'}</span>
+                <span class="tier-badge-btn" data-tier="${esc(postTier.slug)}"><span class="tier-dot" aria-hidden="true"></span>${esc(postTier.name)}</span>
+              </div>
+              <div class="embed-chrome-actions">
+                <button type="button" class="btn sm ghost" data-action="move-media-embed" data-post="${esc(post.id)}" data-dir="up" title="Move up">↑</button>
+                <button type="button" class="btn sm ghost" data-action="move-media-embed" data-post="${esc(post.id)}" data-dir="down" title="Move down">↓</button>
+                <button type="button" class="btn sm ghost" data-action="open-media-post-from-ed" data-id="${esc(post.id)}">Edit ↗</button>
+                <button type="button" class="btn sm danger-ghost" data-action="remove-media-embed" data-post="${esc(post.id)}" title="Remove embed">×</button>
+              </div>
+            </div>
+            <div class="embed-stage" style="background: radial-gradient(circle at 30% 25%, ${activeItem.tint || '#1f2633'}, #0b0c10);">
+              <div class="embed-stage-top">
+                <span class="embed-media-badge">${activeItem.kind === 'video' ? '▶ VIDEO' : `${activeIdx + 1} / ${post.items.length}`} · ${esc(activeItem.ratio)}</span>
+                ${activeItem.nsfw ? '<span class="embed-nsfw-chip">NSFW</span>' : ''}
+              </div>
+              <div class="embed-stage-center">
+                ${activeItem.kind === 'video' ? '<span class="embed-play-circle" aria-hidden="true">▶</span>' : ''}
+                <strong>${esc(activeItem.label)}</strong>
+                <span class="studio-muted">${esc(summaryTxt)}</span>
+              </div>
+            </div>
+            ${post.items.length > 1 ? `
+              <div class="embed-thumb-strip" role="tablist" aria-label="Media slides">
+                ${post.items.map((it, idx) => `
+                  <button type="button" class="embed-thumb-btn ${idx === activeIdx ? 'is-active' : ''}" data-action="select-embed-slide" data-post="${esc(post.id)}" data-idx="${idx}" style="background:${it.tint || '#1b202a'};" title="${esc(it.label)}">
+                    <span>${it.kind === 'video' ? '▶' : idx + 1}</span>
+                  </button>
+                `).join('')}
+              </div>
+            ` : ''}
+            <div class="embed-note-body">
+              <div class="embed-note-title">${esc(post.title)}</div>
+              <p class="embed-note-caption">${esc(post.caption)}</p>
+            </div>
+            <div class="embed-social-bar">
+              <button type="button" class="embed-social-btn ${post.userLiked ? 'is-liked' : ''}" data-action="toggle-embed-like" data-post="${esc(post.id)}" aria-pressed="${!!post.userLiked}">
+                <span aria-hidden="true">${post.userLiked ? '♥' : '♡'}</span>
+                <span>${Number(post.likes || 0)}</span>
+              </button>
+              <button type="button" class="embed-social-btn" data-action="open-embed-comments" data-post="${esc(post.id)}">
+                ${ICONS.community}
+                <span>${(post.comments || []).length} Comments</span>
+              </button>
+              <span class="embed-reader-hint">Shows as an inline Author Note window in Reader</span>
+            </div>
+          `;
+        }
+        node.replaceWith(wrapper);
+      });
+      return tmp.innerHTML;
+    };
+
+    const embedPickerQ = State.mediaEmbedSearch.trim().toLowerCase();
+    const pickerPosts = State.mediaPosts.filter(p => !embedPickerQ || p.title.toLowerCase().includes(embedPickerQ));
+
     $('#view-root').innerHTML = `
       <div class="editor-tab-bar">
         ${tabsHtml}
@@ -1058,6 +1178,31 @@
               <button type="button" data-action="fmt-toast" data-fmt="Scene break">—</button>
               <button type="button" data-action="fmt-toast" data-fmt="Clean breaks">Clean breaks</button>
               <button type="button" data-action="fmt-toast" data-fmt="Insert image">Image</button>
+              <div class="studio-popover-wrap">
+                <button type="button" aria-pressed="${State.mediaEmbedPickerOpen}" data-action="toggle-media-embed-pop" title="Insert Media Post widget (/media)">Media Post ▾</button>
+                <div class="studio-popover is-down embed-picker-popover ${State.mediaEmbedPickerOpen ? 'is-open' : ''}" ${State.mediaEmbedPickerOpen ? '' : 'hidden'}>
+                  <div class="embed-picker-head">
+                    <strong>Insert Media Post</strong>
+                    <div class="studio-seg compact">
+                      ${[['start', 'Start'], ['cursor', 'Cursor'], ['end', 'End']].map(([pos, lbl]) => `
+                        <button type="button" class="${State.mediaEmbedInsertPos === pos ? 'is-active' : ''}" data-action="set-embed-insert-pos" data-val="${pos}">${lbl}</button>
+                      `).join('')}
+                    </div>
+                  </div>
+                  <input type="search" class="studio-input" id="embed-picker-search" placeholder="Filter media posts..." value="${esc(State.mediaEmbedSearch)}" style="min-height:32px;font-size:12px;" />
+                  <div class="embed-picker-list">
+                    ${pickerPosts.map(p => `
+                      <button type="button" class="embed-picker-item" data-action="insert-media-embed" data-post="${esc(p.id)}">
+                        <div class="embed-picker-thumb" style="background:${p.items[0]?.tint || '#1f2633'};">${p.items.length}</div>
+                        <div style="min-width:0;flex:1;">
+                          <div style="font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(p.title)}</div>
+                          <div class="studio-muted" style="font-size:11px;">${p.is_published ? 'Live' : 'Draft'} · ${p.items.length} items · ${esc(getTier(p.required_tier_id).name)}</div>
+                        </div>
+                      </button>
+                    `).join('') || '<div class="studio-muted" style="padding:8px;font-size:12px;">No matching posts.</div>'}
+                  </div>
+                </div>
+              </div>
               <span class="toolbar-sep"></span>
               <button type="button" aria-pressed="${State.focusMode}" data-action="toggle-focus-mode">Focus Mode</button>
             </div>
@@ -1068,11 +1213,11 @@
               <input type="text" class="editor-title-input" id="ed-ch-title" value="${esc(ch.title)}" aria-label="Chapter title" />
             </div>
             <article class="prose-column ${State.systemBoxRender ? '' : 'system-box-rendering-off'}" id="prose-canvas" contenteditable="true">
-              ${ch.body}
+              ${renderChapterBodyHtml(ch.body)}
             </article>
             <div class="prose-footer-meta">
               <span>${ch.words.toLocaleString()} words · ${esc(tier.name)} ${ch.is_nsfw ? '· NSFW' : ''} ${ch.is_published ? '· Live Archive' : '· Private Draft'}</span>
-              <span>Click System Box for source · /scene /clean /image</span>
+              <span>Click System Box for source · /scene /clean /image /media</span>
             </div>
           </div>
         </div>
@@ -2222,6 +2367,39 @@
           </div>
         </div>
       `;
+    } else if (State.dossierMode === 'media-comments') {
+      const post = State.mediaPosts.find(p => p.id === State.mediaEmbedCommentPostId) || State.mediaPosts[0];
+      panel.innerHTML = `
+        <div class="dossier-head">
+          <div>
+            <h2>Media Post Comments</h2>
+            <span class="studio-muted" style="font-size:12px;">${esc(post.title)}</span>
+          </div>
+          <button type="button" class="btn sm ghost" data-action="close-dossier">Close</button>
+        </div>
+        <div class="dossier-body">
+          <div class="clean-list">
+            ${(post.comments || []).map(cm => `
+              <div class="clean-row" style="align-items:flex-start;">
+                <div style="min-width:0;">
+                  <div style="display:flex;align-items:center;gap:8px;">
+                    <strong>${esc(cm.author)}</strong>
+                    <span class="studio-muted" style="font-size:11px;">${esc(cm.created_at)}</span>
+                  </div>
+                  <p style="margin:4px 0 0;color:var(--text-soft);font-size:12.5px;line-height:1.5;">${esc(cm.text)}</p>
+                </div>
+              </div>
+            `).join('') || '<p class="studio-muted">No comments on this media post yet.</p>'}
+          </div>
+          <div class="inspector-section">
+            <label class="field-label">
+              Add Comment
+              <textarea class="studio-textarea" id="embed-new-comment" style="min-height:76px;" placeholder="Reply as author..."></textarea>
+            </label>
+            <button type="button" class="btn story sm" data-action="post-embed-comment" data-post="${esc(post.id)}">Post comment</button>
+          </div>
+        </div>
+      `;
     } else if (State.dossierMode === 'censor') {
       panel.innerHTML = `
         <div class="dossier-head">
@@ -2470,6 +2648,86 @@
       toast('Inserted [SYSTEM] box at caret');
     } else if (action === 'fmt-toast') {
       toast(`Applied ${actEl.dataset.fmt}`);
+    } else if (action === 'toggle-media-embed-pop') {
+      State.mediaEmbedPickerOpen = !State.mediaEmbedPickerOpen;
+      renderEditorView();
+    } else if (action === 'set-embed-insert-pos') {
+      State.mediaEmbedInsertPos = actEl.dataset.val;
+      renderEditorView();
+    } else if (action === 'insert-media-embed') {
+      const ch = State.chapters.find(c => c.id === State.activeChapterId);
+      const pid = actEl.dataset.post;
+      if (ch && pid) {
+        const tag = `<div class="chapter-media-embed" data-media-post-id="${pid}"></div>`;
+        if (State.mediaEmbedInsertPos === 'start') {
+          ch.body = tag + ch.body;
+        } else if (State.mediaEmbedInsertPos === 'cursor') {
+          const midIdx = ch.body.indexOf('<hr class="scene-break">');
+          ch.body = midIdx !== -1 ? ch.body.slice(0, midIdx) + tag + ch.body.slice(midIdx) : ch.body + tag;
+        } else {
+          ch.body = ch.body + tag;
+        }
+        State.editorSaveState = 'dirty';
+        State.mediaEmbedPickerOpen = false;
+        renderEditorView();
+        toast(`Inserted Media Post widget (${State.mediaEmbedInsertPos})`);
+      }
+    } else if (action === 'remove-media-embed') {
+      const ch = State.chapters.find(c => c.id === State.activeChapterId);
+      const pid = actEl.dataset.post;
+      if (ch && pid) {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = ch.body;
+        const target = tmp.querySelector(`.chapter-media-embed[data-media-post-id="${pid}"]`);
+        if (target) target.remove();
+        ch.body = tmp.innerHTML;
+        State.editorSaveState = 'dirty';
+        renderEditorView();
+        toast('Removed Media Post embed from chapter');
+      }
+    } else if (action === 'move-media-embed') {
+      const ch = State.chapters.find(c => c.id === State.activeChapterId);
+      const pid = actEl.dataset.post;
+      const dir = actEl.dataset.dir;
+      if (ch && pid) {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = ch.body;
+        const el = tmp.querySelector(`.chapter-media-embed[data-media-post-id="${pid}"]`);
+        if (el) {
+          if (dir === 'up' && el.previousElementSibling) el.parentNode.insertBefore(el, el.previousElementSibling);
+          else if (dir === 'down' && el.nextElementSibling) el.parentNode.insertBefore(el.nextElementSibling, el);
+          ch.body = tmp.innerHTML;
+          State.editorSaveState = 'dirty';
+          renderEditorView();
+        }
+      }
+    } else if (action === 'select-embed-slide') {
+      State.mediaEmbedActiveSlide[actEl.dataset.post] = Number(actEl.dataset.idx);
+      renderEditorView();
+    } else if (action === 'toggle-embed-like') {
+      const post = State.mediaPosts.find(p => p.id === actEl.dataset.post);
+      if (post) {
+        post.userLiked = !post.userLiked;
+        post.likes = Math.max(0, Number(post.likes || 0) + (post.userLiked ? 1 : -1));
+        renderEditorView();
+      }
+    } else if (action === 'open-embed-comments') {
+      State.mediaEmbedCommentPostId = actEl.dataset.post;
+      State.dossierMode = 'media-comments';
+      renderDossier();
+    } else if (action === 'post-embed-comment') {
+      const post = State.mediaPosts.find(p => p.id === actEl.dataset.post);
+      const txt = $('#embed-new-comment')?.value.trim();
+      if (post && txt) {
+        post.comments = post.comments || [];
+        post.comments.push({ id: `mpc-${Date.now()}`, author: 'EvilArchives (Author)', text: txt, created_at: 'Just now' });
+        renderDossier();
+        renderEditorView();
+        toast('Posted comment');
+      }
+    } else if (action === 'open-media-post-from-ed') {
+      State.activeMediaPostId = actEl.dataset.id;
+      navigate('writer/media');
     } else if (action === 'toggle-preset-pop') {
       State.presetPopoverOpen = !State.presetPopoverOpen;
       renderContextView();
@@ -2754,6 +3012,10 @@
       State.gallerySearch = t.value;
       renderAdminGalleryView();
       $('#gal-search')?.focus();
+    } else if (t.id === 'embed-picker-search') {
+      State.mediaEmbedSearch = t.value;
+      renderEditorView();
+      $('#embed-picker-search')?.focus();
     } else if (t.id === 'prose-canvas' || t.id === 'ed-ch-title') {
       State.editorSaveState = 'dirty';
       const pill = $('.save-pill');

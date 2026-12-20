@@ -311,7 +311,7 @@ function readerShell(themeClass, inner, settings){
       <button type="button" class="ctx" data-reader-chapters aria-label="Open chapter list" title="Open chapter list"><span class="s">${esc(currentChapter.story.title)}</span><span class="c">${esc(currentChapter.ch.title)}</span></button>
       <span class="rspacer" aria-hidden="true"></span>
     </header>
-    <div class="reader-stage" id="rstage">${inner}</div>
+    <div class="cme-flow"><div class="reader-stage" id="rstage">${inner}</div></div>
     ${readerBar()}
   </div>`;
 }
@@ -356,6 +356,8 @@ function renderBlocks(blocks, chId, chapter){
       const tag = ["h2","h3","h4","blockquote"].includes(b.tag) ? b.tag : "p";
       return `<${tag} class="${tag === 'blockquote' ? 'quote-block' : 'chapter-heading'}">${b.v}</${tag}>`;
     }
+    if(b.t==="media_post") return `<div class="chapter-media-embed" data-embed-kind="media_post" data-media-post-id="${esc(b.postId)}"></div>`;
+    if(b.t==="gallery_embed") return `<div class="chapter-media-embed" data-embed-kind="gallery" data-gallery-ids="${esc((b.galleryIds||[]).join(","))}"${b.label?` data-gallery-label="${esc(b.label)}"`:""}></div>`;
     if(b.t==="img") return `<figure data-fig="${b.fig}" style="cursor:pointer">${D.FIG[b.fig]||""}<figcaption>${b.cap||""}</figcaption></figure>`;
     if(b.t==="p"){
       const pc = paraComments(chId,i);

@@ -83,7 +83,7 @@ Run 2 preserves the repo's strict **zero-build plain browser JS/CSS** constraint
 - `js/studio/studio-state.js` *(new)* — Central `StudioState`, `SiteStorage.author` key helpers, `saveOutcomeUncertain` sticky lock, single-flight flags, revision counters.
 - `js/studio/studio-db.js` *(new)* — Unified Supabase client wrapper (`AuthorSession.fetch`), `runWriterMutation` (30s abort), `withWriterDeadline` (20s/8s/120s), shared Story/Tier/Chapter/Context/Supporter/Gallery/Settings queries & RPCs.
 - `js/studio/studio-router.js` *(new)* — Hash router for the locked 2-section routes (`#/writer/chapters`, `#/writer/editor`, `#/writer/context`, `#/writer/media`, `#/media`, `#/writer/ai`, `#/writer/summaries`, `#/admin/readers`, `#/admin/access`, `#/admin/stories`, `#/admin/gallery`, `#/admin/community`, `#/admin/settings`) + `App.flushPendingEdits()` navigation guard.
-- `js/studio/writer-editor.js` *(new)* — Quill 1.3.6 blots (`SystemMessageBlot`, `SoftBreakBlot`, `SceneBreakBlot`), caret bracket-source editing, `mergeAdjacentSystemMessageBlocks()`, paste handler, `chapter-images` upload (zero base64), MD/Rich/Plain export + Censorship dictionary.
+- `js/studio/writer-editor.js` *(new)* — Quill 1.3.6 blots (`SystemMessageBlot`, `SoftBreakBlot`, `SceneBreakBlot`, `MediaPostEmbedBlot`), toolbar `Media Post ▾` picker (`/media` slash command + `Start`/`Cursor`/`End` insertion), caret bracket-source editing, `mergeAdjacentSystemMessageBlocks()`, paste handler, `chapter-images` upload (zero base64), MD/Rich/Plain export + Censorship dictionary (stripping `.chapter-media-embed` from text/MD/Context exports).
 - `js/studio/writer-workbench.js` *(new)* — `Notes` (`scratchpads`) & `Settings` chapter inspectors, `Context` 2-pane engine + `save_writer_context_preset` RPC, `AI Chat` Deep Chat + OpenRouter SSE, `Summaries` Gemma 4 SSE/JSON.
 - `js/studio/media-model.js` *(retained)* & `js/studio/media.js` *(updated to mount inside `#/writer/media` & `#/media`)*.
 - `js/studio/views/chapters.js` *(new)* — `Chapters` table, `.studio-bulk` pill, `Access & publishing` inspector.
@@ -113,7 +113,10 @@ Run 2 preserves the repo's strict **zero-build plain browser JS/CSS** constraint
 | **Phase 2: Parallel Views** | `media-gallery-builder` | `share` | `js/studio/media.js`, `js/studio/views/gallery.js` |
 | **Phase 2: Parallel Views** | `admin-ops-builder` | `share` | `js/studio/views/readers.js`, `js/studio/views/access.js`, `js/studio/views/stories.js`, `js/studio/views/community.js`, `js/studio/views/settings.js` |
 | **Phase 3: Integration & QA** | `studio-integrator` | `share` | `studio.html`, `js/studio/shell.js`, `docs/CODEBASE_OVERVIEW.md`, `docs/ADMIN_FUNCTION_INDEX.md`, `CHANGELOG.md` |
-| **Phase 3 Gate** | `qa-verifier` | `inherit` | Runs all Node & Playwright test suites, reports pass/fail |
+- **Phase 3 Gate:**
+  - `qa-verifier` (`inherit`) — Runs all Node & Playwright test suites.
+- **Reader Inline Embed Integration (Run 2 bounded extension):**
+  - `reader-media-embed` (`share`) — `js/subscription/backend.js` (`textToBlocks` `media_post` parsing + `scheduleMediaFeedRefresh` on `read`), `js/subscription/views/story-reader.js` (`renderBlocks` Author-Note Media Window), `js/subscription/views/media-stream.js` (shared tile/like/comment drawer hooks), `styles/media-posts.css` (theme-aware `.chapter-media-embed` styling), plus optional owner-reviewed SQL migration `get_media_posts_by_ids(p_ids uuid[])`.
 
 ### 3.4 Automated Node + Playwright Test Plan
 - **Preserved Contract Suites (must pass 100%):**
@@ -125,5 +128,6 @@ Run 2 preserves the repo's strict **zero-build plain browser JS/CSS** constraint
   - `node --test tests/admin-patreon-recheck.test.js`
   - `node --test tests/author-session.test.js tests/site-storage.test.js`
 - **New Run 2 Suites (created by `qa-verifier` / `studio-integrator`):**
-  - `tests/studio-parity-and-safety.test.js` — verifies `studio.html` `<script>` load order, `runWriterMutation` 30s `writer_save_uncertain` lock, `is_published` no-autosave guard, `save_writer_context_preset` & `save_studio_media_post` RPC wiring, and zero `prompt()`/`confirm()` calls.
+  - `tests/studio-parity-and-safety.test.js` — verifies `studio.html` `<script>` load order, `runWriterMutation` 30s `writer_save_uncertain` lock, `is_published` no-autosave guard, `save_writer_context_preset` & `save_studio_media_post` RPC wiring, `.chapter-media-embed` stripping on MD/Plain/Context export, and zero `prompt()`/`confirm()` calls.
+  - `tests/reader-media-embed.test.js` — verifies `textToBlocks()` `div.chapter-media-embed[data-media-post-id]` parsing, fail-closed gating when a post is unpublished/locked, and `scheduleMediaFeedRefresh()` coverage on `read` routes.
   - `tests/studio-layout-browser.py` — Playwright check at `1440x900` and `390x844` across all 12 `Writer | Admin` routes verifying `0` console/page errors, `0` horizontal overflow (`scrollWidth === innerWidth`), Focus Mode, Context preset popover, and Reader Dossier slide-over.

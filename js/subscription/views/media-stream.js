@@ -105,7 +105,14 @@
           isNew,
           isNsfw: !!row.is_nsfw,
           hasVideo: items.some(x => x.type === "video"),
-          tierLabel: rawItems.some(x => x.studio_private) ? (rawItems.every(x => x.audience === "public") ? "Public" : "Mixed access") : row.required_tier_name || (row.is_nsfw ? "Resident Licker+" : "Free Access"),
+          tierLabel: (() => {
+            if (!rawItems.some(x => x.studio_private)) return row.required_tier_name || (row.is_nsfw ? "Resident Licker+" : "Free Access");
+            if (rawItems.every(x => x.audience === "public")) return "Public";
+            const paidNames = [...new Set(rawItems.filter(x => x.audience === "paid" && x.required_tier_name).map(x => x.required_tier_name))];
+            if (paidNames.length === 1 && !rawItems.some(x => x.audience === "public" || x.audience === "registered")) return paidNames[0];
+            if (paidNames.length > 1) return "Mixed tiers";
+            return "Mixed access";
+          })(),
           tierFree: !row.required_tier_id && !items.some(x => x.locked),
           freeToGuests: rawItems.some(x => x.studio_private) ? rawItems.every(x => x.audience === "public") : !row.is_nsfw,
           cardLayout: window.MediaLayout.compactMosaic(items.length, idx).className,
@@ -334,13 +341,23 @@
 
   function renderTileInner(post, item, i) {
     if (item.locked) {
+      const signedIn = typeof authState !== "undefined" && authState?.user && !authState.user.is_anonymous;
+      const isKeyTier = String(item.requiredTierName || "").toLowerCase().includes("mature access pass");
+      const ctaAttr = item.audience === "registered"
+        ? `data-sheet="persona"`
+        : (isKeyTier
+            ? (signedIn ? `data-sheet="redeem"` : `data-sheet="persona"`)
+            : (signedIn ? `data-nav="/access"` : `data-sheet="persona"`));
+      const ctaText = item.audience === "registered"
+        ? "Sign in"
+        : (isKeyTier ? "Redeem access key" : ("Unlock " + esc(item.requiredTierName || "Access")));
       if (item.accessMode === "hard_lock" || !item.blurThumb) {
         return `
           <div class="mp-tile-hard-lock">
             <div class="mp-lock-icon">🔒</div>
             <strong>Locked ${item.type === "video" ? "Video" : "Artwork"}</strong>
             <span>Available for ${esc(item.requiredTierName || "Subscribers")}</span>
-            <button type="button" class="btn sm primary" data-sheet="persona">Unlock Access</button>
+            <button type="button" class="btn sm primary" ${ctaAttr}>${ctaText}</button>
           </div>`;
       }
       // blur_teaser: server only sends pre-baked blurThumb, never media_url!
@@ -349,7 +366,7 @@
         ${item.blurThumb ? `<img class="mp-tile-media mp-teaser-img" src="${esc(item.blurThumb)}" alt="Locked teaser" loading="lazy">` : ""}
         <div class="mp-teaser-overlay">
           <div class="mp-lock-icon">🔒</div>
-          <button type="button" class="btn sm primary" data-sheet="persona">${item.audience === "registered" ? "Sign in" : "Unlock " + esc(item.requiredTierName || "Access")}</button>
+          <button type="button" class="btn sm primary" ${ctaAttr}>${ctaText}</button>
         </div>`;
     }
 

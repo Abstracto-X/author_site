@@ -141,6 +141,13 @@ async function redeemKey(code){
       if (typeof refreshBackendChapterAccess === "function") {
         await refreshBackendChapterAccess().catch(err => console.warn("Chapter access refresh after key redeem skipped", err));
       }
+      if (typeof window !== "undefined" && window.ChapterMediaEmbed && typeof window.ChapterMediaEmbed.clearCache === "function") {
+        window.ChapterMediaEmbed.clearCache();
+      }
+      if (typeof loadMediaPostsFeed === "function" && typeof setMediaFeedRows === "function") {
+        const mediaRows = await loadMediaPostsFeed(null, 40, 0).catch(() => null);
+        if (Array.isArray(mediaRows)) setMediaFeedRows(mediaRows);
+      }
       closeSheet();
       toast("Access code redeemed", "Your reading access has been updated.", {icon:"key", ms:5500});
       const returnChapterId = store.pendingReturn || (route.name === "read" ? route.params?.id : "");
@@ -226,6 +233,7 @@ function renderReaderOnly(){ if(route.name!=="read"||!currentChapter) return;
   if(newStage&&stage) stage.innerHTML=newStage.innerHTML;
   const prog=document.getElementById("rprog"); if(prog) prog.style.display=store.settings.showProgress?"":"none";
   updateReaderBar();
+  if (window.ChapterMediaEmbed && typeof window.ChapterMediaEmbed.mountAll === "function") window.ChapterMediaEmbed.mountAll();
 }
 function applyReaderPreferences(){
   const reader=document.getElementById("reader");
@@ -277,7 +285,7 @@ function afterRender(){
   if (typeof setupHomeArchive === "function") setupHomeArchive();
   if (route.name === "media" && typeof setupMediaStream === "function") setupMediaStream();
   if (typeof scheduleMediaFeedRefresh === "function") scheduleMediaFeedRefresh();
-  if (isReader){ setupReader(); }
+  if (isReader){ setupReader(); if (window.ChapterMediaEmbed && typeof window.ChapterMediaEmbed.mountAll === "function") window.ChapterMediaEmbed.mountAll(); }
   if (window.ReaderGuides && typeof window.ReaderGuides.afterRender === "function") window.ReaderGuides.afterRender();
   maybeShowWhatsNew();
 }

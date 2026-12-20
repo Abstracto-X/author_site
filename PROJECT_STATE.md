@@ -1,5 +1,88 @@
 # Project State
 
+## 2026-12-20 22:53 Asia/Kolkata — Media Studio Minimum/Per-Item Tier Gating & Access Key Reader Fixes
+
+Status: NEEDS REVIEW (unit tests and Chrome Playwright verification passed; live signed-in Supabase QA pending)
+
+Area:
+- studio | reader | tests | docs
+
+Files touched:
+- `js/studio/{media-model,media,ui-polish}.js`, `styles/studio.css`, `studio.html`
+- `js/subscription/views/{chapter-media-embed,media-stream}.js`, `index.html`
+- `tests/media-first-studio.test.js`
+- `docs/{STUDIO_FUNCTION_INDEX,SUBSCRIPTION_FUNCTION_INDEX}.md`, `CHANGELOG.md`, `PROJECT_STATE.md`
+
+Summary:
+- Implemented minimum default gating tier (`#post-tier`, including `Mature Access Pass (Access Key · Rank 5)`), optional higher per-item overrides (`#bulk-tier`, `#pop-tier`, `#ctx-tier-list`, `.is-tier-override` `↑` badge), floor-clamping on base tier changes, `Access Key` preview mode, and per-item `required_tier_id` persistence in `save_studio_media_post`.
+- Fixed live reader `chapter-media-embed.js` so unlocked NSFW items always allow `Show NSFW` reveal for rank-5 Access Key holders, and updated locked CTAs/routing across `chapter-media-embed.js` and `media-stream.js` (`Redeem access key` vs `Unlock <Tier>`).
+- Confirmed no SQL migration is needed (existing Supabase schema/RLS/RPCs already support `webnovel-pass` rank `5` and distinct per-item `required_tier_id`).
+
+Remaining work:
+- **Manual signed-in QA:** Test saving a mixed-tier post (`webnovel-pass` default + higher `resident-licker`/`resident-tyrant`/`resident-nemesis` override items) via live `save_studio_media_post` in `studio.html`, and verify a rank-5 `webnovel-pass` reader account can reveal unlocked mature items while seeing locked higher-tier items with `Unlock <Tier>`.
+
+Verification needed:
+- Live signed-in `studio.html` save/reload round-trip confirming `media_post_items.required_tier_id` preserves mixed tiers in Supabase.
+- Live `index.html` check with a `webnovel-pass` test account across both inline chapter embeds and the Media Stream (`/media`).
+
+## 2026-12-20 18:56 Asia/Kolkata — Live Reader Inline Embeds & Studio Visual Slash Pickers Complete (Optional SQL Migration Staged)
+
+Status: NEEDS REVIEW (frontend live-wired and Chrome-verified; optional `get_media_posts_by_ids` SQL migration staged for owner manual run)
+
+Area:
+- reader | studio | writer | database | docs
+
+Files touched:
+- `index.html`, `styles/chapter-media-embed.css`, `js/subscription/views/chapter-media-embed.js`, `js/subscription/{backend,events,router}.js`, `js/subscription/views/story-reader.js`
+- `studio.html`, `styles/studio-writer.css`, `js/studio/{studio-db,writer-editor}.js`, `js/studio/views/editor.js`
+- `supabase/migrations/20261220190000_get_media_posts_by_ids.sql` (owner review only; NOT applied)
+- `tests/{reader-media-embed,studio-parity-and-safety}.test.js`
+- `docs/{CODEBASE_OVERVIEW,SUBSCRIPTION_FUNCTION_INDEX,STUDIO_FUNCTION_INDEX,DATABASE_CONTEXT}.md`, `CHANGELOG.md`, `PROJECT_STATE.md`
+
+Summary:
+- Promoted the approved Variable-Width Cinematic Carousel + 10-slice Botanical Copperplate Author's Note into the live reader (`index.html`) supporting both `media_post` and `gallery` inline embeds with zero legacy file edits.
+- Upgraded `studio.html` Writer Editor with enhanced inline `/` slash commands (`/media`, `/gallery`, `/scene`, `/image`, `/clean`), dual-kind inline thumbnail embed chips with expandable `Preview ▾` multi-image strips + quick-view zoom, and fixed visual thumbnail picker modals (`embed-modal-xl`, explicit thumb heights & `grid-auto-rows: max-content` fixing 63-item collapse, Media Post modal preview shelf showing all signed item thumbnails + caption).
+- Staged optional additive RPC `supabase/migrations/20261220190000_get_media_posts_by_ids.sql` so embedded Media Posts older than the latest 40 feed posts resolve cleanly on the reader.
+
+Remaining work:
+- **Owner decision / action (optional):** Review and manually apply `supabase/migrations/20261220190000_get_media_posts_by_ids.sql` in Supabase SQL Editor if you want older embedded Media Posts (outside the latest 40 feed items) to render inline. Frontend gracefully falls back to `D.MEDIA_POSTS` until applied.
+- **Manual signed-in QA:** Test embedding a live Media Post and multi-selected Gallery carousel inside a draft chapter in `studio.html`, save, preview in `index.html` across `Dark`, `Light`, `Parchment`, and verify like/comment/upvote/video playback + mobile swipe.
+
+Verification needed:
+- Live signed-in `studio.html` write/save/re-open round-trip for both `data-media-post-id` and `data-gallery-ids` chips (especially signed `studio-media` preview thumbnails in the Media Post picker modal).
+- Live `index.html` signed-in reader interactions: `toggle_media_post_like`, `post_media_post_comment`, `submitGalleryVote`, and `Refresh` of 10-minute signed URLs during video playback.
+
+## 2026-12-20 15:56 Asia/Kolkata — Unified Author Studio (`studio.html`) Integrated (Needs Live-Supabase Manual QA) + Track 0 Reader Embed Prototype Awaiting Review
+
+Status: NEEDS REVIEW
+
+Area:
+- studio | writer | admin | media | reader-prototype | docs
+
+Files touched:
+- `studio.html`, `js/studio/{shell,studio-boot,studio-db,icons,studio-ui,studio-state,studio-router,media,writer-editor,writer-workbench}.js`, `js/studio/views/{chapters,editor,context,ai,summaries,readers,access,stories,gallery,community,settings}.js`, `styles/{studio,studio-writer,studio-admin}.css`
+- `tests/media-first-studio.test.js`
+- `docs/studio-rebuild-research/reader-embed-prototype/{index.html,embed-reader.css,embed-reader.js}`
+- `docs/{CODEBASE_OVERVIEW,STUDIO_FUNCTION_INDEX}.md`, `CHANGELOG.md`, `PROJECT_STATE.md`
+
+Summary:
+- Run 2 unified Author Studio integration is complete in `studio.html` with all 12 Writer/Media/Admin routes wired, built-in Obsidian email/password login gate, `AuthorSession` lifetime guards, `SiteStorage.bindAuthor(user.id)`, sticky uncertain-write lock, fixed `writer_context_preset_items` ordering (`position` in `js/studio/studio-db.js:322`), and `tests/media-first-studio.test.js` passing `7/7`.
+- Legacy `admin.html`, `writer.html`, `index.html`, and `styles.css` were left completely untouched as safe fallback surfaces.
+- Track 0 interactive front-end Chapter Reader Media Post Author-Note Widget prototype is ready for owner review in `docs/studio-rebuild-research/reader-embed-prototype/`.
+
+Remaining work:
+- **Owner review of Track 0 prototype** (`docs/studio-rebuild-research/reader-embed-prototype/index.html`) and approval before wiring Phase 4 reader embed support into `index.html`, `styles.css`, and `js/subscription/views/story-reader.js`.
+- **Manual live-Supabase QA on `studio.html`** (no live DB mutations were run during build).
+- **Optional cleanup (after live QA passes):** Decide whether to retire or redirect `admin.html` / `writer.html` once `studio.html` is signed off.
+
+Verification needed (manual live-Supabase checklist):
+- Built-in Obsidian login gate: wrong password error, non-admin account rejection, valid admin sign-in, and session expiry lockdown hiding all workspace views.
+- Writer flow: story switching, `Chapters` tier popover (`webnovel-pass` excluded), NSFW toggle, bulk `Copy access list` (Patreon HTML+MD), `+ New chapter`, Draft 1.5s autosave vs. Published explicit `Save live changes`, Quill system-box rendering toggle & Censorship modal, `Media Post ▾` embed chip (UUID-only storage + export strip).
+- Context / AI / Summaries: load presets (`position` order), atomic `save_writer_context_preset`, `writer-openrouter-chat` SSE + Stop, `writer-generate-summary` + `draft -> accepted -> archived`.
+- Media Studio: `#/media` deep link, draft upload/edit/blur teaser, publish/unpublish via `save_studio_media_post`, 10-min signed URL renewal.
+- Admin flow: `Readers` search (UUID/username/display_name), `480px` Dossier slide-over, non-Patreon grant/revoke, Patreon write-fence badge + read-only `Look up Patreon tier`, `Access & Rolling` policy matrix + 2-word key generation, `Stories` WebP upload + cascade counts, `Gallery | Characters | Wallpapers` CRUD + WebP drop upload, `Community` comment moderation, `Settings` reader behavior & Test Account override.
+- Responsive check at `1440px` desktop and `390px` mobile (rail bottom tab bar, mobile `Writer | Admin` mode switcher, no horizontal overflow).
+
 ## 2026-12-20 00:55 Asia/Kolkata — Patreon Entitlement Incident & Phase 4 Production Cutover COMPLETE (CLOSED)
 
 Status: DONE (Full Phase 4 automated server-side Patreon reconciler, database write fence, Vault creator credential management, independent Resend Gmail watchdog, atomic OAuth linking, historical cleanup cohort, and 5-minute Cloudflare Cron Worker `evil-archive-patreon-reconciler` are LIVE and verified across 8 consecutive healthy scheduled production ticks on `cqgrulawpwkrdvxagzez`)

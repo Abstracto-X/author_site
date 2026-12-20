@@ -212,6 +212,9 @@
     } else if (action === 'audience') {
       const sel = document.getElementById('bulk-audience');
       if (sel) { sel.value = btn.dataset.val; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+    } else if (action === 'tier') {
+      const sel = document.getElementById('bulk-tier');
+      if (sel) { sel.value = btn.dataset.val; sel.dispatchEvent(new Event('change', { bubbles: true })); }
     } else if (action === 'remove') {
       document.getElementById('remove-media')?.click();
     }

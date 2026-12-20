@@ -64,6 +64,7 @@ function switchReaderAccount(userId){
   const guestAppearance = sourceIdentity && !readerStoreAccount && next ? Object.fromEntries(visualKeys.map(key => [key, store.settings[key]])) : null;
   readerStoreAccount = next;
   if (typeof D !== "undefined") D.MEDIA_POSTS = [];
+  if (typeof window !== "undefined" && window.ChapterMediaEmbed && typeof window.ChapterMediaEmbed.clearCache === "function") window.ChapterMediaEmbed.clearCache();
   if (typeof window !== "undefined" && typeof window.resetMediaStreamData === "function") window.resetMediaStreamData(true);
   const hasAccountRecord = !!LS.getItem(readerStoreKey());
   loadStore();

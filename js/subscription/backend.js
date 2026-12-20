@@ -122,13 +122,48 @@ function mergeConsecutiveSystemBlocks(blocks){
 function textToBlocks(value){
   const raw = String(value || "").trim();
   if (!raw) return [];
+  const EMBED_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const withoutImports = raw.replace(/<!--([\s\S]*?)-->/g, "");
   if (/<\/?(p|div|br|hr|h[1-6]|li|blockquote|a|img)\b/i.test(withoutImports)) {
     const container = document.createElement("div");
     container.innerHTML = withoutImports;
     container.querySelectorAll("script,style,iframe,object,embed,link,meta").forEach(node => node.remove());
     container.querySelectorAll(".sys-soft-break").forEach(node => node.replaceWith(document.createElement("br")));
+    // Preserve validated inline chapter media embeds before generic attribute stripping
+    const preservedEmbeds = new Map();
+    let embedSeq = 0;
+    container.querySelectorAll("div.chapter-media-embed").forEach(node => {
+      const postId = String(node.getAttribute("data-media-post-id") || "").trim();
+      const rawGallery = String(node.getAttribute("data-gallery-ids") || "").trim();
+      if (EMBED_UUID_RE.test(postId)) {
+        const key = String(++embedSeq);
+        preservedEmbeds.set(key, { t: "media_post", postId });
+        node.innerHTML = "";
+        [...node.attributes].forEach(attr => node.removeAttribute(attr.name));
+        node.setAttribute("data-cme-token", key);
+      } else if (rawGallery) {
+        const seen = new Set();
+        const galleryIds = rawGallery.split(",").map(s => s.trim()).filter(id => {
+          if (!EMBED_UUID_RE.test(id) || seen.has(id.toLowerCase())) return false;
+          seen.add(id.toLowerCase());
+          return true;
+        }).slice(0, 24);
+        if (!galleryIds.length) {
+          node.remove();
+          return;
+        }
+        const label = String(node.getAttribute("data-gallery-label") || "").replace(/\s+/g, " ").trim().slice(0, 80);
+        const key = String(++embedSeq);
+        preservedEmbeds.set(key, { t: "gallery_embed", galleryIds, label });
+        node.innerHTML = "";
+        [...node.attributes].forEach(attr => node.removeAttribute(attr.name));
+        node.setAttribute("data-cme-token", key);
+      } else {
+        node.remove();
+      }
+    });
     container.querySelectorAll("*").forEach(node => {
+      if (node.tagName === "DIV" && node.hasAttribute("data-cme-token")) return;
       if (!["P","DIV","BR","STRONG","B","EM","I","BLOCKQUOTE","H2","H3","H4","HR","UL","OL","LI","A","IMG","SPAN","U","S","SUB","SUP","PRE","CODE"].includes(node.tagName)) {
         const frag = document.createDocumentFragment();
         while (node.firstChild) frag.appendChild(node.firstChild);
@@ -147,6 +182,9 @@ function textToBlocks(value){
     });
     const nodes = Array.from(container.children);
     const rawBlocks = nodes.map(node => {
+      if (node.tagName === "DIV" && node.hasAttribute("data-cme-token")) {
+        return preservedEmbeds.get(node.getAttribute("data-cme-token")) || null;
+      }
       if (node.tagName === "HR") return { t:"scene" };
       if (["P","DIV"].includes(node.tagName) && /^-{2,3}$/.test((node.textContent || "").replace(/\u00a0/g, " ").trim())) return { t:"scene" };
       if (node.dataset.systemMessage === "true") {
@@ -159,7 +197,7 @@ function textToBlocks(value){
       if (node.tagName === "BLOCKQUOTE") return { t:"html", tag:"blockquote", v:node.innerHTML };
       if (["P","DIV"].includes(node.tagName)) return { t:"p", v:node.innerHTML || esc(node.textContent || "") };
       return { t:"p", v:node.outerHTML };
-    }).filter(b => b.t === "scene" || String(b.v || "").trim());
+    }).filter(b => b && (b.t === "scene" || b.t === "media_post" || b.t === "gallery_embed" || String(b.v || "").trim()));
     const blocks = mergeConsecutiveSystemBlocks(rawBlocks);
     if (blocks.length) return blocks;
     const text = (container.textContent || "").trim();
@@ -927,6 +965,7 @@ async function loadCharacterGalleryImages(charId) {
 let mediaLinksUntil = 0;
 let mediaLinkHardRefreshAt = 0;
 let mediaLinkRefreshTimer = 0;
+let mediaFeedFallbackPromise = null;
 function setMediaFeedRows(rows) {
   D.MEDIA_POSTS = rows;
   const managed = rows.some(post => post.items?.some(item => item.studio_private));
@@ -934,13 +973,24 @@ function setMediaFeedRows(rows) {
     ? Date.now() + ((window.MediaStorage.lifetimeSeconds - 90) * 1000)
     : 0;
   mediaLinkHardRefreshAt = mediaLinksUntil ? mediaLinksUntil + 60000 : 0;
+  if (typeof route !== "undefined" && route.name === "read" && typeof document !== "undefined" && window.ChapterMediaEmbed && typeof window.ChapterMediaEmbed.mountAll === "function") {
+    const prose = document.getElementById("prose");
+    if (prose && prose.querySelector('.chapter-media-embed[data-state="omitted"], .chapter-media-embed:not(:has(.cme-carousel))')) {
+      window.setTimeout(() => {
+        if (typeof route !== "undefined" && route.name === "read" && window.ChapterMediaEmbed && typeof window.ChapterMediaEmbed.mountAll === "function") {
+          window.ChapterMediaEmbed.mountAll();
+        }
+      }, 0);
+    }
+  }
 }
 function scheduleMediaFeedRefresh() {
   clearTimeout(mediaLinkRefreshTimer);
-  if (!mediaLinksUntil || !D.MEDIA_POSTS?.length || !["home","media"].includes(route.name)) return;
+  if (!mediaLinksUntil || !D.MEDIA_POSTS?.length || !["home","media","read"].includes(route.name)) return;
   const delay = Math.max(500, mediaLinksUntil - Date.now());
   mediaLinkRefreshTimer = setTimeout(async () => {
-    if (document.visibilityState === "hidden" || (Date.now() < mediaLinkHardRefreshAt && [...document.querySelectorAll(".mp-tile-media, #mp-fs-stage video")].some(el => el.tagName === "VIDEO" && !el.paused))) {
+    const activeVideos = [...document.querySelectorAll(".mp-tile-media, #mp-fs-stage video, .cme-real-video")];
+    if (document.visibilityState === "hidden" || (Date.now() < mediaLinkHardRefreshAt && activeVideos.some(el => el.tagName === "VIDEO" && !el.paused))) {
       mediaLinksUntil = Date.now() + 15000;
       scheduleMediaFeedRefresh();
       return;
@@ -952,8 +1002,61 @@ function scheduleMediaFeedRefresh() {
     if (store !== activeStore || (authState.user?.id || null) !== userId || D.MEDIA_POSTS !== previousRows) return;
     setMediaFeedRows(rows);
     if (typeof window.resetMediaStreamData === "function") window.resetMediaStreamData(false);
-    if (["home","media"].includes(route.name)) render({preserveScroll:true,noTransition:true});
+    if (route.name === "read") {
+      if (window.ChapterMediaEmbed && typeof window.ChapterMediaEmbed.refreshSignedUrls === "function") {
+        window.ChapterMediaEmbed.refreshSignedUrls();
+      }
+      scheduleMediaFeedRefresh();
+    } else if (["home","media"].includes(route.name)) {
+      render({preserveScroll:true,noTransition:true});
+    }
   }, delay);
+}
+async function loadMediaPostsByIdsBackend(ids){
+  const client = getSupabase();
+  if (!client || !Array.isArray(ids) || !ids.length) return [];
+  const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const cleanIds = [...new Set(ids.map(s => String(s || "").trim()).filter(s => uuidRe.test(s)))].slice(0, 20);
+  if (!cleanIds.length) return [];
+  const wanted = new Set(cleanIds.map(id => id.toLowerCase()));
+  const fallbackToFeed = async () => {
+    if (!mediaFeedFallbackPromise) {
+      mediaFeedFallbackPromise = loadMediaPostsFeed(null, 40, 0)
+        .then(feed => (Array.isArray(feed) ? feed : []))
+        .catch(() => [])
+        .finally(() => { mediaFeedFallbackPromise = null; });
+    }
+    const feed = await mediaFeedFallbackPromise;
+    if (feed.length) setMediaFeedRows(feed);
+    return feed.filter(row => row && wanted.has(String(row.id || "").toLowerCase()));
+  };
+  try {
+    const { data, error } = await client.rpc("get_media_posts_by_ids", { p_ids: cleanIds });
+    if (error) {
+      // Gracefully fall back to the feed RPC when the optional migration is missing or fails
+      return await fallbackToFeed();
+    }
+    if (!Array.isArray(data) || !data.length) {
+      return await fallbackToFeed();
+    }
+    const signed = window.MediaStorage ? await window.MediaStorage.signFeed(client, data) : data;
+    if (Array.isArray(D.MEDIA_POSTS)) {
+      const existing = new Map(D.MEDIA_POSTS.map((p, i) => [p.id, i]));
+      signed.forEach(row => {
+        if (existing.has(row.id)) D.MEDIA_POSTS[existing.get(row.id)] = row;
+      });
+    }
+    const resolvedIds = new Set(signed.map(row => String(row?.id || "").toLowerCase()));
+    if (cleanIds.some(id => !resolvedIds.has(id.toLowerCase()))) {
+      const fromFeed = await fallbackToFeed();
+      fromFeed.forEach(row => {
+        if (!resolvedIds.has(String(row?.id || "").toLowerCase())) signed.push(row);
+      });
+    }
+    return signed;
+  } catch (_) {
+    return await fallbackToFeed();
+  }
 }
 async function loadMediaPostsFeed(storyId = null, limit = 40, offset = 0){
   const client = getSupabase();
