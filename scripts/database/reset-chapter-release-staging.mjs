@@ -56,12 +56,16 @@ function makeChapter(scenarioCode, opts) {
     isNsfw = false,
     tierSlug = null,
     isPublished = true,
+    releaseBehavior = 'standard',
+    displayNumber = undefined,
     createdOffsetMinutes = order * 10 + tieIdx,
   } = opts;
   const label = isNsfw ? 'Mature (18+) synthetic fixture prose.' : 'Regular synthetic fixture prose.';
   return {
     id: deterministicChapterId(scenarioCode, order, tieIdx),
     order,
+    displayNumber: displayNumber === undefined ? String(order) : displayNumber,
+    releaseBehavior,
     title,
     isNsfw,
     tierSlug,
@@ -409,6 +413,7 @@ function buildFixedExceptions() {
           title: '[NON CANON] Chapter 74: Fixed Nemesis Bonus Exception',
           isNsfw: true,
           tierSlug: 'resident-nemesis',
+          releaseBehavior: 'fixed_audience',
         }),
       );
       continue;
@@ -730,7 +735,10 @@ function parseArgs(argv) {
   return args;
 }
 
-function buildResetSql(scenarioName, spec, tiersBySlug, usersByKey) {
+function buildResetSql(scenarioName, spec, tiersBySlug, usersByKey, schemaCaps = {}) {
+  const isPostPhase1 = Boolean(schemaCaps.hasReadingPosition && schemaCaps.hasReleaseBehavior && schemaCaps.hasDisplayNumber);
+  const isPostPhase2 = Boolean(schemaCaps.hasReleaseBatches && schemaCaps.hasReleaseSchedules && schemaCaps.hasDiscordAnnouncements);
+
   const tierId = (slug) => {
     if (!slug) return null;
     const t = tiersBySlug.get(slug);
@@ -743,12 +751,34 @@ function buildResetSql(scenarioName, spec, tiersBySlug, usersByKey) {
     return u;
   };
 
+  // Normalize chapters for post-Phase-1 single-source required_tier_id (zero mature_code_max_chapter cutoff)
+  const normalizedChapters = spec.chapters.map((rawCh, idx) => {
+    const ch = { ...rawCh, readingPosition: idx + 1 };
+    if (isPostPhase1) {
+      if (spec.matureCodeMaxChapter > 0 && ch.isPublished && ch.isNsfw && ch.order <= spec.matureCodeMaxChapter) {
+        if (scenarioName === 'current-prod-baseline' && ch.order === 74) {
+          ch.releaseBehavior = 'fixed_audience';
+          ch.tierSlug = 'webnovel-pass';
+        } else if (scenarioName === 'fixed-exceptions' && ch.order === 74) {
+          ch.releaseBehavior = 'fixed_audience';
+          // Preserve Nemesis-exclusive bonus in fixed-exceptions scenario
+        } else {
+          ch.tierSlug = 'webnovel-pass';
+        }
+      }
+      if (ch.isNsfw && !ch.tierSlug) {
+        ch.tierSlug = 'webnovel-pass';
+      }
+    }
+    return ch;
+  });
+
   const baseEpoch = Date.parse('2026-01-01T00:00:00.000Z');
-  const chapterValues = spec.chapters
+  const chapterValues = normalizedChapters
     .map((ch) => {
       const createdAt = new Date(baseEpoch + ch.createdOffsetMinutes * 60_000).toISOString();
       const reqTier = tierId(ch.tierSlug);
-      return `(
+      const baseCols = `(
         ${sqlLiteral(ch.id)}::uuid,
         '${PRIMARY_STORY_ID}'::uuid,
         ${sqlLiteral(ch.title)},
@@ -763,7 +793,12 @@ function buildResetSql(scenarioName, spec, tiersBySlug, usersByKey) {
         ${sqlLiteral(ch.previewText)},
         ${ch.isNsfw ? 'TRUE' : 'FALSE'},
         NULL,
-        0
+        0`;
+      if (!isPostPhase1) return `${baseCols}\n      )`;
+      return `${baseCols},
+        ${ch.readingPosition},
+        ${sqlLiteral(ch.displayNumber)},
+        ${sqlLiteral(ch.releaseBehavior || 'standard')}
       )`;
     })
     .join(',\n      ');
@@ -773,6 +808,10 @@ function buildResetSql(scenarioName, spec, tiersBySlug, usersByKey) {
       tier_id: tierId(w.tierSlug),
       count: w.count,
     })),
+    grace_seconds: 180,
+    announcements_paused: false,
+    discord_role_id: null,
+    hide_mature_titles_in_discord: false,
   };
 
   const entitlementRows = [
@@ -803,7 +842,7 @@ function buildResetSql(scenarioName, spec, tiersBySlug, usersByKey) {
 
   let notificationSeedSql = '';
   if (spec.seedNotifications) {
-    const notifChIds = spec.chapters
+    const notifChIds = normalizedChapters
       .filter((ch) => (spec.notificationChapterOrders || []).includes(ch.order))
       .map((ch) => ({
         ch,
@@ -862,8 +901,142 @@ INSERT INTO public.reader_email_queue (
     notificationSeedSql = notifStmts.join('\n');
   }
 
+  let phase2FixtureSql = '';
+  if (isPostPhase2 && scenarioName === 'scheduled-conflicts') {
+    const ch107 = normalizedChapters.find((c) => c.order === 107);
+    const ch111 = normalizedChapters.find((c) => c.order === 111);
+    if (ch107 && ch111) {
+      phase2FixtureSql = `
+-- Seed sample Phase 3 schedules for scheduled-conflicts scenario
+INSERT INTO public.chapter_release_schedules (
+  id, story_id, chapter_id, schedule_kind, expected_from_published, expected_from_tier_id,
+  target_tier_id, advance_mode, release_at, show_reader_timer, announce_discord, status, created_by
+) VALUES (
+  '66666666-6666-4666-8666-000000000001'::uuid,
+  '${PRIMARY_STORY_ID}'::uuid,
+  ${sqlLiteral(ch107.id)}::uuid,
+  'tier_drop',
+  TRUE,
+  ${sqlLiteral(tierId('resident-evil'))}::uuid,
+  ${sqlLiteral(tierId('resident-nemesis'))}::uuid,
+  'all',
+  now() + interval '2 days',
+  TRUE,
+  TRUE,
+  'pending',
+  ${sqlLiteral(adminUid)}::uuid
+), (
+  '66666666-6666-4666-8666-000000000002'::uuid,
+  '${PRIMARY_STORY_ID}'::uuid,
+  ${sqlLiteral(ch111.id)}::uuid,
+  'publish_draft',
+  FALSE,
+  ${sqlLiteral(tierId('resident-evil'))}::uuid,
+  ${sqlLiteral(tierId('resident-evil'))}::uuid,
+  'none',
+  now() + interval '3 days',
+  FALSE,
+  TRUE,
+  'pending',
+  ${sqlLiteral(adminUid)}::uuid
+);`;
+    }
+  } else if (isPostPhase2 && scenarioName === 'unpublish-and-notifications') {
+    const ch108 = normalizedChapters.find((c) => c.order === 108);
+    if (ch108) {
+      phase2FixtureSql = `
+-- Seed sample Phase 2/4 batch + pending_grace Discord announcement for unpublish-and-notifications
+INSERT INTO public.chapter_release_batches (
+  id, story_id, batch_type, summary_label, patreon_status, created_by
+) VALUES (
+  '77777777-7777-4777-8777-000000000001'::uuid,
+  '${PRIMARY_STORY_ID}'::uuid,
+  'publish',
+  'Seeded sample release for Ch 108',
+  'not_posted',
+  ${sqlLiteral(adminUid)}::uuid
+);
+
+INSERT INTO public.chapter_release_batch_items (
+  batch_id, chapter_id, reading_position_snapshot, display_number_snapshot,
+  chapter_order_snapshot, chapter_title_snapshot, is_nsfw_snapshot, release_behavior_snapshot,
+  action, from_published, to_published, from_tier_id, to_tier_id, from_tier_rank, to_tier_rank,
+  from_is_nsfw, to_is_nsfw, from_release_behavior, to_release_behavior
+) VALUES (
+  '77777777-7777-4777-8777-000000000001'::uuid,
+  ${sqlLiteral(ch108.id)}::uuid,
+  ${ch108.readingPosition},
+  ${sqlLiteral(ch108.displayNumber)},
+  ${ch108.order},
+  ${sqlLiteral(ch108.title)},
+  ${ch108.isNsfw ? 'TRUE' : 'FALSE'},
+  'standard',
+  'published',
+  FALSE,
+  TRUE,
+  ${sqlLiteral(tierId('resident-evil'))}::uuid,
+  ${sqlLiteral(tierId('resident-evil'))}::uuid,
+  NULL,
+  40,
+  FALSE,
+  ${ch108.isNsfw ? 'TRUE' : 'FALSE'},
+  'standard',
+  'standard'
+);
+
+INSERT INTO public.discord_announcements (
+  id, story_id, release_batch_id, status, send_after, payload_snapshot
+) VALUES (
+  '88888888-8888-4888-8888-000000000001'::uuid,
+  '${PRIMARY_STORY_ID}'::uuid,
+  '77777777-7777-4777-8777-000000000001'::uuid,
+  'pending_grace',
+  now() + interval '10 minutes',
+  jsonb_build_object(
+    'batch_id', '77777777-7777-4777-8777-000000000001',
+    'story_id', '${PRIMARY_STORY_ID}',
+    'story_title', ${sqlLiteral(spec.storyTitle)},
+    'summary_label', 'Seeded sample release for Ch 108',
+    'reader_gains', jsonb_build_array(
+      jsonb_build_object(
+        'audience_slug', 'resident-evil',
+        'audience_name', 'Resident Evil',
+        'audience_rank', 40,
+        'chapter_count', 1,
+        'chapters', jsonb_build_array(jsonb_build_object('chapter_id', ${sqlLiteral(ch108.id)}, 'title', ${sqlLiteral(ch108.title)}, 'reading_position', ${ch108.readingPosition}, 'display_number', ${sqlLiteral(ch108.displayNumber)}))
+      )
+    )
+  )
+);`;
+    }
+  }
+
+  const effectiveMatureCutoff = isPostPhase1 ? 0 : spec.matureCodeMaxChapter;
+  const tierReactivationSql = isPostPhase1
+    ? `UPDATE public.reader_access_tiers
+SET is_active = TRUE, updated_at = now()
+WHERE slug IN ('webnovel-pass', 'resident-licker', 'resident-tyrant', 'resident-nemesis', 'resident-evil');
+UPDATE public.reader_access_tiers
+SET is_active = FALSE, updated_at = now()
+WHERE slug = 'member';`
+    : `UPDATE public.reader_access_tiers
+SET is_active = TRUE, updated_at = now()
+WHERE slug IN ('webnovel-pass', 'member', 'resident-licker', 'resident-tyrant', 'resident-nemesis', 'resident-evil');`;
+
+  const chapterInsertCols = isPostPhase1
+    ? `id, story_id, title, content, chapter_order, word_count, is_published,
+  created_at, updated_at, required_tier_id, public_release_at, preview_text,
+  is_nsfw, external_url, views, reading_position, display_number, release_behavior`
+    : `id, story_id, title, content, chapter_order, word_count, is_published,
+  created_at, updated_at, required_tier_id, public_release_at, preview_text,
+  is_nsfw, external_url, views`;
+
   return `
 BEGIN;
+
+SET LOCAL app.suppress_chapter_notifications = 'on';
+SET LOCAL app.allow_chapter_access_write = 'on';
+SET LOCAL app.explicit_display_number = 'on';
 
 -- Guard 2 (inside txn): assert staging_environment_marker exists for hrhoaodazzctmzuhsicp
 DO $$
@@ -912,9 +1085,12 @@ WHERE user_id IN (SELECT entity_id FROM public.staging_fixture_registry WHERE en
 DELETE FROM public.comments
 WHERE user_id IN (SELECT entity_id FROM public.staging_fixture_registry WHERE entity_type = 'user');
 
--- Future-proof cleanup if Phase 2-4 release tables are installed on staging
+-- Clean optional Phase 1-4 & story_systems fixture tables if installed
 DO $$
 BEGIN
+  IF to_regclass('public.reader_system_progress') IS NOT NULL THEN
+    EXECUTE 'DELETE FROM public.reader_system_progress WHERE user_id IN (SELECT entity_id FROM public.staging_fixture_registry WHERE entity_type = ''user'')';
+  END IF;
   IF to_regclass('public.discord_announcements') IS NOT NULL THEN
     EXECUTE 'DELETE FROM public.discord_announcements WHERE story_id IN (SELECT entity_id FROM public.staging_fixture_registry WHERE entity_type = ''story'')';
   END IF;
@@ -927,14 +1103,12 @@ BEGIN
 END;
 $$;
 
--- Cascades cleanly to fixture chapters, story_access_policies, chapter_feed_images, scratchpads, chapter_reactions, characters, story_wallpapers, media_posts
+-- Cascades cleanly to fixture chapters, story_access_policies, chapter_feed_images, scratchpads, chapter_reactions, characters, story_wallpapers, media_posts, story_systems
 DELETE FROM public.stories
 WHERE id IN (SELECT entity_id FROM public.staging_fixture_registry WHERE entity_type = 'story');
 
--- Restore baseline tier active flags for repeatable Phase 1 rehearsal
-UPDATE public.reader_access_tiers
-SET is_active = TRUE, updated_at = now()
-WHERE slug IN ('webnovel-pass', 'member', 'resident-licker', 'resident-tyrant', 'resident-nemesis', 'resident-evil');
+-- Maintain tier active flags (preserves member=false post-Phase-1)
+${tierReactivationSql}
 
 -- Seed fixture story
 INSERT INTO public.stories (
@@ -957,7 +1131,7 @@ INSERT INTO public.stories (
   TRUE,
   'lightsaber',
   'Staging Test World',
-  ${spec.matureCodeMaxChapter}
+  ${effectiveMatureCutoff}
 );
 
 INSERT INTO public.staging_fixture_registry (entity_type, entity_id, fixture_key, notes)
@@ -977,9 +1151,7 @@ VALUES (
 
 -- Seed deterministic scenario chapters
 INSERT INTO public.chapters (
-  id, story_id, title, content, chapter_order, word_count, is_published,
-  created_at, updated_at, required_tier_id, public_release_at, preview_text,
-  is_nsfw, external_url, views
+  ${chapterInsertCols}
 ) VALUES
       ${chapterValues};
 
@@ -989,7 +1161,7 @@ INSERT INTO public.user_entitlements (
 ) VALUES
       ${entitlementRows};
 
--- Seed synthetic access keys (1 revoked legacy member key for Phase 1 FK rehearsal + 1 active webnovel-pass demo key)
+-- Seed synthetic access keys (1 revoked legacy member key + 1 active webnovel-pass demo key)
 INSERT INTO public.access_keys (
   id, key_hash, key_prefix, tier_id, label, campaign, status, max_uses, uses_count, created_by, metadata
 ) VALUES (
@@ -1027,6 +1199,7 @@ ON CONFLICT (fixture_key) DO UPDATE
       updated_at = now();
 
 ${notificationSeedSql}
+${phase2FixtureSql}
 
 -- Re-enable live publish notification trigger before committing
 ALTER TABLE public.chapters ENABLE TRIGGER chapter_publish_notifications;
@@ -1063,7 +1236,7 @@ function main() {
   // Guard 1: hard-refuse prod & enforce exact staging ref
   assertStagingTarget(baseUrl, dbUrl);
 
-  // Guard 2 (pre-flight): read marker, tiers, and fixture registry
+  // Guard 2 (pre-flight): read marker, tiers, fixture registry, and installed schema capabilities
   const preflightRaw = runPsql(
     dbUrl,
     `
@@ -1071,7 +1244,15 @@ BEGIN TRANSACTION READ ONLY;
 SELECT jsonb_build_object(
   'marker', (SELECT project_ref FROM public.staging_environment_marker WHERE project_ref = '${ALLOWED_STAGING_REF}'),
   'tiers', (SELECT jsonb_agg(jsonb_build_object('id', id, 'slug', slug, 'tier_rank', tier_rank)) FROM public.reader_access_tiers),
-  'users', (SELECT jsonb_agg(jsonb_build_object('fixture_key', fixture_key, 'entity_id', entity_id)) FROM public.staging_fixture_registry WHERE entity_type = 'user')
+  'users', (SELECT jsonb_agg(jsonb_build_object('fixture_key', fixture_key, 'entity_id', entity_id)) FROM public.staging_fixture_registry WHERE entity_type = 'user'),
+  'schema_caps', jsonb_build_object(
+    'hasReadingPosition', EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='chapters' AND column_name='reading_position'),
+    'hasReleaseBehavior', EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='chapters' AND column_name='release_behavior'),
+    'hasDisplayNumber', EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='chapters' AND column_name='display_number'),
+    'hasReleaseBatches', to_regclass('public.chapter_release_batches') IS NOT NULL,
+    'hasReleaseSchedules', to_regclass('public.chapter_release_schedules') IS NOT NULL,
+    'hasDiscordAnnouncements', to_regclass('public.discord_announcements') IS NOT NULL
+  )
 )::text;
 COMMIT;
 `,
@@ -1085,7 +1266,7 @@ COMMIT;
   const usersByKey = new Map((preflight.users || []).map((u) => [u.fixture_key, u.entity_id]));
 
   const spec = scenarioEntry.build();
-  const resetSql = buildResetSql(args.scenario, spec, tiersBySlug, usersByKey);
+  const resetSql = buildResetSql(args.scenario, spec, tiersBySlug, usersByKey, preflight.schema_caps || {});
   runPsql(dbUrl, resetSql);
 
   const verifyRaw = runPsql(

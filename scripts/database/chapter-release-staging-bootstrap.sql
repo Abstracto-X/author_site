@@ -2419,6 +2419,229 @@ EXCEPTION
 END;
 $$;
 
+-- ---------------------------------------------------------------------------
+-- 7. Story Systems parity tables & pre-Phase-1 RPCs (mirrors prod 20260717080000)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.story_systems (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  story_id uuid NOT NULL UNIQUE REFERENCES public.stories(id) ON DELETE CASCADE,
+  name text NOT NULL DEFAULT 'System',
+  is_enabled boolean NOT NULL DEFAULT true,
+  appearance jsonb NOT NULL DEFAULT '{"default":{"preset":"circuit","accent":"#5ee7ff","font":"tech"},"pages":{}}'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT story_systems_appearance_object CHECK (jsonb_typeof(appearance) = 'object')
+);
+
+CREATE TABLE IF NOT EXISTS public.story_system_versions (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  system_id uuid NOT NULL REFERENCES public.story_systems(id) ON DELETE CASCADE,
+  version_number integer NOT NULL,
+  name text NOT NULL DEFAULT 'System version',
+  activation_after_chapter_id uuid REFERENCES public.chapters(id) ON DELETE SET NULL,
+  definition jsonb NOT NULL DEFAULT '{"startPageId":"status","pages":[]}'::jsonb,
+  is_locked boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (system_id, version_number),
+  CONSTRAINT story_system_versions_definition_object CHECK (jsonb_typeof(definition) = 'object')
+);
+
+CREATE TABLE IF NOT EXISTS public.story_system_checkpoints (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  system_id uuid NOT NULL REFERENCES public.story_systems(id) ON DELETE CASCADE,
+  chapter_id uuid REFERENCES public.chapters(id) ON DELETE CASCADE,
+  version_id uuid NOT NULL REFERENCES public.story_system_versions(id) ON DELETE RESTRICT,
+  status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published', 'archived')),
+  state jsonb NOT NULL DEFAULT '{"values":{}}'::jsonb,
+  change_set jsonb NOT NULL DEFAULT '[]'::jsonb,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  published_at timestamptz,
+  CONSTRAINT story_system_checkpoints_state_object CHECK (jsonb_typeof(state) = 'object'),
+  CONSTRAINT story_system_checkpoints_change_array CHECK (jsonb_typeof(change_set) = 'array')
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS story_system_checkpoints_one_draft
+  ON public.story_system_checkpoints(system_id, COALESCE(chapter_id, '00000000-0000-0000-0000-000000000000'::uuid))
+  WHERE status = 'draft';
+
+CREATE UNIQUE INDEX IF NOT EXISTS story_system_checkpoints_one_published
+  ON public.story_system_checkpoints(system_id, COALESCE(chapter_id, '00000000-0000-0000-0000-000000000000'::uuid))
+  WHERE status = 'published';
+
+CREATE TABLE IF NOT EXISTS public.reader_system_progress (
+  user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  story_id uuid NOT NULL REFERENCES public.stories(id) ON DELETE CASCADE,
+  revealed_chapter_id uuid REFERENCES public.chapters(id) ON DELETE SET NULL,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, story_id)
+);
+
+ALTER TABLE public.story_systems ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.story_system_versions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.story_system_checkpoints ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.reader_system_progress ENABLE ROW LEVEL SECURITY;
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.story_systems, public.story_system_versions, public.story_system_checkpoints, public.reader_system_progress TO authenticated;
+
+DROP POLICY IF EXISTS story_systems_admin_all ON public.story_systems;
+CREATE POLICY story_systems_admin_all ON public.story_systems FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
+DROP POLICY IF EXISTS story_system_versions_admin_all ON public.story_system_versions;
+CREATE POLICY story_system_versions_admin_all ON public.story_system_versions FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
+DROP POLICY IF EXISTS story_system_checkpoints_admin_all ON public.story_system_checkpoints;
+CREATE POLICY story_system_checkpoints_admin_all ON public.story_system_checkpoints FOR ALL USING (public.is_admin()) WITH CHECK (public.is_admin());
+DROP POLICY IF EXISTS reader_system_progress_own_read ON public.reader_system_progress;
+CREATE POLICY reader_system_progress_own_read ON public.reader_system_progress FOR SELECT USING (auth.uid() = user_id OR public.is_admin());
+DROP POLICY IF EXISTS reader_system_progress_own_insert ON public.reader_system_progress;
+CREATE POLICY reader_system_progress_own_insert ON public.reader_system_progress FOR INSERT WITH CHECK (auth.uid() = user_id);
+DROP POLICY IF EXISTS reader_system_progress_own_update ON public.reader_system_progress;
+CREATE POLICY reader_system_progress_own_update ON public.reader_system_progress FOR UPDATE USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+
+-- Pre-Phase-1 prod-parity system functions (before Phase 1 closes the mature NULL bypass)
+CREATE OR REPLACE FUNCTION public.get_reader_system_state(
+  target_story_id uuid,
+  context_chapter_id uuid DEFAULT NULL,
+  include_context boolean DEFAULT true
+) RETURNS jsonb
+LANGUAGE plpgsql
+STABLE SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  system_row public.story_systems%ROWTYPE;
+  checkpoint_row public.story_system_checkpoints%ROWTYPE;
+  definition_row public.story_system_versions%ROWTYPE;
+  context_order integer;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM public.stories s
+    WHERE s.id = target_story_id AND (s.is_published = true OR public.is_admin())
+  ) THEN
+    RETURN NULL;
+  END IF;
+
+  SELECT * INTO system_row
+  FROM public.story_systems ss
+  WHERE ss.story_id = target_story_id AND ss.is_enabled = true;
+
+  IF NOT FOUND THEN RETURN NULL; END IF;
+
+  IF context_chapter_id IS NOT NULL THEN
+    SELECT c.chapter_order INTO context_order
+    FROM public.chapters c
+    WHERE c.id = context_chapter_id
+      AND c.story_id = target_story_id
+      AND c.is_published = true
+      AND (
+        public.chapter_is_public(c)
+        OR public.is_admin()
+        OR public.has_active_entitlement(auth.uid(), c.required_tier_id)
+      );
+    IF context_order IS NULL THEN RETURN NULL; END IF;
+  ELSIF auth.uid() IS NOT NULL THEN
+    SELECT c.chapter_order INTO context_order
+    FROM public.reader_system_progress rp
+    JOIN public.chapters c ON c.id = rp.revealed_chapter_id
+    WHERE rp.user_id = auth.uid()
+      AND rp.story_id = target_story_id
+      AND c.is_published = true
+      AND (
+        public.chapter_is_public(c)
+        OR public.is_admin()
+        OR public.has_active_entitlement(auth.uid(), c.required_tier_id)
+      );
+  END IF;
+
+  SELECT cp.* INTO checkpoint_row
+  FROM public.story_system_checkpoints cp
+  LEFT JOIN public.chapters c ON c.id = cp.chapter_id
+  WHERE cp.system_id = system_row.id
+    AND cp.status = 'published'
+    AND (
+      cp.chapter_id IS NULL
+      OR (
+        context_order IS NOT NULL
+        AND c.is_published = true
+        AND (c.chapter_order < context_order OR (include_context AND c.chapter_order = context_order))
+        AND (
+          public.chapter_is_public(c)
+          OR public.is_admin()
+          OR public.has_active_entitlement(auth.uid(), c.required_tier_id)
+        )
+      )
+    )
+  ORDER BY c.chapter_order DESC NULLS LAST, cp.published_at DESC NULLS LAST
+  LIMIT 1;
+
+  IF checkpoint_row.id IS NULL THEN
+    RETURN jsonb_build_object('available', false, 'systemId', system_row.id, 'name', system_row.name);
+  END IF;
+
+  SELECT * INTO definition_row FROM public.story_system_versions WHERE id = checkpoint_row.version_id;
+
+  RETURN jsonb_build_object(
+    'available', true,
+    'systemId', system_row.id,
+    'name', system_row.name,
+    'appearance', system_row.appearance,
+    'definition', definition_row.definition,
+    'version', definition_row.version_number,
+    'checkpoint', jsonb_build_object(
+      'id', checkpoint_row.id,
+      'chapterId', checkpoint_row.chapter_id,
+      'chapterOrder', (SELECT chapter_order FROM public.chapters WHERE id = checkpoint_row.chapter_id),
+      'state', checkpoint_row.state,
+      'changes', checkpoint_row.change_set
+    )
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.advance_reader_system_progress(target_story_id uuid, target_chapter_id uuid)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  next_order integer;
+  current_order integer;
+BEGIN
+  IF auth.uid() IS NULL THEN RETURN false; END IF;
+
+  SELECT c.chapter_order INTO next_order
+  FROM public.chapters c
+  JOIN public.stories s ON s.id = c.story_id
+  WHERE c.id = target_chapter_id
+    AND c.story_id = target_story_id
+    AND c.is_published = true
+    AND s.is_published = true
+    AND (
+      public.chapter_is_public(c)
+      OR public.is_admin()
+      OR public.has_active_entitlement(auth.uid(), c.required_tier_id)
+    );
+  IF next_order IS NULL THEN RETURN false; END IF;
+
+  SELECT c.chapter_order INTO current_order
+  FROM public.reader_system_progress rp
+  LEFT JOIN public.chapters c ON c.id = rp.revealed_chapter_id
+  WHERE rp.user_id = auth.uid() AND rp.story_id = target_story_id;
+
+  IF current_order IS NULL OR next_order >= current_order THEN
+    INSERT INTO public.reader_system_progress(user_id, story_id, revealed_chapter_id, updated_at)
+    VALUES (auth.uid(), target_story_id, target_chapter_id, now())
+    ON CONFLICT (user_id, story_id) DO UPDATE
+      SET revealed_chapter_id = EXCLUDED.revealed_chapter_id, updated_at = now();
+  END IF;
+  RETURN true;
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.get_reader_system_state(uuid, uuid, boolean) TO anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.advance_reader_system_progress(uuid, uuid) TO authenticated, service_role;
+
 COMMIT;
 
 NOTIFY pgrst, 'reload schema';
