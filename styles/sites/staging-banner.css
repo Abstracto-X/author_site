@@ -1,0 +1,195 @@
+/* ==========================================================================
+   Staging Environment Non-Dismissible Top Ribbon
+   Loaded ONLY via in-memory staging site-config.js (scripts/serve-staging.mjs).
+   Works cleanly across studio.html (Obsidian) and index.html (Dark/Light/Evil,
+   desktop rail, mobile topbar, and .in-reader chapter mode) without overlap.
+   ========================================================================== */
+
+:root[data-staging-env="true"] {
+  --staging-banner-h: 32px;
+}
+
+.staging-env-banner[data-staging-banner="true"] {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  z-index: 9999 !important;
+  display: flex !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-height: var(--staging-banner-h, 32px);
+  padding: 5px 14px;
+  box-sizing: border-box;
+  margin: 0;
+  border-top: 2px solid #f59e0b;
+  border-bottom: 2px solid #f59e0b;
+  background: linear-gradient(90deg, #5c0f16 0%, #8c1722 50%, #5c0f16 100%) !important;
+  color: #fff7ed !important;
+  font: 700 11.5px/1.25 "Manrope", system-ui, -apple-system, "Segoe UI", sans-serif !important;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-align: center;
+  box-shadow: 0 3px 14px rgba(0, 0, 0, 0.48);
+  user-select: none;
+  pointer-events: auto;
+}
+
+.staging-env-banner[data-staging-banner="true"] .staging-env-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #fbbf24;
+  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.28), 0 0 8px rgba(251, 191, 36, 0.85);
+  flex: 0 0 auto;
+  animation: stagingBannerPulse 2.4s ease-in-out infinite;
+}
+
+.staging-env-banner[data-staging-banner="true"] .staging-env-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: #f59e0b;
+  color: #1f0a0c;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+}
+
+.staging-env-banner[data-staging-banner="true"] .staging-env-ref {
+  font: 700 11.5px/1.2 "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: 0.03em;
+  text-transform: none;
+  color: #fde68a;
+  background: rgba(0, 0, 0, 0.34);
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
+.staging-env-banner[data-staging-banner="true"] .staging-env-sep {
+  color: rgba(253, 230, 138, 0.72);
+  font-weight: 700;
+}
+
+.staging-env-banner[data-staging-banner="true"] .staging-env-note {
+  color: #fff7ed;
+  font-weight: 700;
+}
+
+@keyframes stagingBannerPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.55; transform: scale(0.9); }
+}
+
+/* ==========================================================================
+   Surface 1: Author Studio (studio.html — Obsidian Theme)
+   ========================================================================== */
+html[data-staging-env="true"] body.studio-host {
+  padding-top: var(--staging-banner-h, 32px);
+}
+
+html[data-staging-env="true"] body.studio-host .studio-shell {
+  min-height: calc(100dvh - var(--staging-banner-h, 32px));
+}
+
+@media (min-width: 721px) {
+  html[data-staging-env="true"] body.studio-host .studio-rail {
+    top: var(--staging-banner-h, 32px);
+    height: calc(100dvh - var(--staging-banner-h, 32px));
+  }
+}
+
+html[data-staging-env="true"] body.studio-host .studio-uncertain-banner,
+html[data-staging-env="true"] body.studio-host .studio-header,
+html[data-staging-env="true"] body.studio-host .studio-dossier {
+  top: var(--staging-banner-h, 32px);
+}
+
+html[data-staging-env="true"] body.studio-host .editor-sheet-toolbar {
+  top: calc(var(--header-height, 68px) + var(--staging-banner-h, 32px));
+}
+
+html[data-staging-env="true"] body.studio-host .docked-inspector {
+  top: calc(var(--header-height, 68px) + var(--staging-banner-h, 32px) + 16px);
+  max-height: calc(100dvh - var(--header-height, 68px) - var(--staging-banner-h, 32px) - 32px);
+}
+
+@media (min-width: 1020px) {
+  html[data-staging-env="true"] body.studio-host .studio-settings {
+    top: calc(var(--header-height, 68px) + var(--staging-banner-h, 32px) + 22px);
+  }
+}
+
+html[data-staging-env="true"] body.studio-host .studio-skip:focus {
+  top: calc(var(--staging-banner-h, 32px) + 10px);
+}
+
+html[data-staging-env="true"] body.studio-host .studio-quicklook {
+  top: var(--staging-banner-h, 32px);
+}
+
+/* ==========================================================================
+   Surface 2: Subscription Reader (index.html — Dark / Light / Evil Themes)
+   ========================================================================== */
+html[data-staging-env="true"] body:not(.studio-host):not(.in-reader):not(.in-studio) {
+  padding-top: var(--staging-banner-h, 32px);
+}
+
+html[data-staging-env="true"] body:not(.studio-host):not(.in-reader):not(.in-studio) .sidenav {
+  top: var(--staging-banner-h, 32px);
+}
+
+html[data-staging-env="true"] body:not(.studio-host):not(.in-reader):not(.in-studio) .topbar {
+  top: var(--staging-banner-h, 32px);
+}
+
+html[data-staging-env="true"] body:not(.studio-host):not(.in-reader):not(.in-studio) #main {
+  min-height: calc(100dvh - 72px - var(--staging-banner-h, 32px));
+}
+
+html[data-staging-env="true"] body:not(.studio-host):not(.in-reader):not(.in-studio) .story-workspace .story-sidebar {
+  top: calc(92px + var(--staging-banner-h, 32px));
+}
+
+html[data-staging-env="true"] body:not(.studio-host):not(.in-reader) .rh-gallery,
+html[data-staging-env="true"] body:not(.studio-host):not(.in-reader) .rg-toolbar {
+  top: calc(94px + var(--staging-banner-h, 32px));
+}
+
+html[data-staging-env="true"] body:not(.studio-host) .reader-skip-link:focus {
+  top: calc(12px + var(--staging-banner-h, 32px));
+}
+
+/* Chapter reading mode (.in-reader) */
+html[data-staging-env="true"] body.in-reader {
+  padding-top: var(--staging-banner-h, 32px);
+}
+
+html[data-staging-env="true"] body.in-reader .reader-top,
+html[data-staging-env="true"] body.in-reader .reader-progress {
+  top: var(--staging-banner-h, 32px);
+}
+
+/* Mobile & narrow viewports */
+@media (max-width: 680px) {
+  .staging-env-banner[data-staging-banner="true"] {
+    font-size: 10.5px !important;
+    padding: 4px 10px;
+    gap: 4px 6px;
+  }
+  .staging-env-banner[data-staging-banner="true"] .staging-env-ref {
+    font-size: 10px;
+  }
+}
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  .staging-env-banner[data-staging-banner="true"] .staging-env-dot {
+    animation: none !important;
+  }
+}

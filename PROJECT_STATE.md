@@ -1,5 +1,116 @@
 # Project State
 
+## 2026-12-21 22:33 Asia/Kolkata — Phase 0 gate review
+
+Status: NEEDS REVIEW | Area: staging | Files touched: PROJECT_STATE.md only
+
+- Recommend Phase 1 staging/disposable PG only, pending owner approval. Reran staging frontend isolation tests: 5/5 including live config. Local checkout still on main with Phase 0 files untracked; checkpoint intended files on a separate non-deploying branch first.
+- Phase 1 targets advance_reader_system_progress and get_reader_system_state, neither defined in the Phase 0 bootstrap. Verify actual staging definitions and dependencies before rehearsal. Compare chapter IDs per audience before/after, not totals alone. No staging mutations or production changes in this review.
+
+## 2026-12-21 22:05 Asia/Kolkata — Chapter Release Phase 0 Staging Parity & Spec Refinement COMPLETE (STOP GATE)
+
+Status: NEEDS REVIEW (Phase 0 staging preparation, fail-closed staging frontend, 10-scenario reset, and Stage 1 specification refinements COMPLETE and independently verified; parked at owner inspection & approval gate before Phase 1 staging implementation; zero production DB or runtime production-code changes)
+
+Area:
+- staging | database | studio | reader | tests | docs
+
+Files touched:
+- `docs/specs/2026-12-21-chapter-release-stage1-spec.md` (updated with all 7 locked-in decisions, non-consecutive per-item union announcement spec, general set-containment model + gapped worked example, notification non-mutation row-digest safeguards, joint Phase 1+2 prod promotion sequencing, Chapter Arrangement & canonical `reading_position`/`display_number` + Right-Click Context Menu spec, and §13 Proposed Phase 1 Scope)
+- `scripts/database/chapter-release-staging-bootstrap.sql` (idempotent parity schema/RLS/RPCs mirroring current prod access rules + `lore_entries` boot table + `staging_environment_marker` + `staging_fixture_registry`)
+- `scripts/database/bootstrap-chapter-release-staging.mjs` (idempotent staging bootstrap + 8 `@staging.invalid` accounts + `staging-test-override` binding)
+- `scripts/database/reset-chapter-release-staging.mjs` (triple hard-guard + fixture-owned scoping + 10 deterministic scenarios, currently loaded at `current-prod-baseline`)
+- `scripts/serve-staging.mjs` (fail-closed `127.0.0.1:4173` staging preview server with strict static asset allowlist and in-memory `/js/subscription/site-config.js` override)
+- `styles/sites/staging-banner.css` (non-dismissible high-contrast `STAGING · hrhoaodazzctmzuhsicp · SYNTHETIC DATA` banner for `studio.html` and `index.html`)
+- `tests/staging-frontend-isolation.test.mjs` (`5/5` passing)
+- `PROJECT_STATE.md`
+
+Summary:
+- Reused isolated staging project `hrhoaodazzctmzuhsicp` (`PG 17.12`, zero PII) while preserving all Phase 4 Patreon staging fixtures and write-fence controls untouched (`fence_enabled=true`, `is_paused=true`, `gen=21`, `15` runs, `7` mutations, `3` `@example.invalid` users, `5` entitlements, `1` connection, `4` mappings verified identical across 4 live resets).
+- Reproduced exact current production chapter-access behavior on staging (`mature_code_max_chapter = 93`, `95` published + `1` draft Ch 108, duplicate `chapter_order = 31`, Ch 74 & Ch 93 under cutoff `93`): verified exact `59 / 59 / 82 / 88 / 91 / 94 / 95 / 95 (96 RLS)` matrix across Guest + all 7 synthetic personas, plus live Studio Test Account override switching.
+- Independent verifier (`phase0-verifier`) caught and confirmed fix for missing `lore_entries` (`404` -> `200`), confirmed `member` tier exclusion from `tierPresentation`, and verified headless Chrome Playwright loads of both `http://127.0.0.1:4173/index.html` and `/studio.html` with `0` prod hits, visible `1440x33` staging banner, `0` HTTP 404s, `0` console errors, and `0` page errors; `tests/staging-frontend-isolation.test.mjs` passed `5/5`; committed `js/subscription/site-config.js` remained untouched.
+
+Remaining work (blocked on owner inspection & approval):
+- Owner manual inspection of Staging Studio (`http://127.0.0.1:4173/studio.html`), Staging Reader (`http://127.0.0.1:4173/index.html`), and updated [2026-12-21-chapter-release-stage1-spec.md](docs/specs/2026-12-21-chapter-release-stage1-spec.md) (§13 Proposed Phase 1 Scope).
+- Upon approval: implement Phase 1 on staging (and disposable PG), verify before/after access matrix & notification non-mutation digests, then proceed to Phase 2 on staging before joint Phase 1+2 production promotion.
+
+Risks / notes:
+- Hosted staging `postgres` role is not `auth.users`/`storage.objects` owner; synthetic profiles are synced explicitly by `bootstrap-chapter-release-staging.mjs`.
+- Staging Free-org project (`RateX`) auto-pauses after 7 days of inactivity.
+- Production `cqgrulawpwkrdvxagzez` and all runtime production files (`index.html`, `studio.html`, `admin.html`, `writer.html`, `js/subscription/*`, `js/studio/*`) remain completely untouched.
+
+Verification needed:
+- Owner interactive inspection of Staging Studio & Staging Reader on `http://127.0.0.1:4173` and approval to start Phase 1 on staging.
+
+## 2026-12-21 21:21 Asia/Kolkata — Writer chapter rearrangement request
+
+Status: TODO | Area: Studio, reader, release ordering | Files touched: PROJECT_STATE.md only
+
+- Owner clarified duplicate chapter numbers can arise during manual rearrangement. Preserve existing rows; do not infer duplicates are redundant. Add a tied-number staging case.
+- Before freezing release contracts, distinguish reading position from displayed number. Plan Writer → Chapters drag handles, accessible Move before/after and preview/save/cancel. Keep stable IDs and access; no automatic renumbering, release or announcement. Current chapter_order also affects mature cutoff; do not enable unsafe reordering.
+- Verify consistent Studio/reader navigation and advancement order, no stale release previews or silent schedule substitutions, and no access changes on cross-tier moves. Numbering UX still to confirm.
+
+## 2026-12-21 19:03 Asia/Kolkata — Independent Stage 1 design review
+
+Status: NEEDS REVIEW | Area: staging, release engine, notifications | Files touched: PROJECT_STATE.md only
+
+- Recommend Phase 0 only pending owner approval. Verify exact staging target before bootstrap, restrict preview server to public assets and reset only fixture-owned records. No live calls in this review.
+- Before engine implementation: §4 needs explicit set union for gapped audience access (counts alone cannot prove containment); §8 should union gains of selected batches only, filter against live access and honor reversals. Test nonconsecutive selections.
+- Before migration: §5 count checks miss updates/requeues. Test unchanged existing notification/email rows and no new sends; guard legacy access writes before exposing Phase 1. Keep Ch 74 fixed at Pass unless owner separately authorizes restriction.
+
+## 2026-12-21 18:58 Asia/Kolkata — Stage 1 Consolidated Chapter Release Architecture & Staging Audit (STOP GATE)
+
+Status: NEEDS REVIEW (Stage 1 research, independent prod/staging/codebase audits, and formal specification complete; zero DB mutations or runtime code edits applied; awaiting owner approval on §12 decisions before Stage 2 staging implementation)
+
+Area:
+- database | studio | reader | staging | docs
+
+Files touched:
+- `docs/specs/2026-12-21-chapter-release-stage1-spec.md` (new consolidated Stage 1 architecture, frontier-advancement spec, migration/staging/promotion plan, test matrix, and owner decisions)
+- `PROJECT_STATE.md`
+
+Summary:
+- **Live production (`cqgrulawpwkrdvxagzez`) independently re-verified read-only (`ai_editor`):** `mature_code_max_chapter = 93` (Ch 93 currently accessible to rank 5+); `95` published chapters (`66` SFW, `29` NSFW, `0` drafts); `23` cutoff-governed mature chapters `<= 93` (`21` stored Licker, `1` stored Nemesis `[NON CANON] Ch 74`, `1` stored `NULL` Ch 93); duplicate `chapter_order = 31` (`2` SFW rows — do NOT add blind `UNIQUE(story_id, chapter_order)`); legacy `member` tier has `1` revoked row in `access_keys` (`ON DELETE CASCADE` — deactivate via `is_active = false`, never `DELETE`); hidden bypass found in `advance_reader_system_progress()` / `get_reader_system_state()`; `chapters.required_tier_id` FK is `ON DELETE SET NULL` (harden to `RESTRICT`); unsuppressed backfill would trigger `6,585` spurious `reader_notifications` / `6,542` `reader_email_queue` rows; `docs/DATABASE_CONTEXT.md` is stale on 5 already-live migrations.
+- **Live staging (`hrhoaodazzctmzuhsicp`) independently verified read-only:** Reachable (`PG 17.12`, `.env.staging` configured locally, `$0` Free-org `RateX`), currently holds only the 12 Phase 4 Patreon tables + 5 Patreon Edge Functions (0 story/chapter/notification/media tables, 0 browser RLS, 0 admin users, `webnovel-pass` absent). Designed idempotent staging parity bootstrap, in-memory `site-config.js` staging dev server (`scripts/serve-staging.mjs` + non-dismissible banner on Studio & Reader via `site-bootstrap.js`), and triple-guarded 10-scenario reset script.
+- **Codebase & legacy write-path audit:** Confirmed critical hazard at `admin.html:2171` (auto-runs broken `DB.recalculateStoryAccess()` on every chapter save), `js/studio/views/editor.js:229` (Unpublish forces saving dirty prose), `js/subscription/utils.js:295` (`daysUntil` hardcoded `2026-06-24`), inline media embed readiness lookup gaps, and full `"Member"` terminology cleanup inventory.
+- **Formalized & proved Audience-Frontier Advancement Engine:** Dynamically derived frontiers (zero stored cutoffs), `+N === N×(+1)` equivalence proof, multi-boundary & overlapping gains, zero-width tiers, insufficient surplus (`preserve_gaps` default), hierarchy-inversion closure, reading-continuity checks, Format A (intra-audience dedup) vs Format B (live effective audience) Copy Access List, release-oriented notifications, explicit schedule binding, and mistake-safe Discord Incoming Webhook state machine.
+
+Remaining work (blocked on owner review of `docs/specs/2026-12-21-chapter-release-stage1-spec.md`):
+- Owner sign-off on the 7 explicit business decisions in §12 (Ch 74 audience, 22 Pass chapters, Public regular chapters, 6/3/3 targets + paid-only behavior, Discord webhook/grace defaults, Studio-only UX + legacy DB guard, duplicate order 31).
+- Upon approval: execute Phase 0 (staging parity on `hrhoaodazzctmzuhsicp`), then Phases 1–4 staging-first with independent verifier gates before any owner-run production migration.
+
+Risks / notes:
+- Phase 1 migration MUST update `can_user_read_chapter()` to accept `tier_rank >= 5` on mature chapters BEFORE zeroing `mature_code_max_chapter` (live function requires `>= 10` above cutoff; wrong order locks out all 22–23 mature chapters).
+- Phase 1 migration MUST suppress `chapter_publish_notifications` and assert `delta = 0` on `reader_notifications` and `reader_email_queue`.
+- Never drain pre-cutover `reader_email_queue` rows (`34,570` legacy rows).
+
+Verification needed:
+- Owner review of `docs/specs/2026-12-21-chapter-release-stage1-spec.md`. All runtime, migration, browser, and staging-reset verifications begin in Stage 2 after approval.
+
+## 2026-12-21 18:44 Asia/Kolkata — Chapter release staging candidate
+
+Status: NEEDS REVIEW | Area: database, Studio, reader | Files touched: PROJECT_STATE.md only
+
+- Owner suggested reusing Patreon staging. The Phase 4 runbook documents a separate synthetic-only project, not a production replica. Its bootstrap does not provision chapter tables. Current availability and schema unverified.
+- Before reuse, confirm target, compare chapter dependencies, isolate outbound delivery and test with synthetic readers/chapters. Verify +3 against three +1 releases with overlapping audience gains. Promote reviewed migrations and code only, not staging rows. Owner approval required before production changes.
+
+## 2026-12-21 13:20 Asia/Kolkata — Chapter release workflow review
+
+Status: NEEDS REVIEW (design only)
+
+Area: Studio, reader, database
+
+Files touched: PROJECT_STATE.md only.
+
+Summary:
+- Restricted read-only checks supersede the earlier cutoff-91 proposal. Cutoff 93 includes mature Ch 93. It also overrides 21 Licker assignments and non-canon Ch 74 (Nemesis). Current enabled windows: Licker 6, Tyrant 3, Nemesis 3; Ch 107 is Evil surplus. No public_release_at values or installed pg_cron/pg_net observed.
+- Studio editor already supports Unpublish. StudioDB.recalculateStoryAccess counts mature rows in slices but skips their writes and updates sequentially. StudioWriterWorkbench.writerAudience mirrors the cutoff. Reader backend.buildBackendUpdates derives updates from catalog, not release history. Publish trigger returns on unpublish.
+
+Remaining work:
+- Owner to decide Ch 74 audience, paid-only behavior and surplus sequencing. Proposed: preserve effective access first, then use one minimum audience per chapter, separate pinned bonuses, and a shared preview/commit for editor, advance and scheduling. Record one immutable batch per action; copy against current access. Separate withdrawal from batch reversal and outbound delivery.
+
+Risks / verification needed:
+- Compare before/after audience matrix including catalog, direct read, embeds and notifications before owner-run SQL. Audit legacy writers, tier references and notification trigger before retirement/backfill. Test stale previews, duplicate requests, scheduled changes, retraction and delivery failures. No migration, runtime changes, browser tests or outbound sends in this review.
+
 ## 2026-12-20 22:53 Asia/Kolkata — Media Studio Minimum/Per-Item Tier Gating & Access Key Reader Fixes
 
 Status: NEEDS REVIEW (unit tests and Chrome Playwright verification passed; live signed-in Supabase QA pending)
