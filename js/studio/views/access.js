@@ -14,6 +14,13 @@
     policy: null,
     policyEnabled: true,
     windowDraft: {},
+    discordDraft: {
+      grace_seconds: 180,
+      announcements_paused: false,
+      discord_role_id: '',
+      hide_mature_titles_in_discord: false
+    },
+    testingWebhook: false,
     chapters: [],
     tiers: [],
     mappings: [],
@@ -28,7 +35,7 @@
 
   function getSelectableTiers() {
     return (viewState.tiers || []).filter(function (t) {
-      return t.is_active !== false && t.slug !== 'webnovel-pass' && (Number(t.tier_rank) || 0) > 0;
+      return t.is_active !== false && t.slug !== 'webnovel-pass' && (Number(t.tier_rank) || 0) >= 10;
     }).sort(function (a, b) {
       return (Number(b.tier_rank) || 0) - (Number(a.tier_rank) || 0);
     });
@@ -38,42 +45,24 @@
     return (viewState.tiers || []).find(function (t) { return t.id === id; }) || null;
   }
 
-  function computeMatrix() {
-    var selectable = getSelectableTiers();
-    var ranked = selectable
-      .map(function (t) {
-        return { tier: t, count: Math.max(0, parseInt(viewState.windowDraft[t.id], 10) || 0) };
-      })
-      .filter(function (entry) { return entry.count > 0; });
-
-    var published = (viewState.chapters || [])
+  function buildLiveDistribution() {
+    return (viewState.chapters || [])
       .filter(function (c) { return c.is_published; })
-      .sort(function (a, b) { return (Number(b.chapter_order) || 0) - (Number(a.chapter_order) || 0); });
-
-    var result = [];
-    var cursor = 0;
-    var assignedById = new Map();
-
-    if (viewState.policyEnabled) {
-      ranked.forEach(function (entry) {
-        published.slice(cursor, cursor + entry.count).forEach(function (ch) {
-          if (!ch.is_nsfw) assignedById.set(ch.id, entry.tier);
-        });
-        cursor += entry.count;
+      .slice()
+      .sort(function (a, b) {
+        var posA = a.reading_position != null ? Number(a.reading_position) : Number(a.chapter_order || 0);
+        var posB = b.reading_position != null ? Number(b.reading_position) : Number(b.chapter_order || 0);
+        return posB - posA;
+      })
+      .map(function (ch) {
+        var tier = ch.required_tier_id ? getTierById(ch.required_tier_id) : null;
+        return {
+          chapter: ch,
+          tier: tier,
+          isFixed: ch.release_behavior === 'fixed_audience',
+          status: !tier ? 'free' : (tier.slug === 'webnovel-pass' ? 'pass' : 'gated')
+        };
       });
-    }
-
-    published.forEach(function (ch) {
-      if (ch.is_nsfw) {
-        result.push({ chapter: ch, tier: null, status: 'nsfw' });
-      } else if (!viewState.policyEnabled) {
-        result.push({ chapter: ch, tier: getTierById(ch.required_tier_id), status: 'unchanged' });
-      } else {
-        var assigned = assignedById.get(ch.id) || null;
-        result.push({ chapter: ch, tier: assigned, status: assigned ? 'gated' : 'free' });
-      }
-    });
-    return result;
   }
 
   async function loadAllData() {
@@ -114,14 +103,21 @@
 
   function hydrateWindowDraft() {
     viewState.policyEnabled = viewState.policy ? viewState.policy.enabled !== false : true;
+    var rules = (viewState.policy && viewState.policy.rules && typeof viewState.policy.rules === 'object')
+      ? viewState.policy.rules
+      : {};
     var draft = {};
-    var windows = viewState.policy && viewState.policy.rules && Array.isArray(viewState.policy.rules.windows)
-      ? viewState.policy.rules.windows
-      : [];
+    var windows = Array.isArray(rules.windows) ? rules.windows : [];
     windows.forEach(function (w) {
       if (w.tier_id) draft[w.tier_id] = Math.max(0, parseInt(w.count, 10) || 0);
     });
     viewState.windowDraft = draft;
+    viewState.discordDraft = {
+      grace_seconds: rules.grace_seconds != null ? Math.max(0, parseInt(rules.grace_seconds, 10) || 0) : 180,
+      announcements_paused: Boolean(rules.announcements_paused),
+      discord_role_id: rules.discord_role_id ? String(rules.discord_role_id) : '',
+      hide_mature_titles_in_discord: Boolean(rules.hide_mature_titles_in_discord)
+    };
   }
 
   async function reloadStoryPolicy(storyId) {
@@ -151,9 +147,9 @@
     var UI = window.StudioUI;
     var stories = (window.StudioState && window.StudioState.stories) || [];
     var selectable = getSelectableTiers();
-    var matrix = computeMatrix();
+    var topPaidId = selectable.length ? selectable[0].id : null;
+    var distribution = buildLiveDistribution();
     var totalWindow = selectable.reduce(function (sum, t) { return sum + (parseInt(viewState.windowDraft[t.id], 10) || 0); }, 0);
-    var recalcBusy = Boolean(window.StudioState && window.StudioState.recalculateInFlight);
 
     var storySelect = h('select', {
       className: 'studio-select',
@@ -171,59 +167,104 @@
       }
     });
 
+    var graceInput = h('input', {
+      type: 'number',
+      min: '0',
+      max: '3600',
+      className: 'studio-input',
+      value: String(viewState.discordDraft.grace_seconds),
+      onChange: function (e) {
+        viewState.discordDraft.grace_seconds = Math.max(0, Math.min(3600, parseInt(e.target.value, 10) || 0));
+      }
+    });
+    var pausedCheck = h('input', {
+      type: 'checkbox',
+      checked: Boolean(viewState.discordDraft.announcements_paused),
+      onChange: function (e) {
+        viewState.discordDraft.announcements_paused = e.target.checked;
+        renderBody();
+      }
+    });
+    var roleIdInput = h('input', {
+      type: 'text',
+      className: 'studio-input',
+      placeholder: 'Leave blank for no role ping (recommended)',
+      value: viewState.discordDraft.discord_role_id || '',
+      onInput: function (e) { viewState.discordDraft.discord_role_id = e.target.value; }
+    });
+    var hideMatureCheck = h('input', {
+      type: 'checkbox',
+      checked: Boolean(viewState.discordDraft.hide_mature_titles_in_discord),
+      onChange: function (e) { viewState.discordDraft.hide_mature_titles_in_discord = e.target.checked; }
+    });
+
     var saveBtn = h('button', {
       type: 'button',
       className: 'btn story sm',
-      disabled: !viewState.selectedStoryId || recalcBusy,
+      disabled: !viewState.selectedStoryId,
       onClick: async function () {
         var windows = selectable
           .map(function (t) { return { tier_id: t.id, count: Math.max(0, parseInt(viewState.windowDraft[t.id], 10) || 0) }; })
           .filter(function (w) { return w.count > 0; });
+        var baseRules = (viewState.policy && viewState.policy.rules && typeof viewState.policy.rules === 'object')
+          ? Object.assign({}, viewState.policy.rules)
+          : {};
+        var mergedRules = Object.assign(baseRules, {
+          windows: windows,
+          grace_seconds: Math.max(0, parseInt(graceInput.value, 10) || 0),
+          announcements_paused: Boolean(pausedCheck.checked),
+          discord_role_id: roleIdInput.value.trim() || null,
+          hide_mature_titles_in_discord: Boolean(hideMatureCheck.checked)
+        });
         try {
-          await window.StudioDB.saveStoryAccessPolicy(viewState.selectedStoryId, { windows: windows }, viewState.policyEnabled);
-          UI.toast('Rolling policy saved.', 'success');
+          await window.StudioDB.saveStoryAccessPolicy(viewState.selectedStoryId, mergedRules, viewState.policyEnabled);
+          UI.toast('Target windows & Discord delivery defaults saved.', 'success');
           await reloadStoryPolicy(viewState.selectedStoryId);
         } catch (err) {
-          UI.toast(err.message || 'Could not save rolling policy.', 'error');
+          UI.toast(err.message || 'Could not save policy.', 'error');
         }
       }
-    }, 'Save policy');
+    }, 'Save policy & Discord defaults');
 
-    var recalcBtn = h('button', {
+    var testWebhookBtn = h('button', {
       type: 'button',
-      className: 'btn gold sm',
-      disabled: !viewState.selectedStoryId || recalcBusy || !viewState.policyEnabled,
+      className: 'btn ghost sm',
+      disabled: !viewState.selectedStoryId || viewState.testingWebhook,
       onClick: async function () {
-        if (window.StudioState && window.StudioState.recalculateInFlight) return;
-        var ok = await UI.confirm({
-          title: 'Apply rolling access now',
-          message: 'Recalculate required_tier_id on all published non-NSFW chapters using the saved rolling policy? (NSFW chapters are preserved.)',
-          confirmLabel: 'Recalculate now'
-        });
-        if (!ok) return;
+        viewState.testingWebhook = true;
         renderBody();
         try {
-          var updated = await window.StudioDB.recalculateStoryAccess(viewState.selectedStoryId);
-          UI.toast('Recalculated ' + updated.length + ' published chapters.', 'success');
-          await reloadStoryPolicy(viewState.selectedStoryId);
+          var res = await window.StudioDB.invokeChapterReleaseDispatcher({
+            action: 'test_webhook',
+            story_id: viewState.selectedStoryId
+          });
+          if (res && res.ok) {
+            UI.toast(res.message || 'Test webhook ping succeeded!', 'success', 4500);
+          } else if (res && res.not_deployed) {
+            UI.toast(res.message || 'chapter-release-dispatcher Edge Function is not deployed yet.', 'info', 4800);
+          } else {
+            UI.toast((res && res.message) || 'Webhook test failed.', 'error', 4800);
+          }
         } catch (err) {
-          UI.toast(err.message || 'Recalculation failed.', 'error');
+          UI.toast((err && err.message) || 'Webhook test failed.', 'error');
         } finally {
-          renderBody();
+          viewState.testingWebhook = false;
+          if (mounted) renderBody();
         }
       }
-    }, recalcBusy ? 'Recalculating…' : 'Recalculate now');
+    }, viewState.testingWebhook ? 'Testing webhook…' : 'Test webhook');
 
     var tierRows = selectable.map(function (tier) {
       var val = Math.max(0, parseInt(viewState.windowDraft[tier.id], 10) || 0);
       var pct = totalWindow > 0 ? Math.min(100, Math.round((val / Math.max(totalWindow, 1)) * 100)) : 0;
+      var isTopSurplus = tier.id === topPaidId;
       var input = h('input', {
         type: 'number',
         min: '0',
         max: '200',
         className: 'studio-input',
         value: String(val),
-        'aria-label': tier.name + ' chapter window',
+        'aria-label': tier.name + ' target window',
         onChange: function (e) {
           viewState.windowDraft[tier.id] = Math.max(0, parseInt(e.target.value, 10) || 0);
           renderBody();
@@ -231,12 +272,14 @@
       });
       return h('div', { className: 'tier-window-row' },
         h('div', { className: 'tier-window-top' },
-          h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
             h('span', { className: 'tier-badge-btn', dataset: { tier: tier.slug || '' } },
               h('span', { className: 'tier-dot' }),
               tier.name
             ),
-            h('span', { className: 'studio-mono studio-muted', style: { fontSize: '11px' } }, 'rank ' + (tier.tier_rank || 0))
+            h('span', { className: 'studio-mono studio-muted', style: { fontSize: '11px' } },
+              'rank ' + (tier.tier_rank || 0) + (isTopSurplus ? ' · variable surplus' : '')
+            )
           ),
           h('div', { className: 'stepper-row' },
             h('button', {
@@ -268,54 +311,80 @@
 
     var rulesPanel = h('div', { className: 'admin-panel' },
       h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
-        h('h2', null, 'Rolling Window Policy'),
+        h('h2', null, 'Target Windows & Release Defaults'),
         h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: '7px', fontSize: '12.5px', cursor: 'pointer' } },
           enabledCheckbox,
-          'Policy enabled'
+          'Targets enabled'
         )
       ),
       stories.length
         ? h('label', { className: 'field-label' }, 'Story', storySelect)
         : h('div', { className: 'warn-banner' }, 'No stories found.'),
       h('p', { className: 'studio-muted', style: { margin: 0, fontSize: '12px', lineHeight: '1.5' } },
-        'Higher-rank tiers claim the newest published non-NSFW chapters first. Older chapters beyond all windows become Free. Webnovel Pass (rank 5) is excluded from rolling slices.'
+        'Target counts (e.g. 6 / 3 / 3) are reported in the Writer Tally Strip; they are never silently forced. Top paid tier acts as variable surplus (0+). Daily chapter advances happen in Writer → Chapters → Advance +1.'
       ),
       h('div', { style: { display: 'grid', gap: '12px' } }, tierRows),
+      h('div', { className: 'discord-settings-block' },
+        h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
+          h('h3', { style: { margin: 0, fontSize: '13px', fontWeight: '600', color: 'var(--text)' } }, 'Discord & Announcement Defaults'),
+          testWebhookBtn
+        ),
+        viewState.discordDraft.announcements_paused
+          ? h('div', { className: 'warn-banner', style: { margin: 0 } }, 'Emergency kill-switch active: automatic Discord announcements are PAUSED for this story. Reader chapter access remains 100% live.')
+          : null,
+        h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', cursor: 'pointer', color: viewState.discordDraft.announcements_paused ? 'var(--bad)' : 'var(--text-soft)' } },
+          pausedCheck,
+          'Pause automatic Discord announcements (emergency kill-switch)'
+        ),
+        h('div', { style: { display: 'grid', gridTemplateColumns: '140px 1fr', gap: '10px' } },
+          h('label', { className: 'field-label' }, 'Grace window (sec)', graceInput),
+          h('label', { className: 'field-label' }, 'Optional Discord role ID', roleIdInput)
+        ),
+        h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', cursor: 'pointer', color: 'var(--text-soft)' } },
+          hideMatureCheck,
+          'Hide mature (18+) chapter titles in Discord embeds'
+        )
+      ),
       h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', paddingTop: '6px' } },
-        h('span', { className: 'studio-mono studio-muted', style: { fontSize: '11.5px' } }, 'Total gated window: ' + totalWindow + ' chapters'),
-        h('div', { style: { display: 'flex', gap: '8px' } }, saveBtn, recalcBtn)
+        h('span', { className: 'studio-mono studio-muted', style: { fontSize: '11.5px' } }, 'Target advance total: ' + totalWindow + ' chapters'),
+        saveBtn
       )
     );
 
-    var matrixCells = matrix.map(function (entry) {
+    var matrixCells = distribution.map(function (entry) {
       var ch = entry.chapter;
-      var subLabel = entry.status === 'nsfw'
-        ? 'NSFW (kept)'
-        : entry.status === 'free'
-          ? 'Free'
-          : entry.tier ? entry.tier.name : 'Free';
-      var borderCol = entry.status === 'nsfw'
+      var disp = ch.display_number != null && String(ch.display_number).trim() !== ''
+        ? String(ch.display_number)
+        : String(ch.chapter_order || ch.reading_position || 0);
+      var subLabel = (entry.tier ? entry.tier.name : 'Public') + (entry.isFixed ? ' · Fixed' : '');
+      var borderCol = ch.is_nsfw
         ? 'rgba(240, 113, 120, 0.36)'
         : entry.tier ? 'rgba(233, 198, 108, 0.30)' : 'var(--line)';
       return h('div', {
         className: 'rolling-matrix-cell',
         style: { borderColor: borderCol },
-        title: ch.title || ''
+        title: '#' + (ch.reading_position || '?') + ' · ' + (ch.title || '')
       },
-        h('strong', null, 'Ch. ' + (ch.chapter_order || 0)),
+        h('strong', null, 'Ch. ' + disp),
         h('span', {
-          style: { color: entry.status === 'nsfw' ? 'var(--bad)' : entry.tier ? 'var(--brand)' : 'var(--good)' }
+          style: { color: ch.is_nsfw ? 'var(--bad)' : entry.tier ? 'var(--brand)' : 'var(--good)' }
         }, subLabel)
       );
     });
 
     var matrixPanel = h('div', { className: 'admin-panel' },
-      h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' } },
-        h('h2', null, 'Live Chapter Matrix Preview'),
-        h('span', { className: 'studio-mono studio-muted', style: { fontSize: '11.5px' } }, matrix.length + ' published')
+      h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
+        h('h2', null, 'Current Live Chapter Distribution'),
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
+          h('span', { className: 'studio-mono studio-muted', style: { fontSize: '11.5px' } }, distribution.length + ' published'),
+          h('button', {
+            type: 'button', className: 'btn ghost sm',
+            onClick: function () { window.StudioRouter.navigate('#/writer/chapters'); }
+          }, 'Open Writer → Chapters')
+        )
       ),
-      matrix.length
-        ? h('div', { className: 'rolling-matrix', style: { maxHeight: '420px', overflowY: 'auto' } }, matrixCells)
+      distribution.length
+        ? h('div', { className: 'rolling-matrix', style: { maxHeight: '460px', overflowY: 'auto' } }, matrixCells)
         : h('div', { className: 'studio-empty', style: { padding: '24px 12px' } }, 'No published chapters found for this story.')
     );
 

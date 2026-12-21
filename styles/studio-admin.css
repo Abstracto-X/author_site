@@ -156,6 +156,15 @@
 .tier-window-bar-track { height: 5px; border-radius: 999px; background: var(--elev-0); overflow: hidden; }
 .tier-window-bar-fill { height: 100%; border-radius: 999px; }
 
+.discord-settings-block {
+  display: grid;
+  gap: 10px;
+  padding: 13px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--elev-1);
+}
+
 .usage-bar-track { width: 68px; height: 4px; border-radius: 999px; background: var(--elev-0); overflow: hidden; margin-top: 4px; }
 .usage-bar-fill { height: 100%; border-radius: 999px; background: var(--brand); }
 

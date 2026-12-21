@@ -85,6 +85,11 @@
     openTabIds: [],
     activeChapterId: '',
     accessListChapterIds: new Set(),
+    storyPolicy: null,
+    releaseBatches: [],
+    chapterSchedules: [],
+    releasePreviewState: null,
+    arrangeMode: false,
 
     // Sticky safety lock (never cleared once tripped until full reload)
     saveOutcomeUncertain: false,
@@ -205,7 +210,39 @@
   }
 
   function getSelectableTiers() {
-    return state.tiers.filter(function (t) { return t.slug !== 'webnovel-pass'; });
+    return (state.tiers || [])
+      .filter(function (t) { return t && t.is_active !== false; })
+      .slice()
+      .sort(function (a, b) { return (Number(a.tier_rank) || 0) - (Number(b.tier_rank) || 0); });
+  }
+
+  function getPaidTiers() {
+    return getSelectableTiers().filter(function (t) { return (Number(t.tier_rank) || 0) >= 10; });
+  }
+
+  function getChapterSelectableTiers(isNsfw) {
+    var active = getSelectableTiers();
+    if (isNsfw) {
+      return active
+        .filter(function (t) { return (Number(t.tier_rank) || 0) >= 5; })
+        .map(function (t) {
+          return Object.assign({}, t, {
+            displayLabel: t.slug === 'webnovel-pass' ? (t.name + ' (NSFW floor)') : t.name
+          });
+        });
+    }
+    return [{
+      id: null,
+      slug: 'public',
+      name: 'Public (Free)',
+      displayLabel: 'Public (Free)',
+      tier_rank: 0,
+      is_active: true
+    }].concat(
+      active
+        .filter(function (t) { return (Number(t.tier_rank) || 0) >= 10; })
+        .map(function (t) { return Object.assign({}, t, { displayLabel: t.name }); })
+    );
   }
 
   function set(patch) {
@@ -256,6 +293,8 @@
     getChapter: getChapter,
     getTier: getTier,
     getSelectableTiers: getSelectableTiers,
+    getPaidTiers: getPaidTiers,
+    getChapterSelectableTiers: getChapterSelectableTiers,
     set: set,
     on: on,
     off: off,

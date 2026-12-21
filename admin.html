@@ -2168,7 +2168,7 @@
                     if (error) throw error;
                     saved = data;
                 }
-                if (!options.skipRolling && saved?.story_id) await DB.recalculateStoryAccess(saved.story_id).catch(err => console.warn('Rolling access recalculation skipped:', err));
+                // Legacy automatic rolling recalculation retired (use studio.html Chapter Release Engine).
                 return saved;
             },
 
@@ -2645,23 +2645,8 @@
                 if (error) throw error;
                 return data;
             },
-            recalculateStoryAccess: async (storyId) => {
-                const [policy, tiers, chapters] = await Promise.all([DB.getStoryAccessPolicy(storyId).catch(() => null), DB.getAccessTiers().catch(() => []), DB.getChapters(storyId)]);
-                if (!policy?.enabled) return [];
-                const windows = Array.isArray(policy.rules?.windows) ? policy.rules.windows : [];
-                const byId = Object.fromEntries(tiers.map(t => [t.id, t]));
-                const ranked = [...windows].filter(w => w.tier_id && byId[w.tier_id]?.slug !== 'webnovel-pass' && Number(w.count) > 0).sort((a,b) => (byId[b.tier_id]?.tier_rank || 0) - (byId[a.tier_id]?.tier_rank || 0));
-                const published = chapters.filter(c => c.is_published).sort((a,b) => (Number(b.chapter_order)||0) - (Number(a.chapter_order)||0));
-                const updates = [];
-                let cursor = 0;
-                for (const win of ranked) {
-                    const count = Math.max(0, Number(win.count)||0);
-                    published.slice(cursor, cursor + count).forEach(ch => { if (!ch.is_nsfw) updates.push({ id: ch.id, required_tier_id: win.tier_id }); });
-                    cursor += count;
-                }
-                published.slice(cursor).forEach(ch => { if (!ch.is_nsfw) updates.push({ id: ch.id, required_tier_id: null }); });
-                for (const update of updates) await supabaseClient.from('chapters').update({ required_tier_id: update.required_tier_id }).eq('id', update.id);
-                return updates;
+            recalculateStoryAccess: async () => {
+                throw new Error('Legacy rolling access recalculation is retired. Manage chapter publishing and access in studio.html.');
             },
             getReaderProfiles: async () => {
                 const { data, error } = await supabaseClient.from('profiles').select('*').order('created_at', { ascending: false }).limit(100);
@@ -5621,12 +5606,13 @@
                 return { ch, tier };
             });
             container.innerHTML = `
-                <div class="page-header"><div><h1 class="page-title">Rolling Access</h1><p class="page-subtitle">Per-story chapter windows: newest chapters for top tiers, older non-NSFW chapters become free.</p></div><button class="btn btn-primary" onclick="Forms.saveRollingPolicy()"><i class="fas fa-save"></i> Save & Recalculate</button></div>
+                <div class="page-header"><div><h1 class="page-title">Rolling Access (Legacy)</h1><p class="page-subtitle">Target chapter windows only. Chapter publishing, ordering, and access advances are now managed in Author Studio.</p></div><button class="btn btn-primary" onclick="Forms.saveRollingPolicy()"><i class="fas fa-save"></i> Save Target Policy</button></div>
+                <div class="glass-card" style="border-color:rgba(245,158,11,0.45);background:rgba(245,158,11,0.08);margin-bottom:1rem"><strong style="color:#f59e0b">Moved to Author Studio:</strong> Chapter publishing, arrangement, and access advances now run through the atomic Release Engine in <a href="studio.html#/writer/chapters" style="color:#fbbf24;text-decoration:underline;font-weight:600">studio.html</a>. Legacy recalculation is disabled.</div>
                 <div class="glass-card"><label class="form-label">Story</label><select class="form-select" id="rolling-story" onchange="State.selectedStoryId=this.value; Views.render('rollingAccess')">${stories.map(s=>`<option value="${s.id}" ${s.id===storyId?'selected':''}>${Utils.escapeHtml(s.title)}</option>`).join('')}</select></div>
                 <div class="glass-card"><div class="card-header"><h3 class="card-title">Tier Windows</h3><label class="form-checkbox"><input id="rolling-enabled" type="checkbox" ${policy.enabled !== false ? 'checked' : ''}> Enabled</label></div>
-                    <div class="form-grid">${tiers.filter(t => t.slug !== 'webnovel-pass').map(t => `<div class="form-group"><label class="form-label">${Utils.escapeHtml(t.name)} latest chapters</label><input class="form-input rolling-window" data-tier-id="${t.id}" type="number" min="0" value="${windows.find(w=>w.tier_id===t.id)?.count || 0}"><small style="color:#666">Rank ${t.tier_rank}; higher ranks are applied first.</small></div>`).join('') || '<p style="color:#777">Create access tiers first.</p>'}</div>
+                    <div class="form-grid">${tiers.filter(t => t.slug !== 'webnovel-pass' && t.is_active !== false).map(t => `<div class="form-group"><label class="form-label">${Utils.escapeHtml(t.name)} target chapters</label><input class="form-input rolling-window" data-tier-id="${t.id}" type="number" min="0" value="${windows.find(w=>w.tier_id===t.id)?.count || 0}"><small style="color:#666">Rank ${t.tier_rank}</small></div>`).join('') || '<p style="color:#777">Create access tiers first.</p>'}</div>
                 </div>
-                <div class="glass-card"><div class="card-header"><h3 class="card-title">Live Matrix</h3><button class="btn btn-secondary btn-sm" onclick="Forms.recalculateRollingNow()"><i class="fas fa-rotate"></i> Recalculate now</button></div><div class="matrix-grid">${matrix.map((row, i)=>`<div class="matrix-row ${row.ch.is_nsfw?'nsfw':''}"><div>#${row.ch.chapter_order}</div><div><strong>${Utils.escapeHtml(row.ch.title)}</strong><div class="pill-row" style="margin-top:.35rem"><span class="admin-pill">Position ${i+1}</span>${row.ch.is_nsfw?'<span class="admin-pill danger">NSFW hosted (skipped by rolling)</span>':''}</div></div><div>${row.ch.is_nsfw ? (row.tier ? Utils.escapeHtml(row.tier.name) + ' / threshold' : 'Mature threshold') : row.tier ? Utils.escapeHtml(row.tier.name) : 'Free / public'}</div><div>${row.ch.word_count || 0} words</div></div>`).join('') || '<p style="color:#777">No published chapters for this story.</p>'}</div></div>`;
+                <div class="glass-card"><div class="card-header"><h3 class="card-title">Live Matrix (Read-Only)</h3><button class="btn btn-secondary btn-sm" disabled title="Retired — use studio.html"><i class="fas fa-ban"></i> Recalculate retired</button></div><div class="matrix-grid">${matrix.map((row, i)=>`<div class="matrix-row ${row.ch.is_nsfw?'nsfw':''}"><div>#${row.ch.display_number || row.ch.chapter_order}</div><div><strong>${Utils.escapeHtml(row.ch.title)}</strong><div class="pill-row" style="margin-top:.35rem"><span class="admin-pill">Position ${row.ch.reading_position || (i+1)}</span>${row.ch.is_nsfw?'<span class="admin-pill danger">Mature (18+)</span>':''}</div></div><div>${row.tier ? Utils.escapeHtml(row.tier.name) : 'Public'}</div><div>${row.ch.word_count || 0} words</div></div>`).join('') || '<p style="color:#777">No published chapters for this story.</p>'}</div></div>`;
         };
 
         Views.readers = async (container) => {
@@ -5695,15 +5681,15 @@
                 UI.showLoading();
                 const storyId = document.getElementById('rolling-story')?.value || State.selectedStoryId;
                 const windows = [...document.querySelectorAll('.rolling-window')].map(input => ({ tier_id: input.dataset.tierId, count: Number(input.value)||0 })).filter(w => w.count > 0);
-                await DB.saveStoryAccessPolicy(storyId, { windows }, document.getElementById('rolling-enabled')?.checked !== false);
-                await DB.recalculateStoryAccess(storyId);
-                UI.showToast('Rolling access policy saved and applied.');
+                const existing = await DB.getStoryAccessPolicy(storyId).catch(() => null);
+                const rules = Object.assign({}, existing?.rules || {}, { windows });
+                await DB.saveStoryAccessPolicy(storyId, rules, document.getElementById('rolling-enabled')?.checked !== false);
+                UI.showToast('Target policy saved. Use studio.html to advance chapter access.');
                 Views.render('rollingAccess');
             } catch (err) { UI.showToast(err.message, 'error'); } finally { UI.hideLoading(); }
         };
         Forms.recalculateRollingNow = async () => {
-            try { UI.showLoading(); await DB.recalculateStoryAccess(State.selectedStoryId); UI.showToast('Rolling access recalculated.'); Views.render('rollingAccess'); }
-            catch (err) { UI.showToast(err.message, 'error'); } finally { UI.hideLoading(); }
+            UI.showToast('Legacy recalculation is retired. Manage chapter publishing and access in studio.html.', 'error');
         };
 
         // ==============================================

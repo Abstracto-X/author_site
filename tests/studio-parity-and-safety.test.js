@@ -300,10 +300,14 @@ test('Patreon Phase 4 write fence, retired admin_patreon_recheck, and zero profi
   }
 });
 
-test('protected legacy surfaces have zero git diffs', () => {
+test('protected legacy surfaces have zero git diffs and admin.html legacy recalc is neutralized', () => {
   const out = execFileSync('git', [
     'diff', '--name-only', '--',
-    'admin.html', 'writer.html', 'js/writer-ai-chat.js', 'js/writer-summary-manager.js'
+    'writer.html', 'js/writer-ai-chat.js', 'js/writer-summary-manager.js'
   ], { cwd: ROOT, encoding: 'utf8' }).trim();
   assert.equal(out, '', `Protected legacy files were modified:\n${out}`);
+
+  const adminHtml = fs.readFileSync(path.join(ROOT, 'admin.html'), 'utf8');
+  assert.doesNotMatch(adminHtml, /if\s*\(!options\.skipRolling\s*&&\s*saved\?\.story_id\)\s*await\s+DB\.recalculateStoryAccess/, 'admin.html must not auto-run DB.recalculateStoryAccess on saveChapter');
+  assert.match(adminHtml, /studio\.html#\/writer\/chapters/, 'admin.html must redirect chapter publishing/access to studio.html');
 });

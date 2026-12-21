@@ -146,11 +146,25 @@
     return { stories: stories, tiers: tiers };
   }
 
+  var GUARDED_CHAPTER_FIELDS = ['is_published', 'required_tier_id', 'release_behavior', 'reading_position'];
+
+  function stripGuardedChapterFields(record) {
+    var copy = Object.assign({}, record);
+    for (var i = 0; i < GUARDED_CHAPTER_FIELDS.length; i++) {
+      delete copy[GUARDED_CHAPTER_FIELDS[i]];
+    }
+    return copy;
+  }
+
   async function listChapters(storyId) {
     var sb = ensureClient();
     if (!storyId) return [];
     var res = await withWriterDeadline(
-      sb.from('chapters').select('*').eq('story_id', storyId).order('chapter_order', { ascending: true }),
+      sb.from('chapters')
+        .select('*')
+        .eq('story_id', storyId)
+        .order('reading_position', { ascending: true })
+        .order('id', { ascending: true }),
       20000, 'Chapter index'
     );
     var rows = unwrap(res) || [];
@@ -162,8 +176,9 @@
 
   async function saveChapter(id, record) {
     var sb = ensureClient();
-    var payload = Object.assign({}, record, {
-      word_count: countWords(record.content || ''),
+    var base = id ? stripGuardedChapterFields(record || {}) : Object.assign({}, record || {});
+    var payload = Object.assign({}, base, {
+      word_count: countWords((record && record.content) || ''),
       updated_at: new Date().toISOString()
     });
     var res = await runWriterMutation(function (signal) {
@@ -177,7 +192,8 @@
 
   async function updateChapterFields(id, fields) {
     var sb = ensureClient();
-    var payload = Object.assign({}, fields, { updated_at: new Date().toISOString() });
+    var safeFields = stripGuardedChapterFields(fields || {});
+    var payload = Object.assign({}, safeFields, { updated_at: new Date().toISOString() });
     var res = await runWriterMutation(function (signal) {
       return sb.from('chapters').update(payload).eq('id', id).select().single().abortSignal(signal);
     }, { label: 'Chapter update' });
@@ -185,32 +201,39 @@
   }
 
   async function bulkUpdateChapterNsfw(storyId, ids, flag) {
-    var sb = ensureClient();
     if (!storyId || !Array.isArray(ids) || !ids.length) return [];
-    var res = await runWriterMutation(function (signal) {
-      return sb.from('chapters')
-        .update({ is_nsfw: Boolean(flag), updated_at: new Date().toISOString() })
-        .eq('story_id', storyId)
-        .eq('is_published', true)
-        .in('id', ids)
-        .select('id,is_nsfw,updated_at')
-        .abortSignal(signal);
-    }, { label: 'Bulk mature access update' });
-    return unwrap(res) || [];
+    var changes = ids.map(function (chId) {
+      return { chapter_id: chId, is_nsfw: Boolean(flag) };
+    });
+    var res = await applyChapterReleaseBatch(storyId, {
+      mode: 'manual',
+      changes: changes,
+      announce_discord: false,
+      summary_label: (flag ? 'Mark NSFW' : 'Clear NSFW') + ' (' + ids.length + ' chapters)'
+    });
+    if (!res || res.ok === false) {
+      throw new Error((res && res.message) || 'Bulk mature access update failed.');
+    }
+    await listChapters(storyId);
+    return Array.isArray(res.chapter_movements) ? res.chapter_movements : [];
   }
 
   async function bulkUpdateChapterTier(storyId, ids, tierId) {
-    var sb = ensureClient();
     if (!storyId || !Array.isArray(ids) || !ids.length) return [];
-    var res = await runWriterMutation(function (signal) {
-      return sb.from('chapters')
-        .update({ required_tier_id: tierId || null, updated_at: new Date().toISOString() })
-        .eq('story_id', storyId)
-        .in('id', ids)
-        .select('id,required_tier_id,updated_at')
-        .abortSignal(signal);
-    }, { label: 'Bulk tier update' });
-    return unwrap(res) || [];
+    var changes = ids.map(function (chId) {
+      return { chapter_id: chId, required_tier_id: tierId || null };
+    });
+    var res = await applyChapterReleaseBatch(storyId, {
+      mode: 'manual',
+      changes: changes,
+      announce_discord: false,
+      summary_label: 'Manual bulk tier update (' + ids.length + ' chapters)'
+    });
+    if (!res || res.ok === false) {
+      throw new Error((res && res.message) || 'Bulk tier update failed.');
+    }
+    await listChapters(storyId);
+    return Array.isArray(res.chapter_movements) ? res.chapter_movements : [];
   }
 
   async function deleteChapter(id) {
@@ -222,26 +245,17 @@
     return true;
   }
 
-  async function updateStoryMatureThreshold(storyId, maxChapter) {
-    var sb = ensureClient();
-    var safe = Math.max(0, parseInt(maxChapter, 10) || 0);
-    var res = await runWriterMutation(function (signal) {
-      return sb.from('stories')
-        .update({ mature_code_max_chapter: safe, updated_at: new Date().toISOString() })
-        .eq('id', storyId)
-        .select()
-        .single()
-        .abortSignal(signal);
-    }, { label: 'Story mature threshold update' });
-    return unwrap(res);
+  async function updateStoryMatureThreshold() {
+    throw new Error('stories.mature_code_max_chapter is retired. Set Mature Access Pass directly on chapters via the Release Engine.');
   }
 
   async function saveStory(id, record) {
     var sb = ensureClient();
     var payload = Object.assign({}, record, { updated_at: new Date().toISOString() });
-    // Repo-managed appearance boundaries: never write theme_color / loader_theme from Studio.
+    // Repo-managed appearance boundaries and retired cutoff: never write these from Studio.
     delete payload.theme_color;
     delete payload.loader_theme;
+    delete payload.mature_code_max_chapter;
     var res = await runWriterMutation(function (signal) {
       var q = id
         ? sb.from('stories').update(payload).eq('id', id).select().single()
@@ -418,12 +432,12 @@
   }
 
   // --------------------------------------------------------------------------
-  // Media Posts & Gallery Lookups (for Editor visual thumbnail picker modals)
+  // Media Posts & Gallery Lookups (for Editor visual thumbnail picker modals & readiness checks)
   // --------------------------------------------------------------------------
   async function getMediaPostsLookup(storyId) {
     var sb = ensureClient();
     var query = sb.from('media_posts')
-      .select('id,title,caption,story_id,is_published,is_nsfw,studio_managed,updated_at,media_post_items(id,media_type,media_url,poster_url,blur_thumb_url,sort_order,duration_seconds,content_label,studio_audience)')
+      .select('id,title,caption,story_id,is_published,is_nsfw,required_tier_id,studio_managed,updated_at,media_post_items(id,media_type,media_url,poster_url,blur_thumb_url,sort_order,duration_seconds,content_label,studio_audience,required_tier_id,has_tier_override)')
       .order('updated_at', { ascending: false })
       .limit(80);
     if (storyId) query = query.or('story_id.eq.' + storyId + ',story_id.is.null');
@@ -449,6 +463,9 @@
           duration_seconds: Number(it.duration_seconds) || 0,
           content_label: it.content_label || (row.is_nsfw ? 'nsfw' : 'sfw'),
           audience: it.studio_audience || 'public',
+          studio_audience: it.studio_audience || 'public',
+          required_tier_id: it.required_tier_id || null,
+          has_tier_override: Boolean(it.has_tier_override),
           _thumb_raw: rawThumb,
           _needs_sign: needsSign,
           thumb_url: needsSign ? '' : rawThumb
@@ -465,6 +482,7 @@
         story_id: row.story_id,
         is_published: Boolean(row.is_published),
         is_nsfw: Boolean(row.is_nsfw),
+        required_tier_id: row.required_tier_id || null,
         studio_managed: Boolean(row.studio_managed),
         updated_at: row.updated_at,
         item_count: mappedItems.length,
@@ -918,7 +936,11 @@
       sb.from('story_access_policies').select('*').eq('story_id', storyId).maybeSingle(),
       20000, 'Story access policy'
     );
-    return unwrap(res);
+    var row = unwrap(res);
+    if (window.StudioState && storyId === window.StudioState.activeStoryId) {
+      window.StudioState.storyPolicy = row;
+    }
+    return row;
   }
 
   async function saveStoryAccessPolicy(storyId, rules, enabled) {
@@ -934,56 +956,239 @@
     return unwrap(res);
   }
 
-  async function recalculateStoryAccess(storyId) {
-    if (window.StudioState && window.StudioState.recalculateInFlight) {
-      throw new Error('Rolling access recalculation is already running.');
-    }
+  // --------------------------------------------------------------------------
+  // Authoritative Chapter Release Engine, Arrangement, Schedules & Discord RPCs
+  // --------------------------------------------------------------------------
+  async function computeStoryReleaseFingerprint(storyId) {
     var sb = ensureClient();
-    if (window.StudioState) window.StudioState.recalculateInFlight = true;
-    try {
-      var loaded = await Promise.all([
-        getStoryAccessPolicy(storyId),
-        withWriterDeadline(sb.from('reader_access_tiers').select('*').order('tier_rank', { ascending: true }), 20000, 'Tiers'),
-        listChapters(storyId)
-      ]);
-      var policy = loaded[0];
-      var tiers = unwrap(loaded[1]) || [];
-      var chapters = loaded[2] || [];
-      if (!policy || !policy.enabled) return [];
-      var windows = policy.rules && Array.isArray(policy.rules.windows) ? policy.rules.windows : [];
-      var byId = {};
-      tiers.forEach(function (t) { byId[t.id] = t; });
-      var ranked = windows.slice()
-        .filter(function (w) { return w.tier_id && byId[w.tier_id] && byId[w.tier_id].slug !== 'webnovel-pass' && Number(w.count) > 0; })
-        .sort(function (a, b) { return (byId[b.tier_id].tier_rank || 0) - (byId[a.tier_id].tier_rank || 0); });
-      var published = chapters.filter(function (c) { return c.is_published; })
-        .sort(function (a, b) { return (Number(b.chapter_order) || 0) - (Number(a.chapter_order) || 0); });
-      var updates = [];
-      var cursor = 0;
-      ranked.forEach(function (win) {
-        var count = Math.max(0, Number(win.count) || 0);
-        published.slice(cursor, cursor + count).forEach(function (ch) {
-          if (!ch.is_nsfw) updates.push({ id: ch.id, required_tier_id: win.tier_id });
-        });
-        cursor += count;
-      });
-      published.slice(cursor).forEach(function (ch) {
-        if (!ch.is_nsfw) updates.push({ id: ch.id, required_tier_id: null });
-      });
-      for (var i = 0; i < updates.length; i++) {
-        var upd = updates[i];
-        var res = await runWriterMutation(function (signal) {
-          return sb.from('chapters')
-            .update({ required_tier_id: upd.required_tier_id, updated_at: new Date().toISOString() })
-            .eq('id', upd.id)
-            .abortSignal(signal);
-        }, { label: 'Rolling access update' });
-        unwrap(res);
-      }
-      return updates;
-    } finally {
-      if (window.StudioState) window.StudioState.recalculateInFlight = false;
+    var res = await withWriterDeadline(
+      sb.rpc('compute_story_release_fingerprint', { p_story_id: storyId }),
+      20000, 'Story release fingerprint'
+    );
+    return unwrap(res);
+  }
+
+  async function previewChapterRelease(storyId, request) {
+    var sb = ensureClient();
+    var res = await withWriterDeadline(
+      sb.rpc('preview_chapter_release', {
+        p_story_id: storyId,
+        p_request: request || {}
+      }),
+      20000, 'Chapter release preview'
+    );
+    var data = unwrap(res);
+    if (window.StudioState) window.StudioState.releasePreviewState = data;
+    return data;
+  }
+
+  async function applyChapterReleaseBatch(storyId, request, expectedFingerprint, idempotencyKey) {
+    var sb = ensureClient();
+    var idem = idempotencyKey || makeUniqueId();
+    var res = await runWriterMutation(function (signal) {
+      return sb.rpc('apply_chapter_release_batch', {
+        p_story_id: storyId,
+        p_request: request || {},
+        p_expected_fingerprint: expectedFingerprint || null,
+        p_idempotency_key: idem
+      }).abortSignal(signal);
+    }, { label: 'Apply chapter release' });
+    return unwrap(res);
+  }
+
+  async function unpublishChapters(storyId, chapterIds, idempotencyKey) {
+    var sb = ensureClient();
+    var idem = idempotencyKey || makeUniqueId();
+    var res = await runWriterMutation(function (signal) {
+      return sb.rpc('unpublish_chapters', {
+        p_story_id: storyId,
+        p_chapter_ids: Array.isArray(chapterIds) ? chapterIds : [],
+        p_idempotency_key: idem
+      }).abortSignal(signal);
+    }, { label: 'Unpublish chapter' });
+    return unwrap(res);
+  }
+
+  async function undoChapterReleaseBatch(storyId, batchId, idempotencyKey) {
+    var sb = ensureClient();
+    var idem = idempotencyKey || makeUniqueId();
+    var res = await runWriterMutation(function (signal) {
+      return sb.rpc('undo_chapter_release_batch', {
+        p_story_id: storyId,
+        p_batch_id: batchId,
+        p_idempotency_key: idem
+      }).abortSignal(signal);
+    }, { label: 'Undo release batch' });
+    return unwrap(res);
+  }
+
+  async function updateReleaseBatchPostingStatus(batchIds, status) {
+    var sb = ensureClient();
+    var res = await runWriterMutation(function (signal) {
+      return sb.rpc('update_release_batch_posting_status', {
+        p_batch_ids: Array.isArray(batchIds) ? batchIds : [],
+        p_status: status
+      }).abortSignal(signal);
+    }, { label: 'Update release posting status' });
+    return unwrap(res);
+  }
+
+  async function reorderStoryChapters(storyId, orderedChapterIds, renumberMode, options, expectedFingerprint) {
+    var sb = ensureClient();
+    var res = await runWriterMutation(function (signal) {
+      return sb.rpc('reorder_story_chapters', {
+        p_story_id: storyId,
+        p_ordered_chapter_ids: Array.isArray(orderedChapterIds) ? orderedChapterIds : [],
+        p_renumber_mode: renumberMode || 'preserve',
+        p_options: options || {},
+        p_expected_fingerprint: expectedFingerprint || null
+      }).abortSignal(signal);
+    }, { label: 'Reorder story chapters' });
+    return unwrap(res);
+  }
+
+  async function insertChapterAtPosition(storyId, anchorChapterId, placement, title, expectedFingerprint, displayNumber, options) {
+    var sb = ensureClient();
+    var cleanDisp = displayNumber != null && String(displayNumber).trim() !== '' ? String(displayNumber).trim() : null;
+    var res = await runWriterMutation(function (signal) {
+      return sb.rpc('insert_chapter_at_position', {
+        p_story_id: storyId,
+        p_anchor_chapter_id: anchorChapterId || null,
+        p_placement: placement || 'after',
+        p_title: title || 'Untitled Chapter',
+        p_expected_fingerprint: expectedFingerprint || null,
+        p_display_number: cleanDisp,
+        p_options: options || {}
+      }).abortSignal(signal);
+    }, { label: 'Insert chapter' });
+    return unwrap(res);
+  }
+
+  async function listReleaseBatches(storyId, limit) {
+    var sb = ensureClient();
+    if (!storyId) return [];
+    var lim = Number(limit) > 0 ? Number(limit) : 50;
+    var res = await withWriterDeadline(
+      sb.from('chapter_release_batches')
+        .select('*, chapter_release_batch_items(*), discord_announcements(*)')
+        .eq('story_id', storyId)
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .limit(lim),
+      20000, 'Release history'
+    );
+    var rows = unwrap(res) || [];
+    if (window.StudioState && storyId === window.StudioState.activeStoryId) {
+      window.StudioState.releaseBatches = rows;
     }
+    return rows;
+  }
+
+  async function listChapterSchedules(storyId) {
+    var sb = ensureClient();
+    if (!storyId) return [];
+    var res = await withWriterDeadline(
+      sb.from('chapter_release_schedules')
+        .select('*')
+        .eq('story_id', storyId)
+        .order('release_at', { ascending: true }),
+      20000, 'Chapter release schedules'
+    );
+    var rows = unwrap(res) || [];
+    if (window.StudioState && storyId === window.StudioState.activeStoryId) {
+      window.StudioState.chapterSchedules = rows;
+    }
+    return rows;
+  }
+
+  async function upsertChapterReleaseSchedule(params) {
+    var sb = ensureClient();
+    var p = params || {};
+    var res = await runWriterMutation(function (signal) {
+      return sb.rpc('upsert_chapter_release_schedule', {
+        p_story_id: p.story_id,
+        p_chapter_id: p.chapter_id,
+        p_schedule_kind: p.schedule_kind,
+        p_target_tier_id: p.target_tier_id || null,
+        p_release_at: p.release_at,
+        p_advance_mode: p.advance_mode || 'none',
+        p_show_reader_timer: p.show_reader_timer !== false,
+        p_announce_discord: p.announce_discord !== false,
+        p_schedule_id: p.schedule_id || null
+      }).abortSignal(signal);
+    }, { label: 'Save chapter schedule' });
+    return unwrap(res);
+  }
+
+  async function cancelChapterReleaseSchedule(scheduleId) {
+    var sb = ensureClient();
+    var res = await runWriterMutation(function (signal) {
+      return sb.rpc('cancel_chapter_release_schedule', {
+        p_schedule_id: scheduleId
+      }).abortSignal(signal);
+    }, { label: 'Cancel chapter schedule' });
+    return unwrap(res);
+  }
+
+  async function requestDiscordAnnouncementAction(announcementId, action) {
+    var sb = ensureClient();
+    var res = await runWriterMutation(function (signal) {
+      return sb.rpc('request_discord_announcement_action', {
+        p_announcement_id: announcementId,
+        p_action: action
+      }).abortSignal(signal);
+    }, { label: 'Discord announcement ' + (action || 'action') });
+    return unwrap(res);
+  }
+
+  async function invokeChapterReleaseDispatcher(payload) {
+    var sb = ensureClient();
+    var cfg = supabaseConfig();
+    var sessionRes = await withWriterDeadline(sb.auth.getSession(), 20000, 'Studio session');
+    var session = sessionRes && sessionRes.data && sessionRes.data.session;
+    if (!session || !session.access_token) {
+      return { ok: false, error: 'unauthorized', message: 'Your Studio session expired. Sign in again.' };
+    }
+    try {
+      var response = await withWriterDeadline(fetch(cfg.url + '/functions/v1/chapter-release-dispatcher', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + session.access_token,
+          apikey: cfg.anonKey,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(payload || {})
+      }), 20000, 'Chapter release dispatcher');
+      var body = await response.json().catch(function () { return null; });
+      if (response.status === 404) {
+        return {
+          ok: false,
+          not_deployed: true,
+          status: 404,
+          message: 'Discord dispatcher Edge Function is not deployed yet.'
+        };
+      }
+      if (!response.ok) {
+        return {
+          ok: false,
+          status: response.status,
+          error: (body && body.error) || ('http_' + response.status),
+          message: (body && body.message) || ('Dispatcher returned HTTP ' + response.status + '.')
+        };
+      }
+      return Object.assign({ ok: true }, body || {});
+    } catch (err) {
+      return {
+        ok: false,
+        not_deployed: true,
+        error: 'dispatcher_unavailable',
+        message: (err && err.message) || 'Could not reach chapter-release-dispatcher (may not be deployed yet).'
+      };
+    }
+  }
+
+  async function recalculateStoryAccess() {
+    throw new Error('Legacy sequential rolling access recalculation is retired. Use Writer -> Chapters -> Advance +1 (Chapter Release Engine) instead.');
   }
 
   async function listAccessTiers() {
@@ -1392,6 +1597,20 @@
     getStoryAccessPolicy: getStoryAccessPolicy,
     saveStoryAccessPolicy: saveStoryAccessPolicy,
     recalculateStoryAccess: recalculateStoryAccess,
+    computeStoryReleaseFingerprint: computeStoryReleaseFingerprint,
+    previewChapterRelease: previewChapterRelease,
+    applyChapterReleaseBatch: applyChapterReleaseBatch,
+    unpublishChapters: unpublishChapters,
+    undoChapterReleaseBatch: undoChapterReleaseBatch,
+    updateReleaseBatchPostingStatus: updateReleaseBatchPostingStatus,
+    reorderStoryChapters: reorderStoryChapters,
+    insertChapterAtPosition: insertChapterAtPosition,
+    listReleaseBatches: listReleaseBatches,
+    listChapterSchedules: listChapterSchedules,
+    upsertChapterReleaseSchedule: upsertChapterReleaseSchedule,
+    cancelChapterReleaseSchedule: cancelChapterReleaseSchedule,
+    requestDiscordAnnouncementAction: requestDiscordAnnouncementAction,
+    invokeChapterReleaseDispatcher: invokeChapterReleaseDispatcher,
     listAccessTiers: listAccessTiers,
     saveAccessTier: saveAccessTier,
     deleteAccessTier: deleteAccessTier,

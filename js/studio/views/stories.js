@@ -199,13 +199,6 @@
       })
     );
     var worldTitleInput = h('input', { type: 'text', className: 'studio-input', value: (story && story.world_title) || '', placeholder: 'Optional world label' });
-    var cutoffInput = h('input', {
-      type: 'number',
-      min: '0',
-      step: '1',
-      className: 'studio-input',
-      value: String((story && story.mature_code_max_chapter) != null ? story.mature_code_max_chapter : 0)
-    });
     var shortDescInput = h('textarea', { className: 'studio-textarea', rows: 2, placeholder: 'One-line card summary…' });
     shortDescInput.value = (story && story.short_description) || '';
     var synopsisInput = h('textarea', { className: 'studio-textarea', rows: 4, placeholder: 'Full story synopsis…' });
@@ -232,10 +225,9 @@
         h('label', { className: 'field-label' }, 'Title', titleInput),
         h('label', { className: 'field-label' }, 'Slug', slugInput)
       ),
-      h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' } },
+      h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' } },
         h('label', { className: 'field-label' }, 'Genre', genreInput),
-        h('label', { className: 'field-label' }, 'Status', statusSelect),
-        h('label', { className: 'field-label' }, 'Mature code cutoff', cutoffInput)
+        h('label', { className: 'field-label' }, 'Status', statusSelect)
       ),
       h('div', { style: { display: 'grid', gridTemplateColumns: '1fr auto', gap: '10px', alignItems: 'end' } },
         h('label', { className: 'field-label' }, 'World title', worldTitleInput),
@@ -299,8 +291,7 @@
                   synopsis: synopsisInput.value.trim(),
                   cover_image_url: coverUrl || null,
                   background_image_url: bgUrl || null,
-                  is_published: pubCheck.checked,
-                  mature_code_max_chapter: Math.max(0, parseInt(cutoffInput.value, 10) || 0)
+                  is_published: pubCheck.checked
                 };
 
                 await window.StudioDB.saveStory(editing ? story.id : null, record);
@@ -371,9 +362,6 @@
           ? h('p', { style: { margin: 0, fontSize: '12.5px', color: 'var(--text-soft)', lineHeight: '1.5' } }, story.short_description)
           : null,
         h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' } },
-          h('span', { className: 'status-pill', style: { fontFamily: 'var(--mono)' } },
-            'Cutoff: Ch. ' + (story.mature_code_max_chapter != null ? story.mature_code_max_chapter : 0)
-          ),
           h('span', { className: 'repo-lock-chip', style: { padding: '3px 8px', fontSize: '11px' }, title: 'Repo-managed theme_color' },
             accent ? h('span', { className: 'color-swatch', style: { background: accent, width: '11px', height: '11px' } }) : null,
             accent || 'repo accent'
