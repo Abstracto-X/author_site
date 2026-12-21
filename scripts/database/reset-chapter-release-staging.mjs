@@ -1054,6 +1054,29 @@ ALTER TABLE public.chapters DISABLE TRIGGER chapter_publish_notifications;
 
 -- Guard 3: STRICTLY delete ONLY fixture-owned rows registered in public.staging_fixture_registry
 -- Never touch @example.invalid users, Patreon entitlements, provider_connections, mappings, or patreon_reconciler_*
+DO $$
+BEGIN
+  IF to_regclass('public.chapter_release_batches') IS NOT NULL
+     AND EXISTS (
+       SELECT 1 FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'reader_email_queue' AND column_name = 'release_batch_id'
+     ) THEN
+    EXECUTE '
+      DELETE FROM public.reader_email_queue
+      WHERE release_batch_id IN (
+              SELECT id FROM public.chapter_release_batches
+              WHERE story_id IN (SELECT entity_id FROM public.staging_fixture_registry WHERE entity_type = ''story'')
+            )
+         OR (
+              status = ''canceled''
+              AND release_batch_id IS NULL
+              AND notification_id IS NULL
+              AND error IN (''Release batch undone'', ''Chapter unpublished'')
+            )';
+  END IF;
+END;
+$$;
+
 DELETE FROM public.reader_email_queue
 WHERE user_id IN (SELECT entity_id FROM public.staging_fixture_registry WHERE entity_type = 'user')
    OR notification_id IN (
