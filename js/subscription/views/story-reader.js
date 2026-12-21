@@ -83,7 +83,7 @@ VIEWS.story = function(){
           ${progressBar(pct)}
           <div class="story-progress-meta">
             <span><b>${readableCount}</b> open</span>
-            <span><b>${lockedCount}</b> member-locked</span>
+            <span><b>${lockedCount}</b> locked</span>
           </div>
           ${nextUnread?`<div class="reader-note" style="margin-top:8px">Up next: <strong>${esc(nextUnread.title)}</strong></div>`:""}
         </div>
@@ -174,13 +174,16 @@ function getLockTierClass(ch) {
 }
 function getLockColor(ch) { return chapterTierVisual(ch).accent; }
 function chapterTierVisual(ch) {
-  if (ch.maturePassWindow || ch.access_state_backend === 'locked_mature_code' || (ch.is_nsfw && !ch.required_tier_id))
-    return { rgb:'225, 29, 72', accent:'#fb7185', label:ch.access_state_backend === 'locked_tier' ? 'Unavailable' : 'Mature Pass' };
+  if (ch.access_state_backend === 'temporarily_unavailable' || ch.state === 'temporarily_unavailable') {
+    return { rgb:'148, 163, 184', accent:'#94a3b8', label:'Unavailable' };
+  }
+  if (ch.maturePassWindow || ch.required_tier_slug === 'webnovel-pass' || ch.access_state_backend === 'locked_mature_code' || (ch.is_nsfw && !ch.required_tier_id))
+    return { rgb:'225, 29, 72', accent:'#fb7185', label:ch.access_state_backend === 'locked_tier' ? 'Unavailable' : (ch.required_tier_name || 'Mature Access Pass') };
   if (!ch.required_tier_id) {
-    return { rgb:'16, 185, 129', accent:'#34d399', label:'Free Access' };
+    return { rgb:'16, 185, 129', accent:'#34d399', label:'Public' };
   }
   const visual = CONFIG.tierPresentation?.[ch.required_tier_id];
-  return { rgb:visual?.rgb || '148, 163, 184', accent:visual?.accent || '#94a3b8', label:ch.required_tier_name || ch.tier || 'Member Access' };
+  return { rgb:visual?.rgb || '148, 163, 184', accent:visual?.accent || '#94a3b8', label:ch.required_tier_name || ch.tier || 'Subscriber access' };
 }
 
 
@@ -206,6 +209,8 @@ function chapterGridCard(ch, story) {
   
   const tierClass = locked ? getLockTierClass(ch) : "";
   const tierVisual = chapterTierVisual(ch);
+  const heading = typeof formatChapterHeading === "function" ? formatChapterHeading(ch) : ch.title;
+  const countdownHtml = locked && typeof renderUnlockCountdownPill === "function" ? renderUnlockCountdownPill(ch, { compact: true }) : "";
   
   return `
   <div class="chapter-card chapter-access-coded ${read?'read':''} ${locked?'locked':''} ${tierClass} ${now_?'now':''}" style="${story?storyAccentVars(story):''}${chapterTierStyle(ch)}" ${act}>
@@ -218,16 +223,17 @@ function chapterGridCard(ch, story) {
         ${ch.is_nsfw ? `<span class="badge mature" style="background:rgba(225,29,72,0.14); color:#fb7185; border:1px solid rgba(225,29,72,0.28); font-size:0.68rem; padding:2px 8px; border-radius:12px;">18+</span>` : ''}
         ${r.isEarly ? `<span class="badge early" style="background:rgba(224,138,74,0.12); color:var(--early); border:1px solid rgba(224,138,74,0.2); font-size:0.68rem; padding:2px 8px; border-radius:12px;">Early</span>` : ''}
         ${illus ? `<span class="badge illus" style="background:rgba(111,182,201,0.12); color:var(--frost, #6fb6c9); border:1px solid rgba(111,182,201,0.2); font-size:0.68rem; padding:2px 8px; border-radius:12px;">Illus</span>` : ''}
-        <button class="chapter-share" type="button" data-act="share-chapter" data-chapter-id="${ch.id}" aria-label="Share direct link to ${esc(ch.title)}" title="Share chapter link">${I.share}</button>
+        <button class="chapter-share" type="button" data-act="share-chapter" data-chapter-id="${ch.id}" aria-label="Share direct link to ${esc(heading)}" title="Share chapter link">${I.share}</button>
       </div>
     </div>
     <div class="chapter-card-body" style="display:flex; flex-direction:column; flex-grow:1;">
-      <div class="chapter-card-title">${ch.title}</div>
+      <div class="chapter-card-title">${esc(heading)}</div>
       <div class="chapter-card-meta">
         <span style="display:inline-flex; align-items:center; gap:4px;">${icon('clock')}${ch.wordCount || (ch.readTime * 220)} words</span>
         ${ch.state === 'key' ? `<span style="color:var(--key); display:inline-flex; align-items:center; gap:4px;">${icon('key')}Key</span>` : ''}
       </div>
-      ${locked && reasonFor(ch, r) ? `<div class="chapter-card-reason">${reasonFor(ch, r)}</div>` : ''}
+      ${countdownHtml ? `<div class="chapter-card-countdown">${countdownHtml}</div>` : ''}
+      ${locked && reasonFor(ch, r) ? `<div class="chapter-card-reason">${esc(reasonFor(ch, r))}</div>` : ''}
     </div>
   </div>`;
 }
@@ -252,16 +258,19 @@ function chapterRow(ch, story){
   const tierClass = locked ? getLockTierClass(ch) : "";
   const tierVisual = chapterTierVisual(ch);
   const tierBadge = `<span class="badge chapter-tier-badge" style="margin-right:8px; font-size:0.72rem; font-weight:600; padding:3px 10px; border-radius:12px; display:inline-flex; align-items:center; gap:6px;"><span class="chapter-tier-dot"></span>${esc(tierVisual.label)}</span>`;
+  const heading = typeof formatChapterHeading === "function" ? formatChapterHeading(ch) : ch.title;
+  const countdownHtml = locked && typeof renderUnlockCountdownPill === "function" ? renderUnlockCountdownPill(ch, { compact: true }) : "";
       
   return `<div class="row chapter-access-coded ${read?'read':''} ${now_?'now':''} ${locked?'locked':''} ${tierClass}" style="${story?storyAccentVars(story):''}${chapterTierStyle(ch)}" ${act}>
     <span class="num">${statusIcon}</span>
     <span class="body">
-      <span class="t"><span class="tt">${ch.title}</span>${ch.is_nsfw?badge('mature','18+'):''}${r.isEarly?badge('early','Early'):''}${illus?badge('illus','Illus'):''}${ch.state==='key'?badge('key','Key'):''}</span>
+      <span class="t"><span class="tt">${esc(heading)}</span>${ch.is_nsfw?badge('mature','18+'):''}${r.isEarly?badge('early','Early'):''}${illus?badge('illus','Illus'):''}${ch.state==='key'?badge('key','Key'):''}</span>
       <span class="sub">${meta([axInline(r),`${ch.wordCount || (ch.readTime * 220)} words`,cmt?`<i>${I.msg}</i>${cmt}`:"",ch.publicDate?`<i>${I.calendar}</i>Public ${fmtDate(ch.publicDate)}`:""])}</span>
-      ${(!compact && reasonFor(ch,r))?`<span class="reason">${reasonFor(ch,r)}</span>`:""}
+      ${countdownHtml ? `<span class="chapter-row-countdown">${countdownHtml}</span>` : ""}
+      ${(!compact && reasonFor(ch,r))?`<span class="reason">${esc(reasonFor(ch,r))}</span>`:""}
     </span>
     <span class="cta" style="display:flex; align-items:center;">
-      <button class="chapter-share" type="button" data-act="share-chapter" data-chapter-id="${ch.id}" aria-label="Share direct link to ${esc(ch.title)}" title="Share chapter link" style="margin-right:8px">${I.share}</button>
+      <button class="chapter-share" type="button" data-act="share-chapter" data-chapter-id="${ch.id}" aria-label="Share direct link to ${esc(heading)}" title="Share chapter link" style="margin-right:8px">${I.share}</button>
       ${tierBadge}
       ${ctaFor(ch,r,story,{small:true})}
     </span>
@@ -270,15 +279,53 @@ function chapterRow(ch, story){
 
 /* ============ READER ============ */
 let currentChapter = null;
+function readerTemporarilyUnavailable(info, storyOverride){
+  const story = storyOverride || (info?.story_id ? (D.STORIES || []).find(s => s.id === info.story_id) : null) || null;
+  const accentStyle = story ? storyAccentVars(story) : "";
+  const dispNum = info?.display_number ? `Chapter ${esc(info.display_number)}` : "Chapter";
+  return `<div class="locked-fallback" style="${accentStyle}">
+    <div class="chapter-unavailable-card">
+      <div class="emblem" style="width:76px;height:76px;margin:0 auto 16px">${I.alert}</div>
+      <h1>This chapter is temporarily unavailable.</h1>
+      <p class="muted">The author has temporarily pulled this chapter for updates or review. It is not a subscription or account error.</p>
+      ${story ? `<div class="faint" style="font-size:.82rem;margin-bottom:18px">${esc(story.title)}${info?.display_number ? ` · ${dispNum}` : ""}</div>` : ""}
+      <div class="col-flex" style="gap:9px;max-width:300px;margin:0 auto">
+        ${story ? `<button class="btn story block" data-nav="/story/${esc(story.slug)}/chapters">${I.list}Browse ${esc(story.title)}</button>` : ""}
+        <button class="btn ghost block" data-nav="/library">${I.library}Back to library</button>
+      </div>
+    </div>
+  </div>`;
+}
 VIEWS.read = function(){
-  const found = byId(route.params.id);
-  if(!found) return notFound("Chapter");
+  const targetId = route.params.id;
+  const found = byId(targetId);
+  if (!found) {
+    currentChapter = null;
+    if (typeof directChapterProbeCache !== "undefined" && typeof probeDirectReaderChapter === "function") {
+      const probe = directChapterProbeCache[targetId];
+      if (!probe && typeof getSupabase === "function" && getSupabase()) {
+        probeDirectReaderChapter(targetId).then(() => {
+          if (route.name === "read" && route.params.id === targetId) render({ noTransition: true });
+        });
+        return `<div class="reader-loading" style="padding-top:120px"><div class="reader-spinner" style="margin-bottom:12px"></div><h3>Opening chapter</h3><p>Checking chapter availability…</p></div>`;
+      }
+      if (probe?.status === "loading") {
+        return `<div class="reader-loading" style="padding-top:120px"><div class="reader-spinner" style="margin-bottom:12px"></div><h3>Opening chapter</h3><p>Checking chapter availability…</p></div>`;
+      }
+      if (probe?.status === "temporarily_unavailable") {
+        return readerTemporarilyUnavailable(probe);
+      }
+    }
+    return notFound("Chapter");
+  }
   const {ch, story, index} = found; currentChapter = found;
   setStoryAccent(story);
   const r = chapterResolved(ch);
+  if (r.state === "temporarily_unavailable" || ch.contentErrorCode === "temporarily_unavailable") {
+    return readerTemporarilyUnavailable({ story_id: story.id, display_number: typeof chapterDisplayNumber === "function" ? chapterDisplayNumber(ch) : null }, story);
+  }
   if (r.state === "preview") return readerPreview(ch, story, index, r);
   if (!isReadable(r)) return readerLocked(ch, story, index, r);
-  if (ch.backend && ch.is_nsfw && story.mature_code_max_chapter === null && ch.external_url) return readerExternalChapter(ch, story, index, r);
   if (ch.backend && !ch.content) {
     if (!ch.contentLoading && !ch.contentError) loadReaderChapterFromBackend(ch.id).then(() => render());
     const message = ch.contentError || "Loading secure chapter text from Supabase...";
@@ -441,10 +488,11 @@ function readerExternalChapter(ch, story, index, r){
 function readerPreview(ch, story, index, r){
   const st=store.settings;
   const themeClass=`theme-${normalizeReaderTheme(st.readerTheme)}`;
+  const tierLabel = ch.required_tier_name || ch.tier || "Subscriber access";
   return readerShell(themeClass, `
     <div class="badge preview" style="margin-bottom:14px">${I.eye}Preview</div>
-    <h1 class="ch-title">${ch.title}</h1>
-    <div class="ch-by">${story.title} &middot; preview &middot; ${ch.tier||"member access"} to unlock full chapter</div>
+    <h1 class="ch-title">${esc(typeof formatChapterHeading === "function" ? formatChapterHeading(ch) : ch.title)}</h1>
+    <div class="ch-by">${esc(story.title)} &middot; preview &middot; Requires ${esc(tierLabel)} or higher</div>
     
     ${readerNavButtons(ch, story, index)}
     
@@ -454,9 +502,9 @@ function readerPreview(ch, story, index, r){
       <div class="top"></div>
       <div class="inner">
         <h3>You've reached the end of the preview</h3>
-        <p>Unlock the full chapter — and ${countReadable()} others — to continue ${story.title}. The complete text loads only after access is verified; nothing is hidden behind a blur.</p>
+        <p>Unlock the full chapter — and ${countReadable()} others — to continue ${esc(story.title)}. The complete text loads only after access is verified; nothing is hidden behind a blur.</p>
         <div class="col-flex" style="gap:9px;max-width:340px;margin:0 auto">
-          <button class="btn story block" data-lock="${ch.id}">${I.lockOpen}Unlock with ${ch.tier||"member access"}</button>
+          <button class="btn story block" data-lock="${ch.id}">${I.lockOpen}Unlock with ${esc(tierLabel)}</button>
           <button class="btn ghost block" data-sheet="redeem">${I.key}Redeem an access key</button>
           ${ch.publicDate?`<div class="faint" style="font-size:.76rem">Or wait for the public release on <b style="color:var(--read-fg, var(--text))">${fmtDate(ch.publicDate)}</b> (in ${daysUntil(ch.publicDate)} days).</div>`:""}
         </div>
@@ -466,22 +514,38 @@ function readerPreview(ch, story, index, r){
     ${readerNavButtons(ch, story, index)}
   `);
 }
+function renderUnlockCountdownPanel(ch){
+  if (typeof chapterUnlockCountdown !== "function") return "";
+  const cd = chapterUnlockCountdown(ch);
+  if (!cd) return "";
+  const pill = renderUnlockCountdownPill(ch);
+  const sub = cd.personal
+    ? `Scheduled for ${cd.localDateTime} in your local time.`
+    : `Scheduled to open for ${cd.targetTierName} on ${cd.localDateTime}.`;
+  return `<div class="unlock-countdown-panel ${cd.personal ? "is-personal" : "is-info"}">
+    <div class="unlock-countdown-panel-head">${pill}</div>
+    <p class="faint" style="font-size:.78rem;margin:6px 0 0">${esc(sub)}</p>
+  </div>`;
+}
 function readerLocked(ch, story, index, r){
-  const isMatureCodeGate = ch.access_state_backend === "locked_mature_code";
+  const isMatureCodeGate = ch.access_state_backend === "locked_mature_code" || ch.required_tier_slug === "webnovel-pass";
+  const heading = typeof formatChapterHeading === "function" ? formatChapterHeading(ch) : ch.title;
+  const countdownPanel = renderUnlockCountdownPanel(ch);
   if (ch.is_nsfw && !ch.required_tier_id && !isMatureCodeGate && !isReadable(r)) {
-    return `<div class="locked-fallback"><h2>${esc(ch.title)}</h2><p class="muted">${esc(reasonFor(ch,r))}</p>
+    return `<div class="locked-fallback"><h2>${esc(heading)}</h2><p class="muted">${esc(reasonFor(ch,r))}</p>
       <button class="btn ghost" data-nav="/story/${esc(story.slug)}" data-act="close-sheet">Back to book</button></div>`;
   }
   if (isMatureCodeGate) {
     return `<div class="locked-fallback" style="${storyAccentVars(story)}">
       <div class="emblem" style="width:84px;height:84px">${I.key}</div>
-      <h1>${esc(ch.title)}</h1>
+      <h1>${esc(heading)}</h1>
       <div class="sub">${esc(story.title)}</div>
       <div class="card" style="max-width:460px;margin:0 auto 18px;text-align:left">
-        <div class="ax locked" style="font-size:1rem;margin-bottom:8px"><span class="ic" style="width:20px;height:20px">${I.lock}</span>Mature chapter access required</div>
-        <p class="muted" style="font-size:.9rem;margin:0 0 6px">You do not have access to this chapter. Please subscribe or use an access code to access this chapter.</p>
-        <p class="faint" style="font-size:.76rem;margin:0">Sign in to redeem a lifetime Webnovel access code or connect an active membership.</p>
+        <div class="ax locked" style="font-size:1rem;margin-bottom:8px"><span class="ic" style="width:20px;height:20px">${I.lock}</span>Mature Access Pass required</div>
+        <p class="muted" style="font-size:.9rem;margin:0 0 6px">${esc(reasonFor(ch,r))}</p>
+        <p class="faint" style="font-size:.76rem;margin:0">Sign in to redeem a lifetime Mature Access Pass code or connect an active paid subscription.</p>
       </div>
+      ${countdownPanel}
       <div class="col-flex" style="gap:9px;max-width:340px;margin:0 auto">
         <button class="btn story block" data-act="open-membership">${I.vault}Subscribe</button>
         <button class="btn ghost block" data-act="redeem-access-code" data-chapter-id="${esc(ch.id)}">${I.key}Redeem Access Code</button>
@@ -490,18 +554,22 @@ function readerLocked(ch, story, index, r){
       </div>
     </div>`;
   }
+  const tierHeading = ch.required_tier_name && ch.required_tier_name !== "Public"
+    ? `Requires ${ch.required_tier_name} or higher`
+    : accessTag(r)[1];
   return `<div class="locked-fallback" style="${storyAccentVars(story)}">
     <div class="emblem" style="width:84px;height:84px">${r.state==='expired'?I.lockOpen:r.state==='pending'?I.sync:r.state==='key'?I.key:I.lock}</div>
-    <h1>${ch.title}</h1>
-    <div class="sub">${story.title}</div>
+    <h1>${esc(heading)}</h1>
+    <div class="sub">${esc(story.title)}</div>
     <div class="card" style="max-width:420px;margin:0 auto 18px;text-align:left">
-      <div class="ax ${accessTag(r)[0]}" style="font-size:1rem;margin-bottom:8px"><span class="ic" style="width:20px;height:20px">${accessTag(r)[2]}</span>${accessTag(r)[1]}</div>
-      <p class="muted" style="font-size:.86rem;margin:0 0 4px">${reasonFor(ch,r)}</p>
+      <div class="ax ${accessTag(r)[0]}" style="font-size:1rem;margin-bottom:8px"><span class="ic" style="width:20px;height:20px">${accessTag(r)[2]}</span>${esc(tierHeading)}</div>
+      <p class="muted" style="font-size:.86rem;margin:0 0 4px">${esc(reasonFor(ch,r))}</p>
       <p class="faint" style="font-size:.76rem;margin:0">The full text for this chapter is never sent to your browser until access is verified server-side.</p>
     </div>
+    ${countdownPanel}
     <div class="col-flex" style="gap:9px;max-width:340px;margin:0 auto">
       ${ch.state==='preview'?`<button class="btn story block" data-preview="${ch.id}">${I.eye}Read the preview</button>`:""}
-      <button class="btn ${ch.state==='preview'?'ghost':'story'} block" data-lock="${ch.id}">${I.lockOpen}${r.state==='expired'?'Renew access':'Unlock options'}</button>
+      <button class="btn ${ch.state==='preview'?'ghost':'story'} block" data-lock="${ch.id}">${I.lockOpen}${r.state==='expired'?'Renew subscription':'Unlock options'}</button>
       <button class="btn ghost block" data-act="share-chapter" data-chapter-id="${ch.id}">${I.share}Share direct link</button>
       <button class="btn ghost block" data-act="expected-access">${I.help}Expected this to be unlocked?</button>
       <button class="btn ghost" data-nav="/story/${story.slug}">${I.book}Back to book</button>

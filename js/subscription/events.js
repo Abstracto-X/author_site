@@ -267,6 +267,75 @@ function updateReaderBar(){
   if (nextBtn) nextBtn.disabled = idx < 0 || idx >= chapters.length - 1;
 }
 
+/* ============ live unlock countdown ticks ============ */
+let unlockCountdownTimer = null;
+let unlockCountdownVisibilityBound = false;
+let unlockCountdownRefreshCooldownUntil = 0;
+let unlockCountdownRefreshInFlight = false;
+function stopUnlockCountdowns(){
+  if (unlockCountdownTimer) {
+    clearTimeout(unlockCountdownTimer);
+    unlockCountdownTimer = null;
+  }
+}
+function tickUnlockCountdowns(){
+  stopUnlockCountdowns();
+  if (typeof document === "undefined") return;
+  const nodes = [...document.querySelectorAll("[data-unlock-countdown][data-unlock-at]")];
+  if (!nodes.length) return;
+  const nowMs = Date.now();
+  let anyUnderOneHour = false;
+  let anyExpired = false;
+
+  nodes.forEach(el => {
+    const targetMs = Date.parse(el.dataset.unlockAt || "");
+    if (!Number.isFinite(targetMs)) return;
+    const remainingMs = targetMs - nowMs;
+    const labelEl = el.querySelector("[data-unlock-label]") || el;
+    if (remainingMs <= 0) {
+      el.classList.add("is-processing");
+      el.dataset.unlockProcessing = "1";
+      labelEl.textContent = "Release processing…";
+      anyExpired = true;
+      return;
+    }
+    if (remainingMs < 3600000) anyUnderOneHour = true;
+    const personal = el.dataset.unlockPersonal === "1";
+    const compact = el.dataset.unlockCompact === "1";
+    if (personal && typeof formatUnlockDuration === "function") {
+      const dur = formatUnlockDuration(remainingMs);
+      labelEl.textContent = compact ? `Unlocks in ${dur}` : `Unlocks for you in ${dur}`;
+    }
+  });
+
+  if (anyExpired && !unlockCountdownRefreshInFlight && nowMs >= unlockCountdownRefreshCooldownUntil) {
+    unlockCountdownRefreshInFlight = true;
+    unlockCountdownRefreshCooldownUntil = nowMs + 20000;
+    const refreshWork = typeof refreshBackendChapterAccess === "function"
+      ? refreshBackendChapterAccess().catch(() => false)
+      : Promise.resolve(false);
+    refreshWork.finally(() => {
+      unlockCountdownRefreshInFlight = false;
+      if (typeof render === "function") render({ preserveScroll: true, noTransition: true });
+    });
+    return;
+  }
+
+  if (document.visibilityState === "hidden") return;
+  const delayMs = anyUnderOneHour ? 1000 : 60000;
+  unlockCountdownTimer = setTimeout(tickUnlockCountdowns, delayMs);
+}
+function setupUnlockCountdowns(){
+  if (!unlockCountdownVisibilityBound && typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") tickUnlockCountdowns();
+      else stopUnlockCountdowns();
+    });
+    unlockCountdownVisibilityBound = true;
+  }
+  tickUnlockCountdowns();
+}
+
 /* ============ after-render hooks ============ */
 let lastScroll=0;
 function afterRender(){
@@ -285,6 +354,7 @@ function afterRender(){
   if (typeof setupHomeArchive === "function") setupHomeArchive();
   if (route.name === "media" && typeof setupMediaStream === "function") setupMediaStream();
   if (typeof scheduleMediaFeedRefresh === "function") scheduleMediaFeedRefresh();
+  setupUnlockCountdowns();
   if (isReader){ setupReader(); if (window.ChapterMediaEmbed && typeof window.ChapterMediaEmbed.mountAll === "function") window.ChapterMediaEmbed.mountAll(); }
   if (window.ReaderGuides && typeof window.ReaderGuides.afterRender === "function") window.ReaderGuides.afterRender();
   maybeShowWhatsNew();

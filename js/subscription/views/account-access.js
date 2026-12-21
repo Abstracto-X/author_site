@@ -20,9 +20,75 @@ function curatedUpdateCard(update,index){
 
 /* ============ CALENDAR ============ */
 VIEWS.calendar = function(){
-  return `<div class="reader-workspace">
-    ${readerPageHeading("Release Calendar","Upcoming public and member releases.",`<a class="btn ghost" href="#/updates" data-nav="/updates">Latest updates ${I.chevR}</a>`)}
-    ${readerEmptyState("calendar","No calendar entries","A release calendar is not available. Find published chapters in Updates.",`<a class="btn story" href="#/updates" data-nav="/updates">${I.feed}Open Updates</a>`)}
+  const nowMs = Date.now();
+  const upcoming = [];
+  (D.STORIES || []).forEach(story => {
+    (story.chapters || []).forEach(ch => {
+      if (!ch.next_unlock_at) return;
+      const ts = Date.parse(ch.next_unlock_at);
+      if (!Number.isFinite(ts) || ts <= nowMs) return;
+      upcoming.push({ story, ch, ts });
+    });
+  });
+  upcoming.sort((a, b) => (a.ts - b.ts) || (Number(a.ch.reading_position || 0) - Number(b.ch.reading_position || 0)));
+
+  const groups = new Map();
+  upcoming.forEach(entry => {
+    const d = new Date(entry.ts);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    if (!groups.has(key)) {
+      let label = fmtDate(entry.ch.next_unlock_at);
+      try {
+        label = d.toLocaleDateString(undefined, { weekday:"long", month:"long", day:"numeric" });
+      } catch (_) {}
+      groups.set(key, { label, items: [] });
+    }
+    groups.get(key).items.push(entry);
+  });
+
+  const scheduleHtml = groups.size
+    ? `<div class="calendar-schedule-list">${[...groups.values()].map(group => `
+      <section class="calendar-day-group reader-panel">
+        <h2 class="calendar-day-heading">${esc(group.label)}</h2>
+        <div class="calendar-day-rows">${group.items.map(({ story, ch, ts }) => {
+          const r = chapterResolved(ch);
+          const readable = isReadable(r);
+          const act = readable ? `data-read="${esc(ch.id)}"` : `data-lock="${esc(ch.id)}"`;
+          const heading = typeof formatChapterHeading === "function" ? formatChapterHeading(ch) : ch.title;
+          const targetName = ch.next_unlock_tier_name || (ch.is_nsfw ? "Mature Access Pass" : "Public");
+          let timeStr = "";
+          try {
+            timeStr = new Date(ts).toLocaleTimeString(undefined, { hour:"numeric", minute:"2-digit" });
+          } catch (_) {
+            timeStr = fmtDate(ch.next_unlock_at);
+          }
+          const countdownHtml = readable
+            ? `<span class="badge free">Available to you now</span>`
+            : (typeof renderUnlockCountdownPill === "function" ? renderUnlockCountdownPill(ch) : "");
+          return `<button type="button" class="calendar-schedule-row" style="${storyAccentVars(story)}" ${act}>
+            <span class="calendar-schedule-time">${esc(timeStr)}</span>
+            <span class="calendar-schedule-main">
+              <span class="calendar-schedule-story">${esc(story.title)}</span>
+              <strong class="calendar-schedule-title">${esc(heading)}${ch.is_nsfw ? ` <span class="badge mature">18+</span>` : ""}</strong>
+              <span class="calendar-schedule-meta">
+                <span class="badge">Drops to ${esc(targetName)}</span>
+                ${countdownHtml}
+              </span>
+            </span>
+            <span class="calendar-schedule-cta">${readable ? `${I.play}Read` : `${I.lock}Details`}</span>
+          </button>`;
+        }).join("")}</div>
+      </section>`).join("")}</div>`
+    : readerEmptyState(
+      "calendar",
+      "No upcoming scheduled releases",
+      "When upcoming chapter drops are scheduled, their countdowns will appear here in your local time.",
+      `<a class="btn story" href="#/updates" data-nav="/updates">${I.feed}Open Updates</a>`
+    );
+
+  return `<div class="reader-workspace calendar-page">
+    ${readerPageHeading("Release Calendar", upcoming.length ? `${upcoming.length} upcoming scheduled chapter ${upcoming.length === 1 ? "drop" : "drops"} in your local time.` : "Upcoming scheduled chapter drops in your local time.", `<a class="btn ghost" href="#/updates" data-nav="/updates">Latest updates ${I.chevR}</a>`)}
+    ${scheduleHtml}
   </div>`;
 };
 
@@ -65,7 +131,7 @@ VIEWS.vault = function(){
   const locked=D.STORIES.reduce((n,s)=>n+s.chapters.filter(c=>!isReadable(chapterResolved(c))&&c.state!=="unavailable").length,0);
   const story=D.STORIES.find(s=>s.slug===D.PRIMARY_SLUG)||D.STORIES[0];
   const cover=story?homeSafeMediaUrl(story.cover_image_url||story.cover):"";
-  const title=P.admin?"The archive is yours to explore." : P.level>0 ? (P.tier||"Member access") : P.pending ? "Finding your membership." : "There is more to the story.";
+  const title=P.admin?"The archive is yours to explore." : P.level>0 ? (P.tier||"Subscriber access") : P.pending ? "Finding your membership." : "There is more to the story.";
   const description=P.admin?"Your admin profile can read all published chapters. This is separate from a paid membership."
     : P.level>0 ? "Your membership is connected. Explore the chapters available to you, or manage your connections here."
     : P.pending?"Your provider is being checked. Your chapter access will update when verification finishes."
@@ -82,7 +148,7 @@ VIEWS.vault = function(){
           ${P.signedIn?`<button class="btn ghost" data-act="open-membership">${I.user}Your membership</button>`:`<button class="btn primary" data-act="open-membership">${I.user}Sign in to connect</button>`}
         </div>
         ${cover?`<figure class="vault-cover"><img src="${esc(cover)}" alt="${esc(story.title)}" loading="lazy"><figcaption>${esc(story.title)}</figcaption></figure>`:''}
-        <dl class="vault-counts"><div><dt>Chapters you can read</dt><dd>${readable}</dd></div><div><dt>Member chapters locked</dt><dd>${locked}</dd></div></dl>
+        <dl class="vault-counts"><div><dt>Chapters you can read</dt><dd>${readable}</dd></div><div><dt>Chapters locked</dt><dd>${locked}</dd></div></dl>
       </section>
       <section class="reader-panel vault-connections" aria-labelledby="vault-connections-title"><h2 id="vault-connections-title">Your connections</h2><p class="reader-note">Connect the account that holds your membership. Access is checked automatically.</p>
         <div class="provider-list">${providers.map(([name,key])=>providerCard(name,key,providerIsConnected(key),activeProviderTier(key),null,"Not connected")).join("")||'<p>No membership providers are currently available.</p>'}</div>
@@ -210,12 +276,12 @@ VIEWS.notifications = function(){
 /* ============ BENEFITS ============ */
 VIEWS.benefits = function(){
   const b=[
-    {i:"book",t:"Member chapters",d:"Read the chapters included in your current access tier as soon as they are released."},
-    {i:"spark",t:"The visual archive",d:"Explore published character artwork, with mature collections available to eligible members."},
+    {i:"book",t:"Subscriber chapters",d:"Read the chapters included in your current access tier as soon as they are released."},
+    {i:"spark",t:"The visual archive",d:"Explore published character artwork, with mature collections available to eligible subscribers."},
     {i:"eye",t:"Read your way",d:"Customize chapter page colors, brightness, text size, line spacing, reading width, and Dyslexia mode."}
   ];
   return `<div class="reader-workspace benefits-page">
-    ${readerPageHeading("Membership Benefits","What member access unlocks across the archive.",`<a class="btn ghost" href="#/vault" data-nav="/vault">Open the Vault ${I.chevR}</a>`)}
+    ${readerPageHeading("Membership Benefits","What a subscription or access pass unlocks across the archive.",`<a class="btn ghost" href="#/vault" data-nav="/vault">Open the Vault ${I.chevR}</a>`)}
     <div class="reader-benefits-grid">${b.map(x=>`<section class="reader-panel benefit-card"><span class="reader-section-icon" aria-hidden="true">${I[x.i]}</span><div><h2>${esc(x.t)}</h2><p class="reader-note">${esc(x.d)}</p></div></section>`).join("")}</div>
     <section class="reader-panel benefits-cta">
       <div><h2>Ready to connect your membership?</h2><p class="reader-note">Link your Patreon or Boosty-connected Discord account, or redeem an access key in the Vault.</p></div>

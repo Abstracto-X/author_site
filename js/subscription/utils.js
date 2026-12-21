@@ -84,6 +84,9 @@ applyTheme();
 /* ============ access-state resolver ============ */
 function chapterResolved(ch) {
   const P = persona();
+  if (ch.access_state_backend === "temporarily_unavailable" || ch.state === "temporarily_unavailable") {
+    return { state:"temporarily_unavailable", isEarly:false };
+  }
   // Backend catalogs already apply the exact tier-rank and entitlement rules.
   // Do not turn every paid tier into access to every published chapter here.
   if (ch.backend) {
@@ -99,7 +102,7 @@ function chapterResolved(ch) {
   if (!Number.isFinite(need) || need <= 0) return { state:gateDisplay(ch), isEarly:ch.state === 'early' };
   // active access covers it
   if (P.level >= need) return { state:"unlocked", isEarly: ch.state==="early" };
-  // sync pending (will unlock member-tier content)
+  // sync pending (will unlock subscriber-tier content)
   if (P.pending) {
     if (need <= (P.pendingLevel||0)) return { state:"pending" };
     return { state: gateDisplay(ch) };
@@ -116,22 +119,25 @@ function chapterResolved(ch) {
 }
 // maps an intrinsic chapter gate to what a reader WITHOUT access should see
 function gateDisplay(ch){
+  if (ch.state === "temporarily_unavailable" || ch.access_state_backend === "temporarily_unavailable") return "temporarily_unavailable";
+  if (ch.state === "unavailable") return "unavailable";
   if (ch.state === "preview") return "preview";
   if (ch.state === "early") return "early";
   if (ch.state === "locked") return "locked";
-  // base "unlocked" means member-tier gated — never expose as readable without access
+  // base "unlocked" means subscriber-tier gated — never expose as readable without access
   return "locked";
 }
 function reasonFor(ch, r) {
+  if (r.state === "temporarily_unavailable") return "This chapter is temporarily unavailable.";
   if (r.admin) return "Unlocked by your admin reader override.";
-  if (!isReadable(r) && ch.access_state_backend === "locked_mature_code") {
-    return "You do not have access to this chapter. Please subscribe or use an access code to access this chapter.";
+  if (!isReadable(r) && (ch.access_state_backend === "locked_mature_code" || ch.required_tier_slug === "webnovel-pass")) {
+    return "Requires Mature Access Pass (access code) or an active paid subscription.";
   }
   if (!isReadable(r) && ch.is_nsfw && !ch.required_tier_id) {
     return "This mature chapter is not available yet. Check back after the next release.";
   }
   if (r.state === "pending") return "Verifying your access with Patreon — usually a moment.";
-  if (r.state === "expired") return "Your member access has expired. Renew to continue.";
+  if (r.state === "expired") return "Your subscription access has expired. Renew to continue.";
   if (r.noTier) return "Your provider tier does not include this library.";
   if (r.state === "key") return "Redeem an access key to read this chapter.";
   if (ch.backend && !isReadable(r)) {
@@ -139,7 +145,9 @@ function reasonFor(ch, r) {
     if (statuses.some(s => s?.state === "checking")) return "We are checking your membership automatically.";
     if (statuses.some(s => s?.state === "unavailable")) return "Membership verification is temporarily unavailable. We will retry automatically; you do not need to reconnect.";
     if (statuses.some(s => s?.state === "reconnect")) return "Your membership authorization needs attention. Reconnect your provider in the Vault to continue.";
-    return ch.required_tier_name ? `This chapter requires ${ch.required_tier_name} access or a higher tier.` : "This chapter is not currently available to your account.";
+    return ch.required_tier_name && ch.required_tier_name !== "Public"
+      ? `Requires ${ch.required_tier_name} or higher.`
+      : "This chapter is not currently available to your account.";
   }
   return D.KEY_REASONS[ch.id] || "";
 }
@@ -256,7 +264,7 @@ function hexA(hex,a){ const h=hex.replace("#","");const r=parseInt(h.slice(0,2),
 function accessTag(r){
   if (r.admin) return ["unlocked","Admin Access",I.shield || I.checkCirc,"Read now"];
   const map = {
-    free:["free","Free",I.open,"Read now"],
+    free:["free","Public",I.open,"Read now"],
     unlocked:["unlocked","Unlocked",I.checkCirc,"Read now"],
     preview:["preview","Preview",I.eye,"Preview"],
     early:["early","Early Access",I.hourglass,"Early access"],
@@ -264,7 +272,8 @@ function accessTag(r){
     key:["key","Key",I.key,"Redeem key"],
     pending:["pending","Syncing",I.sync,"Verifying"],
     expired:["expired","Expired",I.lock,"Renew"],
-    unavailable:["error","Unavailable",I.alert,"Unavailable"]
+    unavailable:["error","Unavailable",I.alert,"Unavailable"],
+    temporarily_unavailable:["error","Temporarily unavailable",I.alert,"Unavailable"]
   };
   const m = map[r.state] || map.locked;
   return m;
@@ -286,13 +295,124 @@ function ctaFor(ch, r, story, opts){
   if (r.state === "pending") return `<button class="btn ${opts.small?'sm':''} ${opts.block?'block':''}" data-lock="${cid}">${I.sync}Verifying</button>`;
   if (r.state === "expired") return `<button class="btn ${opts.small?'sm':''} ${opts.block?'block':''}" data-lock="${cid}">${I.lockOpen}Renew</button>`;
   if (r.state === "key") return `<button class="btn ${opts.small?'sm':''} ${opts.block?'block':''}" data-lock="${cid}">${I.key}Redeem key</button>`;
-  if (r.state === "unavailable") return `<button class="btn sm" disabled>Unavailable</button>`;
+  if (r.state === "unavailable" || r.state === "temporarily_unavailable") return `<button class="btn sm" disabled>Unavailable</button>`;
   return `<button class="btn ${opts.small?'sm':''} ${opts.block?'block':''}" data-lock="${cid}">${I.lockOpen}Unlock</button>`;
 }
 
 /* ============ small helpers ============ */
-function fmtDate(iso){ if(!iso) return ""; const m=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]; const d=new Date(iso); return m[d.getMonth()]+" "+d.getDate(); }
-function daysUntil(iso){ if(!iso) return null; const d=new Date(iso); const t=new Date("2026-06-24"); return Math.max(0, Math.round((d-t)/86400000)); }
+function fmtDate(iso){ if(!iso) return ""; const m=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]; const d=new Date(iso); return Number.isFinite(d.getTime()) ? m[d.getMonth()]+" "+d.getDate() : ""; }
+function fmtLocalDateTime(iso){
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return "";
+  try {
+    return d.toLocaleString(undefined, { month:"short", day:"numeric", hour:"numeric", minute:"2-digit" });
+  } catch (_) {
+    return fmtDate(iso);
+  }
+}
+function daysUntil(iso){
+  if (!iso) return null;
+  const targetMs = Date.parse(iso);
+  if (!Number.isFinite(targetMs)) return null;
+  return Math.max(0, Math.round((targetMs - Date.now()) / 86400000));
+}
+function chapterDisplayNumber(ch){
+  if (!ch) return "";
+  if (ch.display_number != null && String(ch.display_number).trim() !== "") return String(ch.display_number).trim();
+  if (Object.prototype.hasOwnProperty.call(ch, "display_number") && ch.display_number === null) return "";
+  return ch.n != null && ch.n !== "" ? String(ch.n) : "";
+}
+function formatChapterHeading(ch){
+  const rawTitle = String(ch?.title || "").trim();
+  if (/^chapter\b/i.test(rawTitle)) return rawTitle;
+  const num = chapterDisplayNumber(ch);
+  return num ? `Chapter ${num}: ${rawTitle}` : rawTitle;
+}
+function viewerEffectiveRank(pOverride){
+  const P = pOverride || (typeof persona === "function" ? persona() : null);
+  if (!P) return 0;
+  if (P.admin) return 999;
+  if (Number.isFinite(Number(P.tierRank))) return Number(P.tierRank);
+  if (Number.isFinite(Number(P.level))) return Number(P.level);
+  if (P.hasKey || (typeof store !== "undefined" && store?.grantedKey)) return 5;
+  return 0;
+}
+function formatUnlockDuration(remainingMs){
+  const totalSec = Math.max(0, Math.floor(remainingMs / 1000));
+  if (totalSec < 60) return `${totalSec}s`;
+  const totalMin = Math.floor(totalSec / 60);
+  if (totalSec < 3600) {
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    return `${mins}m ${String(secs).padStart(2, "0")}s`;
+  }
+  const totalHrs = Math.floor(totalMin / 60);
+  if (totalHrs < 24) {
+    const mins = totalMin % 60;
+    return mins > 0 ? `${totalHrs}h ${mins}m` : `${totalHrs}h`;
+  }
+  const days = Math.floor(totalHrs / 24);
+  const hrs = totalHrs % 24;
+  return hrs > 0 ? `${days}d ${hrs}h` : `${days}d`;
+}
+function chapterUnlockCountdown(ch, viewerRank, nowMs){
+  if (!ch || !ch.next_unlock_at) return null;
+  const now = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const rank = viewerRank !== undefined && viewerRank !== null
+    ? Number(viewerRank)
+    : viewerEffectiveRank();
+  if (ch.can_read_backend === true) return null;
+  if (viewerRank === undefined && typeof chapterResolved === "function" && isReadable(chapterResolved(ch))) return null;
+  if (rank >= 999) return null;
+  const reqRank = ch.required_tier_rank != null ? Number(ch.required_tier_rank) : null;
+  if (reqRank !== null) {
+    const effReq = ch.is_nsfw ? Math.max(5, reqRank) : reqRank;
+    if (rank >= effReq) return null;
+  }
+  const targetMs = Date.parse(ch.next_unlock_at);
+  if (!Number.isFinite(targetMs)) return null;
+  const remainingMs = targetMs - now;
+  if (remainingMs <= 0) return null;
+
+  const rawTargetRank = ch.next_unlock_tier_rank != null
+    ? Number(ch.next_unlock_tier_rank)
+    : (ch.next_unlock_tier_id ? null : 0);
+  if (rawTargetRank === null || !Number.isFinite(rawTargetRank)) return null;
+
+  const effectiveTargetRank = ch.is_nsfw ? Math.max(5, rawTargetRank) : rawTargetRank;
+  const targetTierName = ch.next_unlock_tier_name
+    || (effectiveTargetRank === 0 ? "Public" : effectiveTargetRank === 5 ? "Mature Access Pass" : "Subscribers");
+  const personal = effectiveTargetRank === 0 ? true : rank >= effectiveTargetRank;
+  const durationText = formatUnlockDuration(remainingMs);
+  const shortDate = fmtDate(ch.next_unlock_at);
+  const localDateTime = fmtLocalDateTime(ch.next_unlock_at);
+  const underOneHour = remainingMs < 3600000;
+
+  return {
+    personal,
+    remainingMs,
+    underOneHour,
+    targetIso: ch.next_unlock_at,
+    targetTierName,
+    targetTierRank: effectiveTargetRank,
+    durationText,
+    shortDate,
+    localDateTime,
+    label: personal
+      ? `Unlocks for you in ${durationText}`
+      : `Drops to ${targetTierName} · ${shortDate}`
+  };
+}
+function renderUnlockCountdownPill(ch, opts){
+  const cd = chapterUnlockCountdown(ch);
+  if (!cd) return "";
+  const compact = !!(opts && opts.compact);
+  const extraClass = opts && opts.className ? " " + opts.className : "";
+  const modeClass = cd.personal ? "is-personal" : "is-info";
+  const text = compact && cd.personal ? `Unlocks in ${cd.durationText}` : cd.label;
+  return `<span class="unlock-countdown-pill ${modeClass}${extraClass}" data-unlock-countdown="1" data-unlock-at="${esc(cd.targetIso)}" data-unlock-tier-name="${esc(cd.targetTierName)}" data-unlock-tier-rank="${esc(String(cd.targetTierRank))}" data-unlock-nsfw="${ch.is_nsfw ? "1" : "0"}" data-unlock-chapter-id="${esc(ch.id || "")}" data-unlock-personal="${cd.personal ? "1" : "0"}" data-unlock-compact="${compact ? "1" : "0"}" title="${esc(cd.localDateTime)}">${I.clock}<span data-unlock-label>${esc(text)}</span></span>`;
+}
 function setStoryAccent(s){ document.documentElement.style.setProperty("--s", s.accent); document.documentElement.style.setProperty("--s2", s.accent2); document.documentElement.style.setProperty("--s-soft", hexA(s.accent,0.14)); }
 function getActiveStory() {
   if (typeof route === "undefined" || !route) return D.STORIES && D.STORIES[0];
@@ -361,7 +481,7 @@ function storyCard(s){
   const prog = s.chapters.map(c=>store.progress[c.id]).filter(Boolean);
   const lastUpd = Math.max(0,...s.chapters.map((c,i)=>i));
   return `<a class="story-card" href="#/story/${s.slug}" data-nav="/story/${s.slug}" style="${storyAccentVars(s)}">
-    <div class="cover">${coverArt(s)}${memberOnly?`<span class="ribbon">Member</span>`:""}${prog.length?`<div class="progress-pip">${progressBar(prog[0].pct)}</div>`:""}</div>
+    <div class="cover">${coverArt(s)}${memberOnly?`<span class="ribbon">Subscriber</span>`:""}${prog.length?`<div class="progress-pip">${progressBar(prog[0].pct)}</div>`:""}</div>
     <div class="meta"><h3>${s.title}</h3><div class="by">${s.author} · ${s.genre}</div></div>
   </a>`;
 }

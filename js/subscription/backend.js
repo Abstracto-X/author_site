@@ -75,17 +75,16 @@ function normalizeBackendStory(row, index){
   return {
     id: row.id,
     slug: row.slug || row.id,
-    mature_code_max_chapter: row.mature_code_max_chapter == null ? null : Number(row.mature_code_max_chapter),
     title: row.title || "Untitled story",
     author: row.author || row.author_name || SITE_NAME,
-    tagline: row.short_description || row.tagline || row.subtitle || "Open the member chapter shelf.",
+    tagline: row.short_description || row.tagline || row.subtitle || "Open the chapter shelf.",
     premise: row.synopsis || row.description || row.short_description || "",
     recapSafe: row.short_description || row.synopsis || "",
     genre: row.genre || row.category || "Serial fiction",
     status: row.status || "ongoing",
     motif: row.motif || "arcs",
     tags: Array.isArray(row.tags) ? row.tags : [],
-    arc: row.arc || "Member archive",
+    arc: row.arc || "",
     cover_image_url: row.cover_image_url || row.cover_url || "",
     background_image_url: row.background_image_url || "",
     accent: colors.accent,
@@ -98,6 +97,7 @@ function normalizeBackendStory(row, index){
   };
 }
 function backendStateToAether(row){
+  if (row.access_state === "temporarily_unavailable") return "temporarily_unavailable";
   if (row.can_read && row.access_state !== "free") return "unlocked";
   if (row.access_state === "free") return "free";
   if (row.is_nsfw || row.access_state === "locked_mature_code") return "locked";
@@ -219,17 +219,44 @@ function normalizeBackendChapter(row, story){
   const state = backendStateToAether(row);
   const preview = !row.is_nsfw && row.preview_text ? textToBlocks(row.preview_text) : [];
   const wordCount = Number(row.word_count || row.words || 0);
+  const readingPosition = Number(row.reading_position || 0) || (story.chapters.length + 1);
+  const hasExplicitDisplayNumber = Object.prototype.hasOwnProperty.call(row, "display_number");
+  const displayNumber = hasExplicitDisplayNumber
+    ? (row.display_number != null && String(row.display_number).trim() !== "" ? String(row.display_number).trim() : null)
+    : undefined;
+  const requiredTierSlug = row.required_tier_slug || "";
+  const requiredTierRank = row.required_tier_rank != null
+    ? Number(row.required_tier_rank)
+    : (row.required_tier_id ? null : 0);
+  const isMaturePass = !!row.is_nsfw && (requiredTierSlug === "webnovel-pass" || row.access_state === "locked_mature_code");
+  const tierLabel = row.access_state === "temporarily_unavailable"
+    ? "Unavailable"
+    : (!row.required_tier_id && !row.is_nsfw)
+      ? "Public"
+      : isMaturePass
+        ? (row.required_tier_name || "Mature Access Pass")
+        : (row.required_tier_name || requiredTierSlug || "Subscriber access");
+  const rawArc = row.arc || story.arc || "";
   return {
     id: row.id,
     backend: true,
     story_id: row.story_id || story.id,
-    n: Number(row.chapter_order || row.order_index || row.chapter_number || 0) || (story.chapters.length + 1),
-    arc: row.arc || story.arc || "Member archive",
+    n: Number(row.chapter_order || row.reading_position || row.order_index || row.chapter_number || 0) || (story.chapters.length + 1),
+    reading_position: readingPosition,
+    display_number: displayNumber,
+    release_behavior: row.release_behavior || "standard",
+    arc: /member\s*archive/i.test(rawArc) ? "" : rawArc,
     title: row.title || "Untitled chapter",
     state,
-    tier: row.required_tier_name || row.required_tier_slug || "member access",
+    tier: tierLabel,
     required_tier_id: row.required_tier_id || null,
-    required_tier_name: row.required_tier_name || "",
+    required_tier_name: row.required_tier_name || (!row.required_tier_id && !row.is_nsfw ? "Public" : (isMaturePass ? "Mature Access Pass" : "")),
+    required_tier_slug: requiredTierSlug,
+    required_tier_rank: requiredTierRank,
+    next_unlock_at: row.next_unlock_at || null,
+    next_unlock_tier_id: row.next_unlock_tier_id || null,
+    next_unlock_tier_name: row.next_unlock_tier_name || null,
+    next_unlock_tier_rank: row.next_unlock_tier_rank != null ? Number(row.next_unlock_tier_rank) : null,
     publicDate: row.public_release_at || row.public_release_date || "",
     readTime: estimateReadTime(row),
     wordCount,
@@ -238,8 +265,7 @@ function normalizeBackendChapter(row, story){
     content: null,
     feed_images: [],
     is_nsfw: !!row.is_nsfw,
-    maturePassWindow: !!row.is_nsfw && (row.access_state === "locked_mature_code" ||
-      (row.can_read && story.mature_code_max_chapter > 0 && row.chapter_order != null && row.chapter_order <= story.mature_code_max_chapter)),
+    maturePassWindow: isMaturePass,
     external_url: row.external_url || "",
     views: Number(row.views || 0),
     can_read_backend: !!row.can_read,
@@ -255,7 +281,13 @@ function buildBackendUpdates(stories){
     const isFree = rawState === "free";
     const isEarly = rawState === "early_access" || rawState === "early" || ch.state === "early";
     const isUnlocked = rawState === "unlocked";
-    
+    const isMaturePass = !!ch.maturePassWindow || ch.required_tier_slug === "webnovel-pass" || rawState === "locked_mature_code";
+    const lockedNote = isMaturePass
+      ? "Requires Mature Access Pass or a paid subscription."
+      : (ch.required_tier_name && ch.required_tier_name !== "Public")
+        ? `Requires ${ch.required_tier_name} or higher.`
+        : "Requires an active subscription.";
+
     rows.push({
       id:`be-${ch.id}`,
       when: ch.publicDate ? fmtDate(ch.publicDate) : "Latest",
@@ -263,7 +295,7 @@ function buildBackendUpdates(stories){
       story: story.slug,
       chapter: ch.id,
       title: ch.title,
-      note: isFree ? "Published for all readers." : isUnlocked ? "Available through your current access." : "Member access required."
+      note: isFree ? "Public — open to all readers." : isUnlocked ? "Available through your current access." : lockedNote
     });
   }));
   return rows.slice(-12).reverse();
@@ -490,7 +522,9 @@ async function loadBackendLibrary(options = {}){
     });
     await Promise.all(stories.map(async story => {
       const data = await runBackendRequest("chapter catalog", () => client.rpc("get_chapter_catalog", { target_story_id: story.id }));
-      story.chapters = (data || []).map(row => normalizeBackendChapter(row, story));
+      story.chapters = (data || [])
+        .map(row => normalizeBackendChapter(row, story))
+        .sort((a, b) => (Number(a.reading_position || 0) - Number(b.reading_position || 0)) || String(a.id).localeCompare(String(b.id)));
       story.chapters.forEach(chapter => {
         chapter.feed_images = (feedImagesByChapter.get(chapter.id) || [])
           .map(image => ({
@@ -786,12 +820,20 @@ async function refreshBackendChapterAccess(){
     story.chapters.forEach(ch => {
       const row = rows.get(ch.id);
       const next = row ? normalizeBackendChapter(row, story) : { state:"unavailable", can_read_backend:false, access_state_backend:"unavailable" };
-      const keys = ["state", "is_nsfw", "maturePassWindow", "can_read_backend", "access_state_backend", "required_tier_id", "required_tier_name", "tier"];
+      const keys = [
+        "state", "is_nsfw", "maturePassWindow", "can_read_backend", "access_state_backend",
+        "required_tier_id", "required_tier_name", "required_tier_slug", "required_tier_rank", "tier",
+        "reading_position", "display_number", "release_behavior",
+        "next_unlock_at", "next_unlock_tier_id", "next_unlock_tier_name", "next_unlock_tier_rank"
+      ];
       if (keys.some(key => ch[key] !== next[key])) changed = true;
       keys.forEach(key => { ch[key] = next[key]; });
       if (ch.is_nsfw) { ch.preview = []; ch.excerpt = ""; ch.external_url = next.external_url || ""; }
       if (!next.can_read_backend) ch.content = null;
     });
+    if (story.chapters.length > 1) {
+      story.chapters.sort((a, b) => (Number(a.reading_position || 0) - Number(b.reading_position || 0)) || String(a.id).localeCompare(String(b.id)));
+    }
   });
   D.UPDATES = buildBackendUpdates(stories);
   return changed;
@@ -812,6 +854,16 @@ async function loadReaderChapterFromBackend(chapterId){
     const fetchChapter = () => runBackendRequest("secure chapter text", () => client.rpc("get_reader_chapter", { target_chapter_id: chapterId }), { timeoutMs:15000 });
     let data = await fetchChapter();
     let row = Array.isArray(data) ? data[0] : data;
+    if (row && row.access_state === "temporarily_unavailable") {
+      if (store !== requestStore || found.ch.contentRevision !== contentRevision || (authState.user?.id || null) !== userId) return false;
+      found.ch.can_read_backend = false;
+      found.ch.access_state_backend = "temporarily_unavailable";
+      found.ch.state = "temporarily_unavailable";
+      found.ch.content = null;
+      found.ch.contentError = "This chapter is temporarily unavailable.";
+      found.ch.contentErrorCode = "temporarily_unavailable";
+      return false;
+    }
     if (row && !row.can_read && userId && (authState.user?.id || null) === userId
       && !(authState.entitlements || []).some(e => e.source === "test_override")) {
       // One silent recovery attempt, with per-provider cooldown and no redirects.
@@ -822,15 +874,41 @@ async function loadReaderChapterFromBackend(chapterId){
       }
     }
     if (store !== requestStore || found.ch.contentRevision !== contentRevision || (authState.user?.id || null) !== userId) return false;
+    if (row && row.access_state === "temporarily_unavailable") {
+      found.ch.can_read_backend = false;
+      found.ch.access_state_backend = "temporarily_unavailable";
+      found.ch.state = "temporarily_unavailable";
+      found.ch.content = null;
+      found.ch.contentError = "This chapter is temporarily unavailable.";
+      found.ch.contentErrorCode = "temporarily_unavailable";
+      return false;
+    }
     if (!row || !row.can_read) {
       found.ch.can_read_backend = false;
       found.ch.access_state_backend = row?.access_state || "unavailable";
       found.ch.state = row ? backendStateToAether(row) : "unavailable";
-      throw new Error(row ? "Your current membership does not include this chapter." : "This chapter is no longer available.");
+      if (row) {
+        found.ch.next_unlock_at = row.next_unlock_at || null;
+        found.ch.next_unlock_tier_id = row.next_unlock_tier_id || null;
+        found.ch.next_unlock_tier_name = row.next_unlock_tier_name || null;
+        found.ch.next_unlock_tier_rank = row.next_unlock_tier_rank != null ? Number(row.next_unlock_tier_rank) : null;
+      }
+      throw new Error(row ? (row.required_tier_name ? `Requires ${row.required_tier_name} or higher.` : "Your current access does not include this chapter.") : "This chapter is no longer available.");
     }
     found.ch.is_nsfw = !!row.is_nsfw;
     found.ch.external_url = row.external_url || found.ch.external_url || "";
     found.ch.views = Number(row.views || found.ch.views || 0);
+    if (row.reading_position != null) found.ch.reading_position = Number(row.reading_position);
+    if (Object.prototype.hasOwnProperty.call(row, "display_number")) {
+      found.ch.display_number = row.display_number != null && String(row.display_number).trim() !== "" ? String(row.display_number).trim() : null;
+    }
+    if (row.release_behavior) found.ch.release_behavior = row.release_behavior;
+    if (row.required_tier_slug != null) found.ch.required_tier_slug = row.required_tier_slug || "";
+    if (row.required_tier_rank != null) found.ch.required_tier_rank = Number(row.required_tier_rank);
+    found.ch.next_unlock_at = row.next_unlock_at || null;
+    found.ch.next_unlock_tier_id = row.next_unlock_tier_id || null;
+    found.ch.next_unlock_tier_name = row.next_unlock_tier_name || null;
+    found.ch.next_unlock_tier_rank = row.next_unlock_tier_rank != null ? Number(row.next_unlock_tier_rank) : null;
     if (!row.content) throw new Error("This chapter is still locked for this account.");
     found.ch.content = textToBlocks(row.content);
     found.ch.state = row.access_state === "free" ? "free" : "unlocked";
@@ -856,6 +934,53 @@ async function incrementChapterViews(chapterId) {
     await client.rpc("increment_chapter_views", { target_chapter_id: chapterId });
   } catch (err) {
     console.warn("Failed to increment chapter views:", err);
+  }
+}
+
+const directChapterProbeCache = {};
+async function probeDirectReaderChapter(chapterId){
+  const id = String(chapterId || "").trim();
+  if (!id) return { status: "not_found" };
+  const existing = directChapterProbeCache[id];
+  if (existing && (existing.status === "loading" || (Date.now() - existing.ts) < 15000)) {
+    return existing;
+  }
+  const client = getSupabase();
+  if (!client) {
+    directChapterProbeCache[id] = { status: "not_found", ts: Date.now() };
+    return directChapterProbeCache[id];
+  }
+  const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!uuidRe.test(id)) {
+    directChapterProbeCache[id] = { status: "not_found", ts: Date.now() };
+    return directChapterProbeCache[id];
+  }
+  directChapterProbeCache[id] = { status: "loading", ts: Date.now() };
+  try {
+    const data = await runBackendRequest("chapter status", () => client.rpc("get_reader_chapter", { target_chapter_id: id }), { timeoutMs: 10000, retries: 0 });
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row) {
+      // 0 rows -> virgin draft or unknown chapter: treat identically as normal notFound (never leak drafts).
+      directChapterProbeCache[id] = { status: "not_found", ts: Date.now() };
+      return directChapterProbeCache[id];
+    }
+    if (row.access_state === "temporarily_unavailable") {
+      directChapterProbeCache[id] = {
+        status: "temporarily_unavailable",
+        story_id: row.story_id || null,
+        reading_position: row.reading_position != null ? Number(row.reading_position) : null,
+        display_number: row.display_number != null && String(row.display_number).trim() !== "" ? String(row.display_number).trim() : null,
+        ts: Date.now()
+      };
+      return directChapterProbeCache[id];
+    }
+    // Chapter was published after initial catalog load; refresh library so normal reader flow opens it.
+    directChapterProbeCache[id] = { status: "found", story_id: row.story_id || null, ts: Date.now() };
+    await loadBackendLibrary({ force: true }).catch(() => false);
+    return directChapterProbeCache[id];
+  } catch (_) {
+    directChapterProbeCache[id] = { status: "not_found", ts: Date.now() };
+    return directChapterProbeCache[id];
   }
 }
 

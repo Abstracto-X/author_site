@@ -24,3 +24,6 @@ verify_jwt = false
 
 [functions.patreon-reconcile-watchdog]
 verify_jwt = false
+
+[functions.chapter-release-dispatcher]
+verify_jwt = false

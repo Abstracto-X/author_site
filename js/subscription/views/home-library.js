@@ -522,10 +522,10 @@ function homeGalleryItems(story){
   return [...allItems].sort((a, b) => (positions.get(a.id) ?? Infinity) - (positions.get(b.id) ?? Infinity));
 }
 function homeFeedItems(story){
-  // 1. All published chapters for this story, sorted strictly by chapter index `n` descending (Chapter 46, 45, 44, 43, 42, 41...)
+  // 1. All published chapters for this story, sorted strictly by canonical reading_position descending
   const chapterItems = (story.chapters || [])
     .slice()
-    .sort((a,b) => Number(b.n || 0) - Number(a.n || 0))
+    .sort((a,b) => (Number(b.reading_position || b.n || 0) - Number(a.reading_position || a.n || 0)) || String(b.id).localeCompare(String(a.id)))
     .map(chapter => ({
       id:`chapter-${chapter.id}`,
       type:"chapter",
@@ -585,9 +585,10 @@ function homeFeedChapterCard(item, index){
   const accessLabel = readable ? "Available" : resolved.state === "preview" ? "Preview" : "Locked";
   const rawTitle = String(ch.title || "").trim();
   const hasChapterPrefix = /^chapter\b/i.test(rawTitle);
-  const displayTitle = hasChapterPrefix ? rawTitle : (ch.n ? `Chapter ${ch.n}: ${rawTitle}` : rawTitle);
+  const dispNum = typeof chapterDisplayNumber === "function" ? chapterDisplayNumber(ch) : (ch.n ? String(ch.n) : "");
+  const displayTitle = hasChapterPrefix ? rawTitle : (dispNum ? `Chapter ${dispNum}: ${rawTitle}` : rawTitle);
   const cleanArc = ch.arc && !/member\s*archive/i.test(ch.arc) ? ch.arc : "";
-  const kickerSub = cleanArc || (hasChapterPrefix ? "" : (ch.n ? `Chapter ${ch.n}` : ""));
+  const kickerSub = cleanArc || (hasChapterPrefix ? "" : (dispNum ? `Chapter ${dispNum}` : ""));
   const excerpt = String(ch.excerpt || "").replace(/<[^>]*>/g," ").replace(/\s+/g," ").trim().slice(0,150);
   const feedImage = (ch.feed_images || []).find(image => homeSafeMediaUrl(image.image_url));
   // Chapter media is intentionally public in this feed: it is a visual index, not gated prose.
@@ -599,6 +600,7 @@ function homeFeedChapterCard(item, index){
   const readClass = isRead ? "is-read" : "is-unread";
   const leadClass = artUrl && index === 0 ? "is-featured" : "";
   const layoutClass = `${homeFeedLayoutClass(index, "chapter", !!artUrl)} ${leadClass} ${artUrl?"has-art":""} ${readClass}`;
+  const countdownHtml = !readable && typeof renderUnlockCountdownPill === "function" ? renderUnlockCountdownPill(ch, { compact: true }) : "";
   return `<button class="archive-feed-card archive-chapter-card ${layoutClass} chapter-access-coded" style="${chapterTierStyle(ch)}--unread-delay:-${(index%5)*1.1}s" ${action} data-feed-image-count="${(ch.feed_images || []).length}" aria-label="${esc(accessLabel)}: ${esc(displayTitle)}">
     ${artUrl?`<img class="archive-chapter-art" src="${esc(artThumbnailUrl)}" data-full-src="${artThumbnailUrl!==artUrl?esc(artUrl):""}" alt="" loading="${index===0?"eager":"lazy"}" decoding="async" onerror="homeFeedImageFailed(this)"><div class="archive-chapter-shade"></div>`:""}
     <div class="archive-card-glow"></div>
@@ -613,6 +615,7 @@ function homeFeedChapterCard(item, index){
           <strong>${Number(ch.wordCount || (ch.readTime * 220) || 0).toLocaleString()} words</strong>
           <span class="archive-tier-pill">${esc(tierName)}</span>
         </div>
+        ${countdownHtml}
       </div>
     </div>
   </button>`;
@@ -656,20 +659,23 @@ function homeTraditionalChapterRow(item){
   const tierName = chapterTierVisual(ch).label;
   const accessLabel = readable ? "Read" : resolved.state === "preview" ? "Preview" : "Locked";
   const rawTitle = String(ch.title || "").trim();
-  const displayTitle = /^chapter\b/i.test(rawTitle) ? rawTitle : (ch.n ? `Chapter ${ch.n}: ${rawTitle}` : rawTitle);
+  const dispNum = typeof chapterDisplayNumber === "function" ? chapterDisplayNumber(ch) : (ch.n ? String(ch.n) : "");
+  const displayTitle = /^chapter\b/i.test(rawTitle) ? rawTitle : (dispNum ? `Chapter ${dispNum}: ${rawTitle}` : rawTitle);
   const wordCount = Number(ch.wordCount || (ch.readTime * 220) || 0);
   const progress = Number(store.progress[ch.id]?.pct || 0);
   const isRead = store.readMarked[ch.id] || progress >= 100;
   const releaseDate = ch.publicDate || ch.updated_at || ch.created_at;
+  const countdownHtml = !readable && typeof renderUnlockCountdownPill === "function" ? renderUnlockCountdownPill(ch, { compact: true }) : "";
   return `<article class="traditional-chapter-row chapter-access-coded ${isRead?"is-read":"is-unread"}" style="${chapterTierStyle(ch)}">
     <button class="traditional-chapter-open" ${action} aria-label="${esc(accessLabel)}: ${esc(displayTitle)}">
-      <span class="traditional-chapter-index">${ch.n ? String(ch.n).padStart(2,"0") : I.book}</span>
+      <span class="traditional-chapter-index">${dispNum ? esc(/^\d+$/.test(dispNum) ? dispNum.padStart(2,"0") : dispNum) : I.book}</span>
       <span class="traditional-chapter-main">
         <span class="traditional-chapter-title">${esc(displayTitle)}</span>
         <span class="traditional-chapter-meta">
           ${releaseDate?`<span>${I.clock}${esc(fmtDate(releaseDate))}</span>`:""}
           <span>${I.feed}${wordCount.toLocaleString()} words</span>
           ${ch.readTime?`<span>${I.book}${esc(ch.readTime)} min</span>`:""}
+          ${countdownHtml}
         </span>
       </span>
       <span class="traditional-chapter-access">
@@ -754,10 +760,10 @@ VIEWS.home = function(){
   const primary = bySlug(D.PRIMARY_SLUG) || D.STORIES[0];
   if (!primary) return backendSetupView();
   let banner = "";
-  if (P.expired) banner = accessBanner("expired","Your member access has expired","Renew to continue reading member chapters.","/vault","Renew access");
+  if (P.expired) banner = accessBanner("expired","Your subscription access has expired","Renew to continue reading subscriber chapters.","/vault","Renew access");
   else if (P.pending) banner = accessBanner("pending","We're verifying your access","Your provider connection is syncing — we'll update automatically.","/support/check-access","Check status");
-  else if (P.noTier) banner = accessBanner("none","Your provider tier doesn't include access","See which membership unlocks this library.","/benefits","See what unlocks");
-  else if (!P.signedIn) banner = accessBanner("anon","Browsing as a guest","Read free chapters and previews. Sign in or redeem a key to unlock more.","/vault","Activate access");
+  else if (P.noTier) banner = accessBanner("none","Your provider tier doesn't include access","See which subscription tier unlocks this library.","/benefits","See what unlocks");
+  else if (!P.signedIn) banner = accessBanner("anon","Browsing as a guest","Read public chapters and previews. Sign in or redeem a key to unlock more.","/vault","Activate access");
   const lastRead = activeReads().find(item => item.story.id === primary.id);
   const firstReadable = primary.chapters.find(ch => isReadable(chapterResolved(ch)));
   const nextChapter = lastRead?.ch || firstReadable || primary.chapters[0];
@@ -773,7 +779,7 @@ VIEWS.home = function(){
   const mediaPostLimit = Math.max(4, Number(State.homeMediaPostLimit || 4));
   const chapterItems = homeFeedItems(primary).filter(item => item.type === "chapter");
   const tierMap = new Map();
-  const tierKey = ch => ch.maturePassWindow || (ch.is_nsfw && !ch.required_tier_id) ? (ch.access_state_backend === "locked_tier" ? "unavailable" : "mature") : ch.required_tier_id || "free";
+  const tierKey = ch => ch.maturePassWindow || ch.required_tier_slug === "webnovel-pass" || (ch.is_nsfw && !ch.required_tier_id) ? (ch.access_state_backend === "locked_tier" ? "unavailable" : "mature") : ch.required_tier_id || "free";
   chapterItems.forEach(({chapter:ch}) => tierMap.set(tierKey(ch), chapterTierVisual(ch).label));
   const tier = store.filters.homeTier || "all";
   const chapters = chapterItems.filter(({chapter:ch}) => tier === "all" || tierKey(ch) === tier);
@@ -850,15 +856,17 @@ function homeReferenceChapterCard(item,index,context){
   const read = !!store.readMarked[ch.id] || pct>=100;
   const status = read ? "Read" : pct>0 ? `Continue · ${Math.round(pct)}%` : "Unread";
   const tier = chapterTierVisual(ch).label;
-  const numbered = String(ch.title || "").match(/^chapter\s+(\d+(?:\s*\+\s*\d+)?)\s*[:.\-–—]?\s*/i);
+  const numbered = String(ch.title || "").match(/^chapter\s+(\d+(?:\.\d+)?(?:\s*\+\s*\d+)?)\s*[:.\-–—]?\s*/i);
   const title = numbered ? String(ch.title).slice(numbered[0].length) || ch.title : ch.title;
-  const displayNumber = numbered ? numbered[1].replace(/\s/g,"") : ch.n || "—";
+  const explicitDisp = typeof chapterDisplayNumber === "function" ? chapterDisplayNumber(ch) : "";
+  const displayNumber = explicitDisp || (numbered ? numbered[1].replace(/\s/g,"") : (ch.display_number === null ? "★" : (ch.n || "—")));
   const action = readable || access.state==="preview" ? `data-read="${esc(ch.id)}"` : `data-lock="${esc(ch.id)}"`;
   const date = ch.publicDate || ch.updated_at || ch.created_at;
+  const countdownHtml = !readable && typeof renderUnlockCountdownPill === "function" ? renderUnlockCountdownPill(ch, { compact: true }) : "";
   return `<button class="rh-chapter ${read?"is-read":pct>0?"in-progress":"is-unread"} ${index===0?"is-featured":""}" style="${chapterTierStyle(ch)}" ${action} aria-label="${esc(ch.title)} — ${esc(readable?"Available":access.state==="preview"?"Preview":"Locked")}">
     <span class="rh-chapter-top"><span class="rh-chapter-num">${esc(displayNumber)}</span><span class="rh-chapter-labels"><span class="rh-tier">${esc(tier)}</span><span class="rh-read-state">${read?I.check:""}${esc(status)}</span></span></span>
     ${context?`<span class="rh-update-context">${esc(context.storyTitle)}</span>`:""}
-    <h3>${esc(title)}</h3>${context?.note?`<span class="rh-update-note">${esc(context.note)}</span>`:""}<span class="rh-chapter-meta">${date?`<span>${I.clock}${esc(fmtDate(date))}</span>`:""}<span>${Number(ch.wordCount || ch.readTime*220 || 0).toLocaleString()} words</span>${ch.readTime?`<span>${ch.readTime} min</span>`:""}<span>${readable?I.play:access.state==="preview"?I.eye:I.lock}${readable?"Available":access.state==="preview"?"Preview":"Locked"}</span></span>
+    <h3>${esc(title)}</h3>${context?.note?`<span class="rh-update-note">${esc(context.note)}</span>`:""}${countdownHtml ? `<span class="rh-chapter-countdown">${countdownHtml}</span>` : ""}<span class="rh-chapter-meta">${date?`<span>${I.clock}${esc(fmtDate(date))}</span>`:""}<span>${Number(ch.wordCount || ch.readTime*220 || 0).toLocaleString()} words</span>${ch.readTime?`<span>${ch.readTime} min</span>`:""}<span>${readable?I.play:access.state==="preview"?I.eye:I.lock}${readable?"Available":access.state==="preview"?"Preview":"Locked"}</span></span>
     <span class="rh-chapter-progress"><i style="width:${read?100:pct}%"></i></span></button>`;
 }
 let homePanelObserver = null;

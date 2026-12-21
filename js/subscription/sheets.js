@@ -32,6 +32,7 @@ function openSheet(builder, opts){
     scrim.classList.add("open"); sheet.classList.add("open"); sheet.focus({preventScroll:true});
     const profileFrame = sheet.querySelector(".reader-profile-frame-art");
     if (profileFrame && typeof renderProfileFrame === "function") renderProfileFrame(profileFrame, profileFrame.closest("[data-frame]")?.dataset.frame);
+    if (typeof setupUnlockCountdowns === "function") setupUnlockCountdowns();
     if (opts.onMount) opts.onMount(sheet);
   });
 }
@@ -161,11 +162,12 @@ function chapterDrawerPanel(){
         : (locked
           ? `<span class="rcd-ic rcd-ic--locked" aria-hidden="true" style="color:${typeof getLockColor === 'function' ? getLockColor(ch) : 'var(--read-dim)'}">${I.lock}</span>`
           : `<span class="rcd-dot" aria-hidden="true"></span>`));
-    const showTier = locked && tierVisual && tierVisual.label && tierVisual.label !== "Free";
+    const showTier = locked && tierVisual && tierVisual.label && tierVisual.label !== "Public" && tierVisual.label !== "Free";
+    const heading = typeof formatChapterHeading === "function" ? formatChapterHeading(ch) : ch.title;
     return `<button type="button" class="rcd-row ${isCurrent?'is-current':''} ${read?'is-read':''} ${locked?'is-locked':''}" ${act} ${isCurrent?'aria-current="true"':''}>
       <span class="rcd-status">${statusIcon}</span>
       <span class="rcd-main">
-        <span class="rcd-title">${esc(ch.title)}</span>
+        <span class="rcd-title">${esc(heading)}</span>
         <span class="rcd-meta">
           ${ch.is_nsfw ? `<span class="rcd-badge rcd-badge--mature">18+</span>` : ""}
           ${showTier ? `<span class="rcd-badge">${esc(tierVisual.label)}</span>` : ""}
@@ -345,20 +347,39 @@ function sheetUpdatePassword(){
 }
 function sheetLock(chId){
   const f=byId(chId); if(!f) return "<p>Not found.</p>"; const {ch,story}=f; const r=chapterResolved(ch);
-  const isMatureCodeGate = ch.access_state_backend === "locked_mature_code";
+  const dispNum = typeof chapterDisplayNumber === "function" ? chapterDisplayNumber(ch) : (ch.n ? String(ch.n) : "");
+  const subLine = `${esc(story.title)}${dispNum ? ` · Chapter ${esc(dispNum)}` : ""}`;
+  if (r.state === "temporarily_unavailable") {
+    return `<button type="button" class="close-x" data-act="close-sheet" aria-label="Close">${I.x}</button>
+    <div class="chapter-unavailable-card" style="padding:12px 0;box-shadow:none;border:0;background:transparent">
+      <h2>This chapter is temporarily unavailable.</h2>
+      <p class="muted" style="font-size:.86rem">The author has temporarily pulled this chapter for updates or review.</p>
+      <button class="btn ghost block" data-act="close-sheet">Close</button>
+    </div>`;
+  }
+  const isMatureCodeGate = ch.access_state_backend === "locked_mature_code" || ch.required_tier_slug === "webnovel-pass";
   if (ch.is_nsfw && !ch.required_tier_id && !isMatureCodeGate && !isReadable(r)) {
     return `<div class="locked-fallback"><h2>${esc(ch.title)}</h2><p class="muted">${esc(reasonFor(ch,r))}</p>
       <button class="btn ghost" data-act="close-sheet">Close</button></div>`;
   }
+  const countdownPanel = typeof renderUnlockCountdownPanel === "function"
+    ? renderUnlockCountdownPanel(ch)
+    : (typeof renderUnlockCountdownPill === "function" && renderUnlockCountdownPill(ch)
+      ? `<div class="unlock-countdown-panel">${renderUnlockCountdownPill(ch)}</div>`
+      : "");
+  const tierHeading = isMatureCodeGate
+    ? "Mature Access Pass"
+    : (ch.required_tier_name && ch.required_tier_name !== "Public" ? `Requires ${ch.required_tier_name} or higher` : accessTag(r)[1]);
   return `<button type="button" class="close-x" data-act="close-sheet" aria-label="Close">${I.x}</button>
-  <div style="display:flex;gap:12px;align-items:center;margin-bottom:6px"><span class="ax ${accessTag(r)[0]}" style="font-size:1.5rem"><span class="ic" style="width:28px;height:28px">${isMatureCodeGate?I.key:accessTag(r)[2]}</span></span><div><h2>${ch.title}</h2><div class="sheet-sub" style="margin:0">${story.title} · Chapter ${ch.n}</div></div></div>
-  <div class="card" style="margin-bottom:14px"><p class="muted" style="font-size:.86rem;margin:0">${reasonFor(ch,r)}</p></div>
+  <div style="display:flex;gap:12px;align-items:center;margin-bottom:6px"><span class="ax ${accessTag(r)[0]}" style="font-size:1.5rem"><span class="ic" style="width:28px;height:28px">${isMatureCodeGate?I.key:accessTag(r)[2]}</span></span><div><h2>${esc(ch.title)}</h2><div class="sheet-sub" style="margin:0">${subLine} · ${esc(tierHeading)}</div></div></div>
+  <div class="card" style="margin-bottom:14px"><p class="muted" style="font-size:.86rem;margin:0">${esc(reasonFor(ch,r))}</p></div>
+  ${countdownPanel}
   <div class="col-flex" style="gap:9px">
     ${ch.state==='preview'?`<button class="btn story block" data-preview="${ch.id}" data-act="close-sheet">${I.eye}Read the preview</button>`:""}
     ${isMatureCodeGate
       ? `<button class="btn story block" data-act="open-membership">${I.vault}Subscribe</button>
          <button class="btn ghost block" data-act="redeem-access-code" data-chapter-id="${esc(ch.id)}">${I.key}Redeem Access Code</button>`
-      : `${r.state==='expired'?`<button class="btn story block" data-act="open-membership">${I.sync}Renew membership access</button>`:`<button class="btn ${ch.state==='preview'?'ghost':'story'} block" data-act="open-membership">${I.vault}Unlock this chapter</button>`}
+      : `${r.state==='expired'?`<button class="btn story block" data-act="open-membership">${I.sync}Renew subscription</button>`:`<button class="btn ${ch.state==='preview'?'ghost':'story'} block" data-act="open-membership">${I.vault}Unlock this chapter</button>`}
          <button class="btn ghost block" data-sheet="redeem">${I.key}Redeem an access key</button>`}
     <a class="btn ghost block" data-nav="/benefits">${I.spark}See what access unlocks</a>
     <a class="btn ghost block" data-nav="/support/check-access">${I.shield}Why is this locked?</a>
@@ -409,7 +430,8 @@ function sheetContext(){
   const f=currentChapter; if(!f) return "<p>Open a chapter first.</p>"; const {ch,story,index}=f;
   const prog=store.progress[ch.id];
   const next=story.chapters[index+1]; const nr=next?chapterResolved(next):null;
-  return `<button type="button" class="close-x" data-act="close-sheet" aria-label="Close">${I.x}</button><h2>${ch.title}</h2><div class="sheet-sub">${story.title} · Chapter ${ch.n} · ${ch.arc||""}</div>
+  const dispNum = typeof chapterDisplayNumber === "function" ? chapterDisplayNumber(ch) : (ch.n ? String(ch.n) : "");
+  return `<button type="button" class="close-x" data-act="close-sheet" aria-label="Close">${I.x}</button><h2>${esc(ch.title)}</h2><div class="sheet-sub">${esc(story.title)}${dispNum ? ` · Chapter ${esc(dispNum)}` : ""}${ch.arc ? ` · ${esc(ch.arc)}` : ""}</div>
   <div class="card" style="margin-bottom:12px">${prog?`<div class="between"><span class="faint" style="font-size:.78rem">Progress</span><span style="font-size:.8rem;font-weight:600">${prog.pct}%</span></div>${progressBar(prog.pct)}`:`<p class="faint" style="font-size:.8rem;margin:0">Not started. Est. ${ch.wordCount || (ch.readTime * 220)} words.</p>`}</div>
   <div class="col-flex" style="gap:8px">
     <button class="btn ghost block" data-act="reader-bookmark">${I.bookmark}${store.bookmarks.find(b=>b.chapterId===ch.id)?'Remove bookmark':'Bookmark chapter'}</button>
