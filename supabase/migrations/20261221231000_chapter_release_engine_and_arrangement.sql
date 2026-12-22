@@ -162,6 +162,19 @@ CREATE POLICY discord_announcements_admin_all ON public.discord_announcements
   USING (public.is_admin())
   WITH CHECK (public.is_admin());
 
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ai_editor') THEN
+    REVOKE INSERT, UPDATE, DELETE ON TABLE
+      public.chapter_release_batches,
+      public.chapter_release_batch_items,
+      public.chapter_release_schedules,
+      public.discord_announcements
+    FROM ai_editor;
+  END IF;
+END;
+$$;
+
 -- 1e. Additive nullable columns on notification tables (metadata-only; zero pre-cutover row mutation)
 ALTER TABLE public.reader_notifications
   ADD COLUMN IF NOT EXISTS release_batch_id uuid NULL REFERENCES public.chapter_release_batches(id) ON DELETE SET NULL;
@@ -732,15 +745,22 @@ AS $function$
        ) = 'service_role';
 $function$;
 
-REVOKE ALL ON FUNCTION public.is_release_engine_worker() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.is_release_engine_worker() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.is_release_engine_worker() TO authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.compute_story_release_fingerprint(p_story_id uuid)
 RETURNS text
-LANGUAGE sql
+LANGUAGE plpgsql
 STABLE SECURITY DEFINER
 SET search_path TO 'public'
 AS $function$
+DECLARE
+  v_fp text;
+BEGIN
+  IF NOT public.is_release_engine_worker() THEN
+    RAISE EXCEPTION 'Admin or release worker privileges required.' USING ERRCODE = '42501';
+  END IF;
+
   SELECT md5(COALESCE(
     string_agg(
       concat_ws(
@@ -756,8 +776,12 @@ AS $function$
     ),
     'empty'
   ))
+  INTO v_fp
   FROM public.chapters c
   WHERE c.story_id = p_story_id;
+
+  RETURN v_fp;
+END;
 $function$;
 
 REVOKE ALL ON FUNCTION public.compute_story_release_fingerprint(uuid) FROM PUBLIC, anon;

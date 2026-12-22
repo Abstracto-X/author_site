@@ -783,6 +783,14 @@ CREATE POLICY chapter_access_migration_backup_admin_only ON public.chapter_acces
   USING (public.is_admin())
   WITH CHECK (public.is_admin());
 
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ai_editor') THEN
+    REVOKE INSERT, UPDATE, DELETE ON TABLE public.chapter_access_migration_backup FROM ai_editor;
+  END IF;
+END;
+$$;
+
 INSERT INTO public.chapter_access_migration_backup (
   chapter_id,
   story_id,

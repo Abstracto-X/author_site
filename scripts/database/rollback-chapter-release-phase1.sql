@@ -19,7 +19,9 @@ BEGIN
 END;
 $$;
 
--- 1. Drop Phase 1 NSFW floor invariants so pre-migration rows (e.g. NULL-tier NSFW Ch 93) can restore
+-- 1. Drop Phase 1/2 chapter triggers & NSFW floor invariants so pre-migration rows (e.g. NULL-tier NSFW Ch 93)
+--    can restore and legacy admin/writer publish/tier edits work again if rolling back after Migration 2
+DROP TRIGGER IF EXISTS trg_guard_chapter_access_writes ON public.chapters;
 DROP TRIGGER IF EXISTS trg_validate_chapter_tier_invariants ON public.chapters;
 ALTER TABLE public.chapters
   DROP CONSTRAINT IF EXISTS chapters_nsfw_requires_tier_chk;
