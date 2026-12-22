@@ -19,6 +19,7 @@ window.SUBSCRIPTION_SITE_CONFIG = {
   auth: {
     googleEnabled: false,
     emailPasswordEnabled: true,
+    emailSignUpEnabled: true,
     oauthReturnRoute: "vault"
   },
 

@@ -1,5 +1,11 @@
 # Subscription Reader Function Index
 
+## 2026-12-22 — Pause new email sign-ups (`emailSignUpEnabled: false`)
+
+- `js/subscription/config.js`: Added `emailSignUpEnabled()` (`emailPasswordEnabled() && AUTH_CONFIG.emailSignUpEnabled !== false`), configured to `false` in `js/subscription/site-config.js` (keeping `emailPasswordEnabled: true` for existing email sign-ins and password resets).
+- `js/subscription/auth.js`: `signUpWithPassword()` rejects when `!emailSignUpEnabled()` without calling Supabase Auth `signUp`.
+- `js/subscription/membership-journey.js`, `js/subscription/sheets.js`, `js/subscription/events.js`: `sheetMembershipJourney()`, `sheetPersona()`, and `sheetSignup()` omit email sign-up forms/toggles when `!emailSignUpEnabled()`, routing new readers to Google Sign-In while keeping existing email sign-in and password reset available.
+
 ## 2026-12-20 — Media Access Key & Per-Item Tier Gating Fixes
 
 - `js/subscription/views/chapter-media-embed.js`: `normalizeMediaPostRow()` tracks `requiredTierId` and `isAccessKeyTier`. `getItemAccess()` allows `Show NSFW` (`ctaAction: 'reveal-nsfw'`) whenever an item is server-unlocked (`!item.serverLocked && item.src`) so rank-5 `webnovel-pass` Access Key holders are no longer trapped behind `homeCanViewMatureGallery()` (rank `10+`). Locked `Mature Access Pass` items render `Redeem access key` (`ctaAction: 'redeem-key'` → `sheetRedeem` if signed in, `sheetPersona` if guest); locked higher-tier items render `Unlock <Tier>` (`ctaAction: 'unlock'` → `/access`). `mountAll()` re-reads `D.MEDIA_POSTS`/`D.GALLERY_IMAGES` after async fetches, clears `hidden`/`data-state="omitted"` on recovery, logs a warning if an embed truly cannot be resolved, and exposes `clearCache()` (called from `switchReaderAccount()` in `state.js` and `redeemKey()` in `events.js`).

@@ -432,3 +432,35 @@ test('membership catalog reads active backend rows with an honest empty failure'
  const code=fs.readFileSync(path.join(root,'js/subscription/backend.js'),'utf8');const from=code.indexOf('async function loadPublicAccessTiers('),to=code.indexOf('async function loadSiteSettings(',from);
  const c={D:{},getSupabase:()=>({}),runBackendRequest:async()=>[{id:'real',name:'Crew',is_active:true},{id:'disabled',is_active:false}],console:{warn(){}}};vm.createContext(c);vm.runInContext(code.slice(from,to),c);await c.loadPublicAccessTiers();assert.equal(c.D.ACCESS_TIERS.length,1);assert.equal(c.D.ACCESS_TIERS[0].name,'Crew');c.runBackendRequest=async()=>{throw Error('offline')};await c.loadPublicAccessTiers();assert.equal(c.D.ACCESS_TIERS.length,0);
 });
+test('disabling email sign-up hides new email registration while keeping Google sign-in and existing email sign-in',async()=>{
+ const c=journey();
+ c.emailSignUpEnabled=()=>false;
+ c.emailPasswordEnabled=()=>true;
+ const journeyHtml=c.sheetMembershipJourney();
+ assert.match(journeyHtml,/Continue with Google/);
+ assert.match(journeyHtml,/data-auth-form="signin"/);
+ assert.match(journeyHtml,/Forgot password\?/);
+ assert.doesNotMatch(journeyHtml,/data-auth-form="signup"/);
+ assert.doesNotMatch(journeyHtml,/membership-email-mode/);
+
+ const sheetsCode=fs.readFileSync(path.join(root,'js/subscription/sheets.js'),'utf8');
+ const pStart=sheetsCode.indexOf('function sheetPersona('),pEnd=sheetsCode.indexOf('function sheetProfile(',pStart);
+ const sStart=sheetsCode.indexOf('function sheetSignup('),sEnd=sheetsCode.indexOf('function sheetForgotPassword(',sStart);
+ vm.runInContext(sheetsCode.slice(pStart,pEnd)+'\n'+sheetsCode.slice(sStart,sEnd),c);
+ c.persona=()=>({admin:false,tier:''}); c.profileAvatar=()=>''; c.accountLabel=()=>'Guest'; c.isAdmin=()=>false;
+ const personaHtml=c.sheetPersona();
+ assert.match(personaHtml,/data-auth-form="signin"/);
+ assert.match(personaHtml,/Continue with Google/);
+ assert.doesNotMatch(personaHtml,/data-act="show-signup"/);
+ const signupHtml=c.sheetSignup();
+ assert.match(signupHtml,/Continue with Google/);
+ assert.doesNotMatch(signupHtml,/data-auth-form="signup"/);
+
+ const authCode=fs.readFileSync(path.join(root,'js/subscription/auth.js'),'utf8');
+ const fnStart=authCode.indexOf('async function signUpWithPassword('),fnEnd=authCode.indexOf('async function sendPasswordReset(',fnStart);
+ let signUpCalled=false;
+ const authCtx={emailSignUpEnabled:()=>false,emailPasswordEnabled:()=>true,getSupabase:()=>({auth:{signUp:async()=>{signUpCalled=true;}}})};
+ vm.createContext(authCtx); vm.runInContext(authCode.slice(fnStart,fnEnd),authCtx);
+ await assert.rejects(()=>authCtx.signUpWithPassword('test@example.com','secret123'),/Continue with Google/i);
+ assert.equal(signUpCalled,false);
+});

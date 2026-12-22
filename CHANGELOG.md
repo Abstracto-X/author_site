@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-22 20:57 Asia/Kolkata - Pause new email/password sign-ups to eliminate Supabase default SMTP bounces
+
+Area: reader
+
+- Added `auth.emailSignUpEnabled` (`false` in `js/subscription/site-config.js`, `true` in `site-config.template.js`) and `emailSignUpEnabled()` in `js/subscription/config.js` so new reader accounts use Google Sign-In while existing email/password accounts retain sign-in and password reset.
+- Guarded `signUpWithPassword()` in `js/subscription/auth.js` and updated `sheetMembershipJourney()`, `sheetPersona()`, `sheetSignup()`, and `events.js` to hide email registration forms/buttons and guide new readers to Google Sign-In when `emailSignUpEnabled` is `false`.
+- Added regression coverage in `tests/reader-membership-journey.test.js` (`49/49` reader/bootstrap tests passing).
+- Files changed: `index.html`, `js/subscription/{site-config.js,site-config.template.js,config.js,auth.js,sheets.js,membership-journey.js,events.js}`, `tests/reader-membership-journey.test.js`, `docs/SUBSCRIPTION_FUNCTION_INDEX.md`, `CHANGELOG.md`.
+
 ## 2026-12-20 23:14 Asia/Kolkata - Fix inline chapter embed race condition & feed fallback recovery
 
 Area: reader, tests, docs

@@ -519,7 +519,8 @@ async function signInWithPassword(email, password){
   return authState.user;
 }
 async function signUpWithPassword(email, password){
-  if (!emailPasswordEnabled()) throw new Error("Email/password sign-up is disabled for this site.");
+  const canSignUp = typeof emailSignUpEnabled === "function" ? emailSignUpEnabled() : emailPasswordEnabled();
+  if (!canSignUp) throw new Error("New email sign-ups are temporarily unavailable. Please use Continue with Google to create an account.");
   const client = getSupabase();
   if (!client) throw new Error("Supabase client unavailable.");
   const redirect = authRedirectUrl();

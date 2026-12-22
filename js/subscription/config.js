@@ -103,6 +103,7 @@ function readerExternalUrl(fallback){ return settingText(READER_BEHAVIOR.globalE
 function providerEnabled(name){ return !!PROVIDERS[name]; }
 function googleEnabled(){ return !!AUTH_CONFIG.googleEnabled && feature("enableGoogleOAuth", false); }
 function emailPasswordEnabled(){ return AUTH_CONFIG.emailPasswordEnabled !== false; }
+function emailSignUpEnabled(){ return emailPasswordEnabled() && AUTH_CONFIG.emailSignUpEnabled !== false; }
 function patreonEnabled(){ return providerEnabled("patreon") && feature("enablePatreonConnect", false); }
 function boostyDiscordEnabled(){ return providerEnabled("boosty") && feature("enableBoostyDiscordConnect", false); }
 function accessKeysEnabled(){ return feature("enableAccessKeys", true); }

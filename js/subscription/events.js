@@ -724,7 +724,7 @@ function handleAct(act, el){
       }
       break;
     }
-    case "membership-email-mode": membershipEmailMode = el.dataset.mode === "signup" ? "signup" : "signin"; refreshMembershipJourney(); break;
+    case "membership-email-mode": membershipEmailMode = (el.dataset.mode === "signup" && (typeof emailSignUpEnabled !== "function" || emailSignUpEnabled())) ? "signup" : "signin"; refreshMembershipJourney(); break;
     case "membership-google": store.membershipJourneyPending=true; saveStore(); signInWithGoogle().catch(err=>{store.membershipJourneyPending=false;saveStore();toast("Google sign-in failed",err.message||"Please try again.",{icon:"alert",kind:"bad"});}); break;
     case "membership-patreon": connectPatreonGo(); break;
     case "membership-boosty": connectBoostyDiscordGo(); break;
