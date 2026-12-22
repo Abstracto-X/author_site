@@ -1115,6 +1115,7 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 13px 20px;
   border-top: 1px solid var(--line);

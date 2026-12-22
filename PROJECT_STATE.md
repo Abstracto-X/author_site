@@ -1,5 +1,35 @@
 # Project State
 
+## 2026-12-22 13:38 Asia/Kolkata — Release Receipt Overflow Fix & Illuminated Chapter Workspace Visual Prototype (DESIGN REVIEW GATE)
+
+Status: NEEDS REVIEW (Release Receipt modal overflow fixed in live staging Studio; standalone interactive "Illuminated Editorial Workspace" prototype built and visually verified at 1440×900 and 390×844; awaiting owner design sign-off before porting visual redesign into live `studio.html`)
+
+Area:
+- studio | docs
+
+Files touched:
+- Live staging Release Receipt overflow fix: `js/studio/writer-workbench.js` (`wide: true` on `showReleaseReceiptModal`), `styles/studio.css` (`flex-wrap: wrap` on `.studio-modal-foot`), `styles/studio-writer.css` (`min-width: 0`, `flex-wrap: wrap`, and `overflow-wrap: anywhere` on `.release-receipt-body` / `.receipt-gain-row`)
+- Interactive visual prototype: `docs/studio-rebuild-research/chapter-workspace-prototype/{index.html,prototype.css,prototype.js}`
+- `PROJECT_STATE.md`
+
+Summary:
+- Fixed the live staging Release Receipt modal clipping (`+2 (Ch. 105, Ch...` right-edge truncation and 5-button footer clipping `Undo`) by widening the modal (`wide: true`), allowing footer button wrapping, and enabling flexible right-column wrapping on gain rows. Verified with `node --check` and `21/21` Studio unit/contract tests passing.
+- Built a cohesive, self-contained interactive visual prototype (`docs/studio-rebuild-research/chapter-workspace-prototype/index.html`) implementing the consolidated UI/UX review + Illuminated Editorial Workspace direction using realistic staging data (*Resident Evil: The Dead Must Breed*):
+  - **Chapter Progression Ribbon** replacing the 6 stat cards, with proportional clickable tier segments, live `Advance +1` hover boundary-shift preview across both ribbon and rows, and operationally meaningful empty-surplus / next-schedule copy.
+  - **Permanent slug-based tier palette** (Public `#34D399`, Pass `#C084FC`, Licker `#FB7185`, Tyrant `#38BDF8`, Nemesis `#818CF8`, Evil `#F472B6`; Editorial Gold `#E9C66C` reserved for author actions & selections).
+  - **Three visual signals on chapter rows**: subtle full-row left-to-right ambient tier tint (Hue), illuminated solid dot vs. dormant desaturated draft state with crisp readable text (Luminosity), and a **discrete 5-stop snapping tier slider** creating a visual staircase (Position) with automatic `Public ↔ Pass` floor switching on `18+` chapters, real-time drag preview on row & ribbon, lightweight inline confirmation popover for live chapters (`Apply` vs. `Restrict access`), click-tier-name picker fallback, and arrow-key support.
+  - **3-level hierarchy & decluttered rows**: Writing (`Chapters`, Story picker, `+ New chapter`), Publishing (Progression Ribbon + `Advance +1`, `Schedule`, `Release history`), Managing (Filters, Search, Sort, `Comf/Dense` toggle, `Rearrange`, `More ⋯`); hidden `#pos` unless arranging/issues/duplicate `#31`; display-only suppression of redundant `Chapter N:` title prefixes; restored contextual chapter notes; Right-Click Context Menu + floating bulk pill.
+  - **Redesigned workflows**: outcome-centered `Advance chapter access` modal (`What readers get` / `Access changes`, conditional shortfall prompt hidden unless relevant), intelligent `Schedule a release` modal (auto-selects Evil surplus, IST, quick presets, `Also advance` cascade preview), chronological **overlay** `Release history` drawer (`Today/Yesterday`, collapsed `Reversed` undo pair, contextual sticky bottom bar, `By audience / By chapter` copy menu — zero workspace squeezing), and dedicated `Rearrange` mode with drag/keyboard reorder, Undo/Redo, continuity gap warning, and optional renumbering.
+
+Verification completed:
+- `node --check` passed on `js/studio/writer-workbench.js` and `prototype.js`.
+- `node --test tests/chapter-release-workbench.test.js tests/studio-parity-and-safety.test.js`: **21/21 PASS**.
+- Headless Chrome Playwright verification across 8 rendered states (`1440×900` default, hover `Advance +1`, inline slider confirmation popover, `Advance` modal `+1` & `+2` shortfall, `Schedule` modal, `Release history` overlay drawer, and `390×844` mobile): **0 console errors, 0 page errors, 0px horizontal overflow** across desktop, overlay drawer, and mobile; screenshots visually inspected.
+
+Remaining work (awaiting owner sign-off):
+- Owner interactive review of `docs/studio-rebuild-research/chapter-workspace-prototype/index.html` and live staging Release Receipt fix (`http://127.0.0.1:4173/studio.html`).
+- Upon visual sign-off: port the approved design language into live `js/studio/views/chapters.js`, `js/studio/writer-workbench.js`, `styles/studio-writer.css`, and `styles/studio.css` (preserving all staging-verified RPC contracts and tests).
+
 ## 2026-12-21 23:44 Asia/Kolkata — Chapter Release & Arrangement System (Phases 1–4) COMPLETE & VERIFIED ON STAGING (STOP GATE FOR OWNER ACCEPTANCE & PROD APPROVAL)
 
 Status: NEEDS REVIEW (Complete Phases 1–4 implementation built once on `feat/chapter-release-system`, rehearsed and independently verified PASS on disposable PostgreSQL and live staging `hrhoaodazzctmzuhsicp`; production `cqgrulawpwkrdvxagzez` strictly untouched; awaiting owner acceptance testing on `http://127.0.0.1:4173` and production promotion approval)

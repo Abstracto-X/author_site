@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Chapters · Illuminated Editorial Workspace Prototype — EvilArchives Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="prototype.css">
+</head>
+<body>
+  <div class="proto-shell">
+    <!-- Existing Studio Slim Navigation Rail (preserved context) -->
+    <aside class="studio-rail" aria-label="Studio navigation">
+      <div class="rail-brand" title="EvilArchives Author Studio">EA</div>
+      <div class="rail-mode" role="group" aria-label="Workspace mode">
+        <button type="button" class="rail-mode-btn is-active" title="Writer workspace" aria-pressed="true">W</button>
+        <button type="button" class="rail-mode-btn" title="Admin workspace" aria-pressed="false" data-demo-toast="Admin workspace stays unchanged in Studio.">A</button>
+      </div>
+      <nav class="rail-nav" aria-label="Writer sections">
+        <button type="button" class="rail-item is-active" title="Chapters" aria-current="page">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+        </button>
+        <button type="button" class="rail-item" title="Editor" data-demo-toast="Click any chapter title to open it in the Editor.">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+        </button>
+        <button type="button" class="rail-item" title="Context" data-demo-toast="Context workbench stays unchanged.">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></svg>
+        </button>
+        <button type="button" class="rail-item" title="Media Studio" data-demo-toast="Media Studio stays unchanged.">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+        </button>
+      </nav>
+      <div class="rail-foot">
+        <button type="button" class="rail-item" title="Reset prototype state" id="proto-reset-btn">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="workspace" id="workspace">
+      <!-- LEVEL 1: WRITING HEADER -->
+      <header class="ws-header">
+        <div class="ws-header-left">
+          <h1 class="ws-title">Chapters</h1>
+          <label class="story-picker-wrap">
+            <span class="sr-only">Active story</span>
+            <select class="story-picker" id="story-select">
+              <option value="re-dead-must-breed">Resident Evil: The Dead Must Breed</option>
+            </select>
+          </label>
+          <span class="proto-tag" title="Interactive design prototype using realistic staging data">Design Prototype</span>
+        </div>
+        <div class="ws-header-right">
+          <button type="button" class="btn-primary" id="btn-new-chapter">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            <span>New chapter</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="ws-body">
+        <!-- LEVEL 2: PUBLISHING / CHAPTER PROGRESSION RIBBON -->
+        <section class="progression-section" id="progression-section" aria-label="Release progression">
+          <!-- Rendered dynamically by prototype.js -->
+        </section>
+
+        <!-- LEVEL 3: CHAPTER MANAGEMENT CONTROLS -->
+        <section class="list-section" aria-label="Chapter list">
+          <div class="list-toolbar" id="list-toolbar">
+            <!-- Rendered dynamically by prototype.js -->
+          </div>
+
+          <!-- Arrange Mode Banner (only visible when rearranging) -->
+          <div class="arrange-banner" id="arrange-banner" hidden></div>
+
+          <!-- Chapter List -->
+          <div class="chapter-list-wrap" id="chapter-list-wrap">
+            <!-- Rendered dynamically by prototype.js -->
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Floating Bulk Selection Pill -->
+  <div class="bulk-pill" id="bulk-pill" hidden role="region" aria-label="Selected chapters actions"></div>
+
+  <!-- Overlay: Release History Timeline Drawer -->
+  <div class="drawer-backdrop" id="history-backdrop" hidden></div>
+  <aside class="history-drawer" id="history-drawer" hidden aria-label="Release history" role="dialog" aria-modal="true"></aside>
+
+  <!-- Modal Host (Advance, Schedule, Move To, Renumber, Insert, Release Receipt) -->
+  <div class="modal-backdrop" id="modal-backdrop" hidden></div>
+
+  <!-- Floating Inline Popover Host (Slider confirm, Tier picker, Context menu, More menu, Ribbon tooltip) -->
+  <div id="popover-layer"></div>
+
+  <!-- Toast Stack -->
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+  <script src="prototype.js"></script>
+</body>
+</html>

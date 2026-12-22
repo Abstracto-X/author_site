@@ -1413,6 +1413,7 @@
 .release-receipt-body {
   display: grid;
   gap: 10px;
+  min-width: 0;
 }
 .receipt-meta {
   display: flex;
@@ -1422,20 +1423,33 @@
 }
 .receipt-gains-list {
   display: grid;
-  gap: 6px;
-  padding: 10px;
+  gap: 8px;
+  padding: 12px;
   border-radius: var(--r-md);
   border: 1px solid var(--line);
   background: var(--elev-1);
-  max-height: 220px;
+  max-height: 240px;
   overflow-y: auto;
+  min-width: 0;
 }
 .receipt-gain-row {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
-  font-size: 12px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12.5px;
+  min-width: 0;
+}
+.receipt-gain-row > strong {
+  flex: 0 0 auto;
+  color: var(--text);
+}
+.receipt-gain-row > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Move Destination Picker */

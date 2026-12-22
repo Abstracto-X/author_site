@@ -1244,6 +1244,7 @@
 
     return UI.openModal({
       title: 'Release Receipt',
+      wide: true,
       bodyNode: body,
       buttons: buttons
     });
