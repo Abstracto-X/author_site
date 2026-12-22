@@ -49,7 +49,7 @@ const TIER_VISUAL_BY_SLUG = {
     className: 'licker',
     banner: 'assets/profile-frames/tier-banner-licker.png',
     topbarBanner: 'assets/profile-frames/topbar-banner-licker.png',
-    accent: '#fbbf24',
+    accent: '#facc15',
     lockClass: 'tier-licker'
   },
   'resident-tyrant': {
@@ -58,7 +58,7 @@ const TIER_VISUAL_BY_SLUG = {
     className: 'tyrant',
     banner: 'assets/profile-frames/tier-banner-tyrant.png',
     topbarBanner: 'assets/profile-frames/topbar-banner-tyrant.png',
-    accent: '#c084fc',
+    accent: '#ef4444',
     lockClass: 'tier-tyrant'
   },
   'resident-nemesis': {
@@ -67,7 +67,7 @@ const TIER_VISUAL_BY_SLUG = {
     className: 'nemesis',
     banner: 'assets/profile-frames/tier-banner-nemesis.png',
     topbarBanner: 'assets/profile-frames/topbar-banner-nemesis.png',
-    accent: '#fb7185'
+    accent: '#3b82f6'
   },
   'resident-evil': {
     frameIds: ['licker', 'tyrant', 'nemesis', 'evil-crimson', 'evil-haunting'],
@@ -76,7 +76,7 @@ const TIER_VISUAL_BY_SLUG = {
     className: 'evil',
     banner: 'assets/profile-frames/tier-banner-evil.png',
     topbarBanner: 'assets/profile-frames/topbar-banner-evil.png',
-    accent: '#38bdf8'
+    accent: '#a855f7'
   }
 };
 

@@ -178,9 +178,9 @@ function chapterTierVisual(ch) {
     return { rgb:'148, 163, 184', accent:'#94a3b8', label:'Unavailable' };
   }
   if (ch.maturePassWindow || ch.required_tier_slug === 'webnovel-pass' || ch.access_state_backend === 'locked_mature_code' || (ch.is_nsfw && !ch.required_tier_id))
-    return { rgb:'225, 29, 72', accent:'#fb7185', label:ch.access_state_backend === 'locked_tier' ? 'Unavailable' : (ch.required_tier_name || 'Mature Access Pass') };
+    return { rgb:'251, 110, 184', accent:'#fb6eb8', label:ch.access_state_backend === 'locked_tier' ? 'Unavailable' : (ch.required_tier_name || 'Mature Access Pass') };
   if (!ch.required_tier_id) {
-    return { rgb:'16, 185, 129', accent:'#34d399', label:'Public' };
+    return { rgb:'34, 197, 94', accent:'#22c55e', label:'Public' };
   }
   const visual = CONFIG.tierPresentation?.[ch.required_tier_id];
   return { rgb:visual?.rgb || '148, 163, 184', accent:visual?.accent || '#94a3b8', label:ch.required_tier_name || ch.tier || 'Subscriber access' };
@@ -220,7 +220,7 @@ function chapterGridCard(ch, story) {
       </div>
       <div style="display:flex; gap:6px; align-items:center;">
         <span class="badge chapter-tier-badge" style="font-size:0.68rem; padding:2px 8px; border-radius:12px;">${esc(tierVisual.label)}</span>
-        ${ch.is_nsfw ? `<span class="badge mature" style="background:rgba(225,29,72,0.14); color:#fb7185; border:1px solid rgba(225,29,72,0.28); font-size:0.68rem; padding:2px 8px; border-radius:12px;">18+</span>` : ''}
+        ${ch.is_nsfw ? `<span class="badge mature" style="background:rgba(251,110,184,0.14); color:#fb6eb8; border:1px solid rgba(251,110,184,0.32); font-size:0.68rem; padding:2px 8px; border-radius:12px;">18+</span>` : ''}
         ${r.isEarly ? `<span class="badge early" style="background:rgba(224,138,74,0.12); color:var(--early); border:1px solid rgba(224,138,74,0.2); font-size:0.68rem; padding:2px 8px; border-radius:12px;">Early</span>` : ''}
         ${illus ? `<span class="badge illus" style="background:rgba(111,182,201,0.12); color:var(--frost, #6fb6c9); border:1px solid rgba(111,182,201,0.2); font-size:0.68rem; padding:2px 8px; border-radius:12px;">Illus</span>` : ''}
         <button class="chapter-share" type="button" data-act="share-chapter" data-chapter-id="${ch.id}" aria-label="Share direct link to ${esc(heading)}" title="Share chapter link">${I.share}</button>

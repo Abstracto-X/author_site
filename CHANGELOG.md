@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-23 00:40 Asia/Kolkata - Sync Reader Tier Palette with Studio & Bump Asset Cache-Busting
+
+Area: reader, studio, staging
+
+- **Synced Reader tier colors to the permanent Studio palette** across chapter cards/rows, lock icons, 18+ badges, membership tiers, profile tier cards, and the staging server helper: Public Green (`#22c55e`), Mature Access Pass Pink (`#fb6eb8`), Resident Licker Yellow (`#facc15`), Resident Tyrant Red (`#ef4444`), Resident Nemesis Blue (`#3b82f6`), Resident Evil Purple (`#a855f7`).
+- **Bumped `?v=20261223.1` cache-busting query strings** in `index.html` and `studio.html` for all updated CSS and JS modules so live browsers immediately pull the new Studio workspace and aligned Reader palette.
+- **Files changed:** `js/subscription/site-config.js`, `js/subscription/views/story-reader.js`, `styles/membership-journey.css`, `scripts/serve-staging.mjs`, `index.html`, `studio.html`, `CHANGELOG.md`.
+
 ## 2026-12-22 21:32 Asia/Kolkata - Chapter Release & Arrangement System + Illuminated Editorial Studio (Gates 1–3 LIVE on Production)
 
 Area: database, studio, reader, automation, tests, docs

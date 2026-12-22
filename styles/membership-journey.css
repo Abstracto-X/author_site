@@ -31,7 +31,7 @@
 .membership-subscribe h2{font-size:30px}.membership-subscribe .sheet-sub{max-width:55ch}
 .membership-tier-list{display:grid;grid-template-columns:1fr 1fr;gap:0 22px;margin:20px 0 22px;border-top:1px solid var(--border-2)}
 .membership-tier{display:flex;align-items:center;gap:10px;min-width:0;padding:12px 0;border-bottom:1px solid var(--border-2);color:var(--accent)}
-.membership-tier.licker{color:#b2a6df}.membership-tier.tyrant{color:#dd967c}.membership-tier.nemesis{color:#d9bd76}.membership-tier.evil{color:#d57b8e}
+.membership-tier.licker{color:#facc15}.membership-tier.tyrant{color:#ef4444}.membership-tier.nemesis{color:#3b82f6}.membership-tier.evil{color:#a855f7}
 .membership-tier-art{display:grid;place-items:center;flex:0 0 30px;width:30px;height:30px;border:1px solid currentColor;border-radius:3px;font:500 11px var(--serif)}
 .membership-tier strong{display:block;color:var(--text);font:600 12px var(--ui)}.membership-tier small{display:block;margin-top:2px;color:var(--text-faint);font:10px/1.4 var(--ui)}
 .membership-provider-note{margin:15px 0;color:var(--text-dim);font:11px/1.6 var(--ui)}
@@ -85,7 +85,7 @@
 .reader-profile-frame-picker button:hover,.reader-profile-frame-picker button:focus-visible{background:var(--surface-2)}
 .reader-profile-frame-picker button svg{width:13px;height:13px}
 .profile-tier{--tier:#d5b36e;position:relative;overflow:hidden;padding:20px 22px;border:1px solid color-mix(in srgb,var(--tier) 45%,var(--border));border-radius:5px;background:linear-gradient(100deg,color-mix(in srgb,var(--tier) 15%,var(--surface-solid)),var(--surface-solid) 78%)}
-.profile-tier.licker{--tier:#b2a6df}.profile-tier.tyrant{--tier:#dd967c}.profile-tier.nemesis{--tier:#d9bd76}.profile-tier.evil{--tier:#d57b8e}.profile-tier.no-tier{--tier:var(--accent)}.profile-tier.admin{--tier:#95b7a9}
+.profile-tier.licker{--tier:#facc15}.profile-tier.tyrant{--tier:#ef4444}.profile-tier.nemesis{--tier:#3b82f6}.profile-tier.evil{--tier:#a855f7}.profile-tier.no-tier{--tier:var(--accent)}.profile-tier.admin{--tier:#95b7a9}
 .profile-tier:after{content:"";position:absolute;width:105px;height:105px;right:-30px;top:-42px;border:1px solid color-mix(in srgb,var(--tier) 28%,transparent);border-radius:50%;pointer-events:none}
 .profile-tier-state{display:block;margin-bottom:6px;color:var(--tier);font:700 10px var(--ui);letter-spacing:.12em;text-transform:uppercase}.profile-tier strong{display:block;color:var(--text);font:400 24px/1.2 var(--serif)}.profile-tier p{margin:8px 0 0;max-width:49ch;color:var(--text-dim);font:12px/1.55 var(--ui)}
 .profile-tier-link{display:inline-flex;align-items:center;gap:5px;margin-top:13px;padding:0;color:var(--tier);font:600 11px var(--ui)}.profile-tier-link svg{width:13px;height:13px}
