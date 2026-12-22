@@ -18,12 +18,12 @@
      1. PERMANENT STABLE TIER PALETTE & METADATA (Assigned by slug, never index)
      -------------------------------------------------------------------------- */
   const TIERS = {
-    public:  { slug: "public",  label: "Public",             short: "Public",  rank: 0,  color: "#34d399", rgb: "52, 211, 153",  target: null },
-    pass:    { slug: "pass",    label: "Mature Access Pass", short: "Pass",    rank: 5,  color: "#c084fc", rgb: "192, 132, 252", target: null },
-    licker:  { slug: "licker",  label: "Resident Licker",    short: "Licker",  rank: 10, color: "#fb7185", rgb: "251, 113, 133", target: 6 },
-    tyrant:  { slug: "tyrant",  label: "Resident Tyrant",    short: "Tyrant",  rank: 20, color: "#38bdf8", rgb: "56, 189, 248",  target: 3 },
-    nemesis: { slug: "nemesis", label: "Resident Nemesis",   short: "Nemesis", rank: 30, color: "#818cf8", rgb: "129, 140, 248", target: 3 },
-    evil:    { slug: "evil",    label: "Resident Evil",      short: "Evil",    rank: 40, color: "#f472b6", rgb: "244, 114, 182", target: null }
+    public:  { slug: "public",  label: "Public",             short: "Public",  rank: 0,  color: "#22c55e", rgb: "34, 197, 94",   target: null },
+    pass:    { slug: "pass",    label: "Mature Access Pass", short: "Pass",    rank: 5,  color: "#fb6eb8", rgb: "251, 110, 184", target: null },
+    licker:  { slug: "licker",  label: "Resident Licker",    short: "Licker",  rank: 10, color: "#facc15", rgb: "250, 204, 21",  target: 6 },
+    tyrant:  { slug: "tyrant",  label: "Resident Tyrant",    short: "Tyrant",  rank: 20, color: "#ef4444", rgb: "239, 68, 68",   target: 3 },
+    nemesis: { slug: "nemesis", label: "Resident Nemesis",   short: "Nemesis", rank: 30, color: "#3b82f6", rgb: "59, 130, 246",  target: 3 },
+    evil:    { slug: "evil",    label: "Resident Evil",      short: "Evil",    rank: 40, color: "#a855f7", rgb: "168, 85, 247",  target: null }
   };
 
   const PAID_SLUGS = ["licker", "tyrant", "nemesis", "evil"];
@@ -166,6 +166,7 @@
     check: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>',
     arrowRight: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>',
     chevronDown: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
+    chevronRight: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>',
     up: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m18 15-6-6-6 6"/></svg>',
     down: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>',
     undo: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>',
@@ -984,7 +985,9 @@
       const t = tierBySlug(slug);
       const stops = stopsForChapter(ch);
       const stopIdx = Math.max(0, stops.indexOf(slug));
-      const pct = (stopIdx / (stops.length - 1)) * 100;
+      const frac = stopIdx / (stops.length - 1);
+      const thumbLeft = `calc(11px + ${frac} * (100% - 22px))`;
+      const fillWidth = `calc(22px + ${frac} * (100% - 22px))`;
       const isDupe = dupes.has(String(ch.displayNum || "").trim());
       const isGap = gaps.has(ch.id);
       const showPos = state.arranging || state.filter === "issues" || isDupe;
@@ -1042,7 +1045,7 @@
            </div>`;
 
       return `
-        <div class="${rowCls}" data-ch-id="${esc(ch.id)}" style="${rowStyle}" ${state.arranging ? 'draggable="true"' : ""}>
+        <div class="${rowCls}" data-ch-id="${esc(ch.id)}" data-tier="${esc(slug)}" style="${rowStyle}" ${state.arranging ? 'draggable="true"' : ""}>
           <div>
             <input type="checkbox" class="ch-check" data-row-check="${esc(ch.id)}" ${isSelected ? "checked" : ""} aria-label="Select Chapter ${esc(ch.displayNum)}">
           </div>
@@ -1077,9 +1080,9 @@
                  aria-valuetext="${esc(t.label)}"
                  data-slider-track="${esc(ch.id)}">
               <div class="tier-track-rail">
-                <div class="tier-track-fill" style="width:${pct}%;"></div>
+                <div class="tier-track-fill" style="width:${fillWidth};"></div>
                 <div class="tier-stops">${stopDots}</div>
-                <div class="tier-thumb" style="left:${pct}%;"></div>
+                <div class="tier-thumb" style="left:${thumbLeft};"></div>
               </div>
             </div>
           </div>
@@ -1182,18 +1185,23 @@
       if (!ch) return 0;
       const stops = stopsForChapter(ch);
       const r = track.getBoundingClientRect();
-      const ratio = Math.max(0, Math.min(1, (clientX - r.left) / Math.max(1, r.width)));
+      const inset = 11;
+      const span = Math.max(1, r.width - inset * 2);
+      const ratio = Math.max(0, Math.min(1, (clientX - (r.left + inset)) / span));
       return Math.round(ratio * (stops.length - 1));
     }
 
     function applyVisualSliderPreview(ch, targetSlug, stopIdx, showDragTip) {
       const stops = stopsForChapter(ch);
-      const pct = (stopIdx / (stops.length - 1)) * 100;
+      const frac = stopIdx / (stops.length - 1);
+      const thumbLeft = `calc(11px + ${frac} * (100% - 22px))`;
+      const fillWidth = `calc(22px + ${frac} * (100% - 22px))`;
       const t = tierBySlug(targetSlug);
       const row = track.closest(".ch-row");
       const cell = track.closest(".tier-slider-cell");
       if (!row || !cell) return;
 
+      row.setAttribute("data-tier", targetSlug);
       row.style.setProperty("--tier-color", t.color);
       row.style.setProperty("--tier-rgb", t.rgb);
 
@@ -1202,8 +1210,8 @@
 
       const fill = track.querySelector(".tier-track-fill");
       const thumb = track.querySelector(".tier-thumb");
-      if (fill) fill.style.width = pct + "%";
-      if (thumb) thumb.style.left = pct + "%";
+      if (fill) fill.style.width = fillWidth;
+      if (thumb) thumb.style.left = thumbLeft;
 
       track.querySelectorAll(".tier-stop-dot").forEach((dot, idx) => {
         dot.classList.toggle("is-passed", idx <= stopIdx);
@@ -1230,7 +1238,7 @@
         if (!ch.isPublished && nextRank !== origRank) sub = `Draft target: ${t.short}`;
         else if (nextRank < origRank) sub = `Unlocks for ${t.short} readers`;
         else if (nextRank > origRank) sub = `Restricts lower tiers`;
-        tip.style.left = pct + "%";
+        tip.style.left = thumbLeft;
         tip.innerHTML = `<strong>${esc(t.label)}</strong><span>${esc(sub)}</span>`;
       } else if (tip) {
         tip.remove();
@@ -1439,7 +1447,28 @@
     menu.innerHTML = `
       <button type="button" class="menu-item" data-act="edit">Edit chapter</button>
       <button type="button" class="menu-item" data-act="reader">Open in reader</button>
-      <button type="button" class="menu-item" data-act="link">Copy link</button>
+      <div class="menu-sub-wrap" id="ctx-copy-wrap">
+        <button type="button" class="menu-item" id="ctx-copy-trigger" aria-haspopup="true" aria-expanded="false">
+          <span>Copy as</span>
+          <span class="menu-chevron">${ICONS.chevronRight}</span>
+        </button>
+        <div class="menu-submenu" role="menu" aria-label="Copy chapter formats">
+          <button type="button" class="menu-item" data-act="copy-rich">
+            <span><strong>Rich text</strong><span class="menu-sub">Formatted HTML for Patreon / Docs</span></span>
+          </button>
+          <button type="button" class="menu-item" data-act="copy-md">
+            <span><strong>Markdown</strong><span class="menu-sub">Clean .md without media embeds</span></span>
+          </button>
+          <button type="button" class="menu-item" data-act="copy-plain">
+            <span><strong>Plain text</strong><span class="menu-sub">Unformatted prose</span></span>
+          </button>
+          <button type="button" class="menu-item" data-act="copy-context">
+            <span><strong>Context export</strong><span class="menu-sub">Structured chapter reference block</span></span>
+          </button>
+          <div class="menu-sep"></div>
+          <button type="button" class="menu-item" data-act="link">Copy reader link</button>
+        </div>
+      </div>
       <div class="menu-sep"></div>
       <button type="button" class="menu-item" data-act="insert-before">Insert chapter before</button>
       <button type="button" class="menu-item" data-act="insert-after">Insert chapter after</button>
@@ -1457,6 +1486,22 @@
     document.getElementById("popover-layer").appendChild(menu);
     positionPopover(menu, x, y);
 
+    // Flip submenu to left if menu is near the right viewport edge (e.g., clicking ⋯)
+    const menuRect = menu.getBoundingClientRect();
+    const copyWrap = menu.querySelector("#ctx-copy-wrap");
+    if (copyWrap && menuRect.right + 220 > window.innerWidth) {
+      copyWrap.classList.add("is-flip-left");
+    }
+
+    const copyTrigger = menu.querySelector("#ctx-copy-trigger");
+    if (copyTrigger && copyWrap) {
+      copyTrigger.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const open = copyWrap.classList.toggle("is-open");
+        copyTrigger.setAttribute("aria-expanded", String(open));
+      });
+    }
+
     menu.querySelectorAll("[data-act]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const act = btn.getAttribute("data-act");
@@ -1466,11 +1511,42 @@
     });
   }
 
+  function copyChapterFormat(ch, format) {
+    const cleanTitle = `Chapter ${ch.displayNum}: ${displayTitleForRow(ch)}`;
+    let payload = "";
+    let label = "";
+    if (format === "rich") {
+      payload = `<h1>${cleanTitle}</h1><p>[Rich formatted chapter prose — ${ch.words.toLocaleString()} words]</p>`;
+      label = "Rich text";
+    } else if (format === "md") {
+      payload = `# ${cleanTitle}\n\n[Clean Markdown prose — ${ch.words.toLocaleString()} words, embeds stripped]`;
+      label = "Markdown";
+    } else if (format === "plain") {
+      payload = `${cleanTitle}\n\n[Plain text prose — ${ch.words.toLocaleString()} words]`;
+      label = "Plain text";
+    } else {
+      payload = `[CHAPTER ${ch.displayNum} | ${displayTitleForRow(ch)} | ${tierBySlug(ch.tier).label}${ch.isNsfw ? " | 18+" : ""}]\nWords: ${ch.words}`;
+      label = "Context export";
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(payload).catch(() => {});
+    }
+    showToast(`Copied Chapter ${ch.displayNum} as ${label}.`, "good");
+  }
+
   function executeChapterAction(ch, act) {
     if (act === "edit") {
       showToast(`Opening Chapter ${ch.displayNum} in Editor.`);
     } else if (act === "reader") {
       showToast(`Opening Chapter ${ch.displayNum} in Reader preview.`);
+    } else if (act === "copy-rich") {
+      copyChapterFormat(ch, "rich");
+    } else if (act === "copy-md") {
+      copyChapterFormat(ch, "md");
+    } else if (act === "copy-plain") {
+      copyChapterFormat(ch, "plain");
+    } else if (act === "copy-context") {
+      copyChapterFormat(ch, "context");
     } else if (act === "link") {
       showToast(`Copied reader link for Chapter ${ch.displayNum}.`, "good");
     } else if (act === "insert-before" || act === "insert-after") {
@@ -1596,7 +1672,7 @@
   }
 
   /* --------------------------------------------------------------------------
-     12. FLOATING BULK ACTION BAR
+     12. FLOATING BULK ACTION BAR (Multi-Select Rating, Access, Publish, Move)
      -------------------------------------------------------------------------- */
   function renderBulkPill() {
     const pill = document.getElementById("bulk-pill");
@@ -1605,30 +1681,146 @@
       pill.hidden = true;
       return;
     }
+    const chosen = state.chapters.filter((c) => state.selectedIds.has(c.id));
+    const hasRegular = chosen.some((c) => !c.isNsfw);
+    const hasMature = chosen.some((c) => c.isNsfw);
+    const hasDraft = chosen.some((c) => !c.isPublished);
+    const hasLive = chosen.some((c) => c.isPublished);
+    const hasUnfixed = chosen.some((c) => !c.isFixed);
+
     pill.hidden = false;
     pill.innerHTML = `
       <span class="bulk-count">${count} selected</span>
       <span class="bulk-sep"></span>
+      ${hasRegular ? `<button type="button" class="btn-ghost btn-sm" id="bulk-set-mature">Set 18+ Mature</button>` : ""}
+      ${hasMature ? `<button type="button" class="btn-ghost btn-sm" id="bulk-set-regular">Set Regular</button>` : ""}
+      <button type="button" class="btn-ghost btn-sm" id="bulk-tier">Access ${ICONS.chevronDown}</button>
+      ${hasDraft ? `<button type="button" class="btn-ghost btn-sm" id="bulk-pub">Publish</button>` : ""}
+      ${hasLive ? `<button type="button" class="btn-ghost btn-sm" id="bulk-unpub">Unpublish</button>` : ""}
+      <button type="button" class="btn-ghost btn-sm" id="bulk-fixed">${hasUnfixed ? "Pin fixed" : "Unpin fixed"}</button>
       <button type="button" class="btn-ghost btn-sm" id="bulk-move">Move together</button>
-      <button type="button" class="btn-ghost btn-sm" id="bulk-unpub">Unpublish</button>
+      <span class="bulk-sep"></span>
       <button type="button" class="btn-ghost btn-sm" id="bulk-clear">Clear</button>
     `;
-    document.getElementById("bulk-move").addEventListener("click", () => {
-      const chosen = state.chapters.filter((c) => state.selectedIds.has(c.id));
-      openMoveToModal(chosen);
-    });
-    document.getElementById("bulk-unpub").addEventListener("click", () => {
-      state.chapters.forEach((c) => {
-        if (state.selectedIds.has(c.id)) {
-          c.isPublished = false;
-          c.schedule = null;
-        }
+
+    const setMat = document.getElementById("bulk-set-mature");
+    if (setMat) {
+      setMat.addEventListener("click", () => {
+        let promoted = 0;
+        chosen.forEach((c) => {
+          c.isNsfw = true;
+          if (c.tier === "public") {
+            c.tier = "pass";
+            promoted++;
+          }
+          c.updated = "just now";
+        });
+        showToast(
+          promoted > 0
+            ? `Marked ${chosen.length} chapters 18+ Mature (${promoted} moved from Public to Mature Pass).`
+            : `Marked ${chosen.length} chapters 18+ Mature.`,
+          "good"
+        );
+        renderAll();
       });
-      const n = state.selectedIds.size;
-      state.selectedIds.clear();
-      showToast(`Unpublished ${n} ${n === 1 ? "chapter" : "chapters"}.`, "warn");
+    }
+
+    const setReg = document.getElementById("bulk-set-regular");
+    if (setReg) {
+      setReg.addEventListener("click", () => {
+        chosen.forEach((c) => {
+          c.isNsfw = false;
+          if (c.tier === "pass") c.tier = "public";
+          c.updated = "just now";
+        });
+        showToast(`Marked ${chosen.length} chapters Regular.`, "good");
+        renderAll();
+      });
+    }
+
+    document.getElementById("bulk-tier").addEventListener("click", (e) => {
+      e.stopPropagation();
+      clearPopovers();
+      const menu = document.createElement("div");
+      menu.className = "floating-menu";
+      const allSlugs = ["evil", "nemesis", "tyrant", "licker", "pass", "public"];
+      menu.innerHTML = allSlugs.map((slug) => {
+        const t = tierBySlug(slug);
+        return `
+          <button type="button" class="menu-item" data-bulk-set-tier="${slug}">
+            <span class="menu-item-left">
+              <span class="dot-inline" style="background:${t.color};width:8px;height:8px;"></span>
+              <span>${esc(t.label)}</span>
+            </span>
+          </button>
+        `;
+      }).join("");
+      document.getElementById("popover-layer").appendChild(menu);
+      const r = e.currentTarget.getBoundingClientRect();
+      positionPopover(menu, r.left, r.top - 220);
+      menu.querySelectorAll("[data-bulk-set-tier]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const targetSlug = btn.getAttribute("data-bulk-set-tier");
+          clearPopovers();
+          let clamped = 0;
+          chosen.forEach((c) => {
+            if (targetSlug === "public" && c.isNsfw) {
+              c.tier = "pass";
+              clamped++;
+            } else if (targetSlug === "pass" && !c.isNsfw) {
+              c.tier = "public";
+            } else {
+              c.tier = targetSlug;
+            }
+            c.updated = "just now";
+          });
+          showToast(
+            clamped > 0
+              ? `Updated ${chosen.length} chapters (${clamped} mature kept on Mature Pass floor).`
+              : `Updated ${chosen.length} chapters to ${tierBySlug(targetSlug).label}.`,
+            "good"
+          );
+          renderAll();
+        });
+      });
+    });
+
+    const pubBtn = document.getElementById("bulk-pub");
+    if (pubBtn) {
+      pubBtn.addEventListener("click", () => {
+        let publishedNow = 0;
+        chosen.forEach((c) => {
+          if (!c.isPublished) { c.isPublished = true; c.updated = "just now"; publishedNow++; }
+        });
+        showToast(`Published ${publishedNow} ${publishedNow === 1 ? "chapter" : "chapters"}.`, "good");
+        renderAll();
+      });
+    }
+
+    const unpubBtn = document.getElementById("bulk-unpub");
+    if (unpubBtn) {
+      unpubBtn.addEventListener("click", () => {
+        let countUnpub = 0;
+        chosen.forEach((c) => {
+          if (c.isPublished) { c.isPublished = false; c.schedule = null; c.updated = "just now"; countUnpub++; }
+        });
+        state.selectedIds.clear();
+        showToast(`Unpublished ${countUnpub} ${countUnpub === 1 ? "chapter" : "chapters"}.`, "warn");
+        renderAll();
+      });
+    }
+
+    document.getElementById("bulk-fixed").addEventListener("click", () => {
+      const nextFixed = hasUnfixed;
+      chosen.forEach((c) => { c.isFixed = nextFixed; c.updated = "just now"; });
+      showToast(nextFixed ? `Pinned ${chosen.length} chapters as fixed audience.` : `Returned ${chosen.length} chapters to normal progression.`, "good");
       renderAll();
     });
+
+    document.getElementById("bulk-move").addEventListener("click", () => {
+      openMoveToModal(chosen);
+    });
+
     document.getElementById("bulk-clear").addEventListener("click", () => {
       state.selectedIds.clear();
       renderChapterList();

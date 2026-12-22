@@ -32,18 +32,18 @@
   --gold-border: rgba(233, 198, 108, 0.34);
 
   /* Permanent Stable Tier Palette (assigned strictly by tier slug, never array index) */
-  --tier-public: #34d399;
-  --tier-public-rgb: 52, 211, 153;
-  --tier-pass: #c084fc;
-  --tier-pass-rgb: 192, 132, 252;
-  --tier-licker: #fb7185;
-  --tier-licker-rgb: 251, 113, 133;
-  --tier-tyrant: #38bdf8;
-  --tier-tyrant-rgb: 56, 189, 248;
-  --tier-nemesis: #818cf8;
-  --tier-nemesis-rgb: 129, 140, 248;
-  --tier-evil: #f472b6;
-  --tier-evil-rgb: 244, 114, 182;
+  --tier-public: #22c55e;
+  --tier-public-rgb: 34, 197, 94;
+  --tier-pass: #fb6eb8;
+  --tier-pass-rgb: 251, 110, 184;
+  --tier-licker: #facc15;
+  --tier-licker-rgb: 250, 204, 21;
+  --tier-tyrant: #ef4444;
+  --tier-tyrant-rgb: 239, 68, 68;
+  --tier-nemesis: #3b82f6;
+  --tier-nemesis-rgb: 59, 130, 246;
+  --tier-evil: #a855f7;
+  --tier-evil-rgb: 168, 85, 247;
 
   /* Semantic States */
   --good: #34d399;
@@ -1187,7 +1187,7 @@ button:disabled {
 }
 
 /* ==========================================================================
-   DISCRETE SNAPPING TIER SLIDER (Quiet at Rest -> Expressive on Hover/Drag)
+   DISCRETE SNAPPING PILL TIER SLIDER (Chunky Pill Track + Tactile Thumb)
    ========================================================================== */
 .tier-slider-cell {
   display: grid;
@@ -1226,12 +1226,14 @@ button:disabled {
 
 .tier-floor-hint {
   font-size: 10px;
-  color: var(--muted);
+  font-weight: 600;
+  color: var(--tier-pass);
+  opacity: 0.85;
 }
 
 .tier-track-wrap {
   position: relative;
-  height: 20px;
+  height: 24px;
   display: flex;
   align-items: center;
   cursor: pointer;
@@ -1242,89 +1244,91 @@ button:disabled {
 .tier-track-rail {
   position: relative;
   width: 100%;
-  height: 3px;
-  border-radius: 99px;
-  background: rgba(255, 255, 255, 0.11);
-  transition: height 150ms var(--ease), background 150ms var(--ease);
+  height: 18px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.085);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  overflow: visible;
+  transition: background 150ms var(--ease), border-color 150ms var(--ease);
 }
 
 .tier-track-fill {
   position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  border-radius: 99px;
+  left: -1px;
+  top: -1px;
+  bottom: -1px;
+  border-radius: 999px;
   background: var(--tier-color);
+  min-width: 18px;
   transition: width 220ms var(--ease), background 220ms var(--ease), opacity 200ms var(--ease);
 }
 
 .ch-row.is-draft .tier-track-fill {
-  opacity: 0.42;
+  opacity: 0.36;
 }
 
 .tier-stops {
   position: absolute;
-  inset: 0;
+  left: 9px;
+  right: 9px;
+  top: 0;
+  bottom: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   pointer-events: none;
+  z-index: 2;
 }
 
 .tier-stop-dot {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
-  background: var(--elev-3);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  opacity: 0;
-  transform: scale(0.7);
-  transition: opacity 150ms var(--ease), transform 150ms var(--ease), background 150ms var(--ease);
+  background: rgba(255, 255, 255, 0.28);
+  transition: background 180ms var(--ease), transform 150ms var(--ease), opacity 150ms var(--ease);
 }
 
 .tier-stop-dot.is-passed {
-  background: var(--tier-color);
-  border-color: var(--tier-color);
+  background: rgba(255, 255, 255, 0.56);
+}
+
+/* Dark-ink dots on bright yellow Licker fill for crisp legibility */
+.ch-row[data-tier="licker"]:not(.is-draft) .tier-stop-dot.is-passed {
+  background: rgba(23, 19, 10, 0.34);
 }
 
 .tier-thumb {
   position: absolute;
   top: 50%;
-  width: 10px;
-  height: 10px;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
   transform: translate(-50%, -50%);
-  background: var(--tier-color);
-  border: 2px solid var(--bg);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+  background: #f8f6f2;
+  border: 2px solid rgba(9, 9, 11, 0.35);
+  box-shadow: 0 2px 7px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.25);
   pointer-events: none;
-  transition: left 220ms var(--ease), background 220ms var(--ease), transform 150ms var(--ease), width 150ms var(--ease), height 150ms var(--ease);
+  z-index: 3;
+  transition: left 220ms var(--ease), background 220ms var(--ease), transform 150ms var(--ease), box-shadow 150ms var(--ease);
 }
 
 .ch-row.is-draft .tier-thumb {
   background: var(--elev-1);
-  border: 2px solid rgba(var(--tier-rgb), 0.72);
+  border: 2.5px solid rgba(var(--tier-rgb), 0.85);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
 }
 
-/* Expressive Hover / Focus / Dragging State */
-.ch-row:hover .tier-stop-dot,
-.tier-track-wrap:focus-visible .tier-stop-dot,
-.tier-slider-cell.is-dragging .tier-stop-dot,
-.tier-slider-cell.is-pending-confirm .tier-stop-dot {
-  opacity: 1;
-  transform: scale(1);
-}
-
+/* Hover / Focus / Dragging Feedback */
 .tier-track-wrap:hover .tier-track-rail,
 .tier-slider-cell.is-dragging .tier-track-rail {
-  height: 4px;
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.13);
+  border-color: rgba(255, 255, 255, 0.2);
 }
 
 .tier-track-wrap:hover .tier-thumb,
 .tier-slider-cell.is-dragging .tier-thumb {
-  width: 13px;
-  height: 13px;
+  transform: translate(-50%, -50%) scale(1.09);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.65), 0 0 0 2px rgba(var(--tier-rgb), 0.45);
 }
 
 .tier-slider-cell.is-dragging .tier-track-fill,
@@ -1464,6 +1468,42 @@ button:disabled {
   margin-top: 1px;
 }
 
+/* Context Menu Nested Flyout Submenu (e.g. Copy as ▸) */
+.menu-sub-wrap {
+  position: relative;
+}
+
+.menu-submenu {
+  position: absolute;
+  top: -5px;
+  left: calc(100% + 4px);
+  min-width: 210px;
+  padding: 5px;
+  border-radius: var(--r-md);
+  background: var(--elev-2);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.78);
+  display: none;
+  gap: 2px;
+  z-index: 205;
+}
+
+.menu-sub-wrap.is-flip-left .menu-submenu {
+  left: auto;
+  right: calc(100% + 4px);
+}
+
+.menu-sub-wrap:hover > .menu-submenu,
+.menu-sub-wrap:focus-within > .menu-submenu,
+.menu-sub-wrap.is-open > .menu-submenu {
+  display: grid;
+}
+
+.menu-chevron {
+  color: var(--muted);
+  display: inline-flex;
+}
+
 /* Lightweight Slider Confirmation Popover */
 .confirm-pop {
   position: fixed;
@@ -1546,7 +1586,11 @@ button:disabled {
   z-index: 120;
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  gap: 6px;
   padding: 8px 12px;
   border-radius: var(--r-lg);
   background: var(--elev-2);
