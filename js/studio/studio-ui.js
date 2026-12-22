@@ -82,7 +82,11 @@
             if (val[dk] != null) el.dataset[dk] = String(val[dk]);
           });
         } else if (key === 'style' && typeof val === 'object') {
-          Object.assign(el.style, val);
+          Object.keys(val).forEach(function (sk) {
+            if (val[sk] == null) return;
+            if (sk.indexOf('--') === 0) el.style.setProperty(sk, String(val[sk]));
+            else el.style[sk] = val[sk];
+          });
         } else if (key === 'html') {
           el.innerHTML = String(val);
         } else if (key === 'text') {

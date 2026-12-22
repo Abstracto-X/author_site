@@ -1,8 +1,35 @@
 # Project State
 
+## 2026-12-22 14:53 Asia/Kolkata — Illuminated Editorial Workspace Ported to Live Staging Studio (READY FOR OWNER ACCEPTANCE & PROD PROMOTION)
+
+Status: NEEDS REVIEW (Owner-approved Illuminated Editorial Workspace redesign ported into live `studio.html` on branch `feat/chapter-release-system`, wired to real staging Supabase RPCs, and independently verified PASS across 88/88 Node unit/contract tests + 9 live signed-in Staging Studio Playwright states at 1440×900 and 390×844; production `cqgrulawpwkrdvxagzez` and `main` remain completely untouched)
+
+Area:
+- studio | docs
+
+Files touched:
+- `js/studio/icons.js` (added inline SVG `clock`, `pin`, `history`, `arrowRight`, `undo`)
+- `js/studio/studio-ui.js` (fixed `StudioUI.h()` `style` prop to call `el.style.setProperty()` for CSS custom properties `--*`)
+- `js/studio/studio-state.js` (added `chapterDensity` persistence + permanent slug-based `getTierVisual()` palette: Public `#22C55E` green, Mature Pass `#FB6EB8` pink, Licker `#FACC15` yellow, Tyrant `#EF4444` red, Nemesis `#3B82F6` blue, Evil `#A855F7` purple)
+- `js/studio/writer-workbench.js` (added display-only `stripRedundantChapterPrefix()`, `copyChapterContentAs()` reusing `StudioWriterEditor.copyExport()` for Rich/Markdown/Plain + Context export, and upgraded `openScheduleModal()` to prioritize Evil surplus, show visual current→target flow, quick date presets, local timezone, and `Also advance` cards)
+- `js/studio/views/chapters.js` (ported full 3-level Illuminated Editorial Workspace: clean Writing header, Chapter Progression Ribbon with flicker-free live `Advance +1` hover preview, illuminated CSS Grid rows with masked ambient hue glow & lightbulb live/draft dots, morphing hairline-to-pill discrete 5-stop tier slider with smooth drag glide & anchored inline confirmation popover, `Copy as ▸` nested submenu on right-click & `⋯`, expanded multi-select bulk bar with `Set 18+ Mature` / `Set Regular` / `Access ▾` / `Publish` / `Unpublish` / `Pin fixed` / `Move together`, outcome-centered `Advance chapter access` modal with conditional shortfall box, and chronological **overlay** `Release history` & `Pass codes` drawers that never squeeze the workspace)
+- `styles/studio.css`, `styles/studio-writer.css` (permanent tier CSS tokens, updated `.tier-badge-btn` palette, single-line `.studio-bulk` pill, illuminated grid rows, morphing hairline→pill slider, `Copy as ▸` flyout submenu, overlay history timeline offset cleanly by `--staging-banner-h`)
+- `docs/studio-rebuild-research/chapter-workspace-prototype/{index.html,prototype.css,prototype.js}` (retained as design reference)
+- `PROJECT_STATE.md`
+
+Verification completed:
+- `node --check` passed on `icons.js`, `studio-state.js`, `studio-ui.js`, `writer-workbench.js`, `views/chapters.js`.
+- All 10 Node unit/contract suites (`chapter-release-workbench`, `studio-parity-and-safety`, `writer-access-list`, `staging-frontend-isolation`, `media-first-studio`, `reader-chapter-access`, `chapter-release-dispatcher`, `reader-media-embed`, `reader-access-refresh`, `reader-stale-notifications`): **88/88 PASS**.
+- Live signed-in Playwright E2E on `http://127.0.0.1:4173/studio.html` (`staging-admin@staging.invalid` against `hrhoaodazzctmzuhsicp`) across 9 states (`1440×900` default, hover `Advance +1`, hover morphing pill slider, `Copy as ▸` submenu, bulk bar, live `Advance` modal, `Schedule` modal, `Release history` overlay drawer, and `390×844` mobile): **0 console errors, 0 page errors, 0 prod hits, 0px horizontal overflow** across desktop, overlay drawer, and mobile; screenshots visually inspected.
+
+Remaining work (next steps from Staging → Production):
+- Owner hands-on acceptance test on live Staging Studio (`http://127.0.0.1:4173/studio.html`) & Staging Reader (`http://127.0.0.1:4173/index.html`).
+- Optional staging Discord webhook test (requires private staging Discord webhook URL + `SUPABASE_ACCESS_TOKEN`).
+- Production cutover via [2026-12-21-chapter-release-production-promotion-runbook.md](docs/audits/2026-12-21-chapter-release-production-promotion-runbook.md) Gates 1–4 upon owner approval, followed by `CHANGELOG.md` and formal `docs/` updates.
+
 ## 2026-12-22 13:38 Asia/Kolkata — Release Receipt Overflow Fix & Illuminated Chapter Workspace Visual Prototype (DESIGN REVIEW GATE)
 
-Status: NEEDS REVIEW (Release Receipt modal overflow fixed in live staging Studio; standalone interactive "Illuminated Editorial Workspace" prototype built and visually verified at 1440×900 and 390×844; awaiting owner design sign-off before porting visual redesign into live `studio.html`)
+Status: DONE (Prototype signed off by owner and ported into live `studio.html` above)
 
 Area:
 - studio | docs

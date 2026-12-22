@@ -1,19 +1,23 @@
-/* EvilArchives Author Studio — Writer Chapters Command Center (#/writer/chapters)
-   Release Overview & Live Tier Tally Strip, Advance +N Modal, Dedicated Rearrange Mode,
-   Unified Row Action & Right-Click Context Menu, Issues Tab, Schedule Modal,
-   Release History Drawer (Format A/B Copy + Posting Lifecycle + Undo + Discord Controls),
-   and Floating Bulk Actions Bar. */
+/* EvilArchives Author Studio — Illuminated Editorial Chapters Workspace (#/writer/chapters)
+   3-Level Hierarchy:
+     1. Writing Header (Chapters, Story picker, + New chapter)
+     2. Chapter Progression Ribbon (Proportional clickable tier lanes, live Advance +1 hover preview,
+        Schedule, Release history overlay)
+     3. Illuminated Chapter List (Full-row smooth masked ambient hue glow, lightbulb live/draft states,
+        morphing hairline-to-pill discrete 5-stop tier slider with inline confirmation, Copy as submenu,
+        full multi-select bulk bar, dedicated Rearrange mode, Issues detector, and Pass Codes overlay). */
 (function () {
   'use strict';
 
   var viewState = {
     root: null,
     filter: 'all', // all | drafts | published | scheduled | fixed | issues
-    tierFilterId: '', // '' | '__public__' | '__pass__' | tier_id
+    tierFilterId: '', // '' | '__baseline__' | '__public__' | '__pass__' | tier_id
     search: '',
     drawer: '', // '' | 'history' | 'tools'
-    historyFormat: 'A', // 'A' | 'B'
+    historyTab: 'all', // all | unposted | scheduled
     selectedBatchIds: new Set(),
+    expandedReversedIds: new Set(),
     arrangeMode: false,
     arrangeIds: [],
     arrangeUndo: [],
@@ -21,6 +25,9 @@
     arrangeSelectedIds: new Set(),
     arrangeFingerprint: '',
     draggedChapterId: '',
+    hoverAdvancePreview: false,
+    dragPreview: null, // { chapterId, tierId, tierSlug }
+    justShiftedIds: new Set(),
     accessKeys: [],
     keysLoaded: false,
     keysLoading: false,
@@ -28,6 +35,7 @@
     generatedCode: '',
     graceTimer: 0,
     activeContextMenu: null,
+    activeFloatingEl: null,
     detachFns: [],
     rowDetachFns: []
   };
@@ -48,6 +56,22 @@
     return window.StudioState.getActiveStory();
   }
 
+  function removeRibbonTooltip() {
+    var old = document.getElementById('studio-ribbon-tip');
+    if (old) old.remove();
+  }
+
+  function closeFloatingConfirm(revertPreview) {
+    if (viewState.activeFloatingEl) {
+      try { viewState.activeFloatingEl.close(); } catch (_) {}
+      viewState.activeFloatingEl = null;
+    }
+    if (revertPreview && viewState.dragPreview) {
+      viewState.dragPreview = null;
+      if (viewState.root) render();
+    }
+  }
+
   function clearRowDetachers() {
     viewState.rowDetachFns.forEach(function (fn) { try { fn(); } catch (_) {} });
     viewState.rowDetachFns = [];
@@ -63,12 +87,25 @@
   function clearDetachers() {
     clearRowDetachers();
     closeContextMenu();
+    closeFloatingConfirm(false);
+    removeRibbonTooltip();
     if (viewState.graceTimer) {
       clearInterval(viewState.graceTimer);
       viewState.graceTimer = 0;
     }
     viewState.detachFns.forEach(function (fn) { try { fn(); } catch (_) {} });
     viewState.detachFns = [];
+  }
+
+  function positionFixedEl(el, x, y) {
+    var pad = 10;
+    var r = el.getBoundingClientRect();
+    var left = x;
+    var top = y;
+    if (left + r.width > window.innerWidth - pad) left = Math.max(pad, window.innerWidth - r.width - pad);
+    if (top + r.height > window.innerHeight - pad) top = Math.max(pad, y - r.height - 10);
+    el.style.left = Math.max(pad, Math.round(left)) + 'px';
+    el.style.top = Math.max(pad, Math.round(top)) + 'px';
   }
 
   async function refreshStoryData() {
@@ -106,6 +143,124 @@
     });
   }
 
+  function firstNoteSnippetByChapter() {
+    var map = new Map();
+    (window.StudioState.scratchpads || []).forEach(function (n) {
+      if (!n || !n.chapter_id) return;
+      var cur = map.get(n.chapter_id) || { count: 0, snippet: '' };
+      cur.count += 1;
+      if (!cur.snippet) {
+        var txt = WB().plainFromHtml(n.content || '').replace(/\s+/g, ' ').trim();
+        if (txt) cur.snippet = txt;
+      }
+      map.set(n.chapter_id, cur);
+    });
+    return map;
+  }
+
+  function findDuplicateDisplayNumbers(chapters) {
+    var counts = new Map();
+    (chapters || []).forEach(function (c) {
+      var k = WB().displayNumberOf(c);
+      if (!k) return;
+      counts.set(k, (counts.get(k) || 0) + 1);
+    });
+    var dupes = new Set();
+    counts.forEach(function (v, k) { if (v > 1) dupes.add(k); });
+    return dupes;
+  }
+
+  function effectiveTierIdFor(ch) {
+    if (viewState.dragPreview && viewState.dragPreview.chapterId === ch.id) {
+      return viewState.dragPreview.tierId;
+    }
+    return ch.required_tier_id || null;
+  }
+
+  function effectiveTierObjFor(ch) {
+    var tid = effectiveTierIdFor(ch);
+    return tid ? window.StudioState.getTier(tid) : null;
+  }
+
+  // Fast client-side +1 set-containment preview for hover highlight on "Advance +1"
+  function computeLocalHoverAdvancePreview() {
+    var st = window.StudioState;
+    var paidTiers = st.getPaidTiers();
+    if (!paidTiers.length) return null;
+    var passTier = WB().getWebnovelPassTier(st.tiers);
+    var eligible = sortedCanonicalChapters().filter(function (c) {
+      return c.is_published && (c.release_behavior || 'standard') === 'standard';
+    });
+    if (!eligible.length) return null;
+
+    var audDefs = [{ key: 'baseline', rank: 5 }].concat(
+      paidTiers.slice(0, -1).map(function (t) { return { key: t.id, rank: WB().rankOf(t), tier: t }; })
+    );
+
+    var beforeSets = {};
+    audDefs.forEach(function (a) {
+      var s = new Set();
+      eligible.forEach(function (ch, idx) {
+        var t = ch.required_tier_id ? st.getTier(ch.required_tier_id) : null;
+        var r = t ? WB().rankOf(t) : 0;
+        if (r <= a.rank) s.add(idx);
+      });
+      beforeSets[a.key] = s;
+    });
+
+    var topSub = audDefs[audDefs.length - 1];
+    var surplusBefore = eligible.length - beforeSets[topSub.key].size;
+    if (surplusBefore <= 0) {
+      return { movements: [], movementMap: new Map(), surplusBefore: 0, surplusAfter: 0 };
+    }
+
+    var afterSets = {};
+    audDefs.forEach(function (a) {
+      var s = new Set(beforeSets[a.key]);
+      for (var i = 0; i < eligible.length; i++) {
+        if (!s.has(i)) { s.add(i); break; }
+      }
+      afterSets[a.key] = s;
+    });
+    // Set containment closure
+    for (var ai = 0; ai < audDefs.length - 1; ai++) {
+      afterSets[audDefs[ai].key].forEach(function (idx) {
+        afterSets[audDefs[ai + 1].key].add(idx);
+      });
+    }
+
+    var topPaid = paidTiers[paidTiers.length - 1];
+    var movements = [];
+    eligible.forEach(function (ch, idx) {
+      var destTier = topPaid;
+      if (afterSets.baseline.has(idx)) {
+        destTier = ch.is_nsfw ? passTier : null;
+      } else {
+        for (var k = 1; k < audDefs.length; k++) {
+          if (afterSets[audDefs[k].key].has(idx)) { destTier = audDefs[k].tier; break; }
+        }
+      }
+      var curId = ch.required_tier_id || null;
+      var nextId = destTier ? destTier.id : null;
+      if (curId !== nextId) {
+        movements.push({
+          chapterId: ch.id,
+          toTier: destTier,
+          toLabel: destTier ? destTier.name : 'Public',
+          toVisual: st.getTierVisual(destTier || 'public')
+        });
+      }
+    });
+
+    var surplusAfter = Math.max(0, eligible.length - afterSets[topSub.key].size);
+    return {
+      movements: movements,
+      movementMap: new Map(movements.map(function (m) { return [m.chapterId, m]; })),
+      surplusBefore: surplusBefore,
+      surplusAfter: surplusAfter
+    };
+  }
+
   function computeLiveTally() {
     var st = window.StudioState;
     var chapters = sortedCanonicalChapters();
@@ -124,31 +279,35 @@
     var draftCount = chapters.length - published.length;
     var passTier = WB().getWebnovelPassTier(st.tiers);
 
-    var publicChapters = standardPub.filter(function (c) { return !c.required_tier_id && !c.is_nsfw; });
-    var passChapters = standardPub.filter(function (c) {
-      return passTier && c.required_tier_id === passTier.id;
+    var publicChapters = standardPub.filter(function (c) {
+      var tid = effectiveTierIdFor(c);
+      return !tid && !c.is_nsfw;
     });
+    var passChapters = standardPub.filter(function (c) {
+      var tid = effectiveTierIdFor(c);
+      return passTier && tid === passTier.id;
+    });
+
+    var baselineSorted = publicChapters.concat(passChapters).sort(function (a, b) {
+      return WB().positionOf(a) - WB().positionOf(b);
+    });
+    var throughNum = baselineSorted.length
+      ? (WB().displayNumberOf(baselineSorted[baselineSorted.length - 1]) || String(WB().positionOf(baselineSorted[baselineSorted.length - 1])))
+      : '—';
 
     var cumulative = 0;
     var topPaidId = paidTiers.length ? paidTiers[paidTiers.length - 1].id : null;
-    var tierCards = paidTiers.map(function (t) {
-      var list = standardPub.filter(function (c) { return c.required_tier_id === t.id; });
+    var tierLanes = paidTiers.map(function (t) {
+      var list = standardPub.filter(function (c) { return effectiveTierIdFor(c) === t.id; });
       cumulative += list.length;
-      var first = list[0];
-      var last = list[list.length - 1];
-      var range = '';
-      if (first && last) {
-        var a = WB().displayNumberOf(first) || String(WB().positionOf(first));
-        var b = WB().displayNumberOf(last) || String(WB().positionOf(last));
-        range = a === b ? ('Ch. ' + a) : ('Ch. ' + a + '–' + b);
-      }
       return {
         tier: t,
+        visual: st.getTierVisual(t),
+        chapters: list,
         count: list.length,
         target: targetByTier.has(t.id) ? targetByTier.get(t.id) : null,
         isSurplus: t.id === topPaidId,
-        cumulativeAdvance: cumulative,
-        range: range
+        cumulativeAdvance: cumulative
       };
     });
 
@@ -163,18 +322,10 @@
       bonusCount: bonusCount,
       publicCount: publicChapters.length,
       passCount: passChapters.length,
-      tierCards: tierCards,
+      throughNum: throughNum,
+      tierLanes: tierLanes,
       nextSchedule: nextSchedule
     };
-  }
-
-  function noteCountByChapter() {
-    var map = new Map();
-    (window.StudioState.scratchpads || []).forEach(function (n) {
-      if (!n.chapter_id) return;
-      map.set(n.chapter_id, (map.get(n.chapter_id) || 0) + 1);
-    });
-    return map;
   }
 
   function getFilteredChapters(issueMap, schedMap) {
@@ -194,7 +345,11 @@
       if (viewState.filter === 'scheduled' && !schedMap.has(ch.id)) return false;
       if (viewState.filter === 'issues' && !(issueMap && issueMap.has(ch.id))) return false;
 
-      if (viewState.tierFilterId === '__public__') {
+      if (viewState.tierFilterId === '__baseline__') {
+        var isPub = !ch.required_tier_id && !ch.is_nsfw;
+        var isPass = passTier && ch.required_tier_id === passTier.id;
+        if (!isPub && !isPass) return false;
+      } else if (viewState.tierFilterId === '__public__') {
         if (ch.required_tier_id || ch.is_nsfw) return false;
       } else if (viewState.tierFilterId === '__pass__') {
         if (!passTier || ch.required_tier_id !== passTier.id) return false;
@@ -203,18 +358,20 @@
       }
 
       if (q) {
-        var hay = ('#' + WB().positionOf(ch) + ' chapter ' + WB().displayNumberOf(ch) + ' ' + (ch.title || '')).toLowerCase();
+        var tierObj = ch.required_tier_id ? st.getTier(ch.required_tier_id) : null;
+        var hay = ('#' + WB().positionOf(ch) + ' chapter ' + WB().displayNumberOf(ch) + ' ' + (ch.title || '') + ' ' + (tierObj ? tierObj.name : 'public')).toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
 
-    var sort = st.dashboardSort || 'chapter-asc';
+    var sort = st.dashboardSort || 'chapter-desc';
     list.sort(function (a, b) {
-      if (sort === 'chapter-desc') return WB().positionOf(b) - WB().positionOf(a);
+      if (sort === 'chapter-asc') return WB().positionOf(a) - WB().positionOf(b);
       if (sort === 'newest') return Date.parse(b.updated_at || 0) - Date.parse(a.updated_at || 0);
       if (sort === 'oldest') return Date.parse(a.updated_at || 0) - Date.parse(b.updated_at || 0);
-      return WB().positionOf(a) - WB().positionOf(b);
+      if (sort === 'words-desc') return (Number(b.word_count) || 0) - (Number(a.word_count) || 0);
+      return WB().positionOf(b) - WB().positionOf(a);
     });
     return list;
   }
@@ -375,14 +532,17 @@
       if (!res || res.ok === false) {
         throw new Error((res && res.message) || 'Could not apply manual change.');
       }
+      viewState.justShiftedIds = new Set(changes.map(function (c) { return c.chapter_id; }));
+      setTimeout(function () { viewState.justShiftedIds.clear(); }, 750);
       await refreshStoryData();
-      if (options.toast) UI().toast(options.toast, 'success');
+      if (options.toast) UI().toast(options.toast, options.toastTone || 'success');
       return res;
     } catch (err) {
       UI().toast((err && err.message) || 'Could not update chapter access.', 'error', 4800);
       return null;
     } finally {
       st.tierUpdateInFlight = false;
+      viewState.dragPreview = null;
       if (viewState.root) render();
     }
   }
@@ -411,7 +571,7 @@
         tierSelect.appendChild(h('option', { value: v, selected: v === currentVal }, t.displayLabel || t.name));
       });
       nsfwNote.textContent = enforceNsfw
-        ? 'Mature (18+) floor enforced: Public (Free) is hidden; minimum audience is Mature Access Pass (rank 5).'
+        ? 'Mature (18+) floor active: lowest allowed audience is Mature Access Pass.'
         : 'Regular chapters can be set to Public (Free) or any active paid tier.';
     }
 
@@ -421,8 +581,8 @@
     var body = h('div', { style: { display: 'grid', gap: '12px' } },
       h('p', { className: 'studio-muted', style: { margin: 0, fontSize: '12.5px' } },
         list.length === 1
-          ? ('Audited manual audience change for "' + WB().formatChapterDisplayTitle(first) + '".')
-          : ('Audited manual audience change for ' + list.length + ' selected chapters.')
+          ? ('Manual audience change for "' + WB().formatChapterDisplayTitle(first) + '".')
+          : ('Manual audience change for ' + list.length + ' selected chapters.')
       ),
       h('label', { className: 'field-label' }, 'Minimum audience', tierSelect),
       list.length === 1
@@ -431,7 +591,7 @@
       list.length === 1
         ? h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: '7px', fontSize: '12.5px', cursor: 'pointer' } }, fixedCheck, 'Fixed audience (exclude from automatic advancement)')
         : null,
-      h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: '7px', fontSize: '12.5px', cursor: 'pointer' } }, discordCheck, 'Queue Discord announcement if access opens'),
+      h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: '7px', fontSize: '12.5px', cursor: 'pointer' } }, discordCheck, 'Announce on Discord if access opens'),
       nsfwNote
     );
 
@@ -477,7 +637,6 @@
     });
     if (!ok) return;
     try {
-      // If published, unpublish first to retract/cancel any active Discord announcement cleanly
       if (chapter.is_published && activeStory()) {
         await DB().unpublishChapters(activeStory().id, [chapter.id]).catch(function () {});
       }
@@ -493,7 +652,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // Advance +N Modal (Set-Containment Preview: Reader Gains vs Chapter Movements)
+  // Outcome-Centered "Advance chapter access" Modal
   // --------------------------------------------------------------------------
   function openAdvanceModal() {
     var story = activeStory();
@@ -524,7 +683,7 @@
 
     var controlsWrap = h('div', { className: 'release-controls-grid' });
     var previewSlot = h('div', { className: 'release-preview-slot' });
-    var applyBtn = h('button', { type: 'button', className: 'btn story sm', disabled: true }, 'Apply release');
+    var applyBtn = h('button', { type: 'button', className: 'btn story sm', disabled: true }, 'Confirm release');
 
     function buildRequestPayload() {
       var p = {
@@ -556,7 +715,7 @@
       } catch (err) {
         if (seq !== previewSeq) return;
         previewData = null;
-        previewError = (err && err.message) || 'Could not preview advancement.';
+        previewError = (err && err.message) || 'Could not preview release.';
       } finally {
         if (seq === previewSeq) {
           previewLoading = false;
@@ -567,10 +726,10 @@
 
     function renderControls() {
       controlsWrap.innerHTML = '';
-      var scopeSeg = h('div', { className: 'studio-seg compact', role: 'group', 'aria-label': 'Advancement scope' },
+      var scopeSeg = h('div', { className: 'studio-seg compact', role: 'group', 'aria-label': 'Release scope' },
         [
-          ['all', 'All audiences'],
-          ['paid_only', 'Paid subscribers only'],
+          ['all', 'Everyone'],
+          ['paid_only', 'Subscribers only'],
           ['custom', 'Custom']
         ].map(function (item) {
           return h('button', {
@@ -586,30 +745,37 @@
         })
       );
 
-      var stepControl = reqState.advance_scope !== 'custom'
-        ? h('div', { className: 'stepper-row' },
-            h('span', { className: 'studio-muted', style: { fontSize: '12px' } }, 'Steps'),
-            h('button', {
-              type: 'button', className: 'btn ghost sm',
-              onClick: function () { reqState.steps = Math.max(1, reqState.steps - 1); renderControls(); runPreview(); }
-            }, '−'),
-            h('span', { className: 'studio-mono', style: { minWidth: '34px', textAlign: 'center', fontWeight: '700', color: 'var(--brand)' } }, '+' + reqState.steps),
-            h('button', {
-              type: 'button', className: 'btn ghost sm',
-              onClick: function () { reqState.steps = Math.min(20, reqState.steps + 1); renderControls(); runPreview(); }
-            }, '+')
+      var stepPhrase = reqState.advance_scope !== 'custom'
+        ? h('div', { className: 'adv-stepper-phrase' },
+            h('span', null, 'Give readers'),
+            h('div', { className: 'adv-stepper-box' },
+              h('button', {
+                type: 'button',
+                disabled: reqState.steps <= 1,
+                'aria-label': 'Decrease chapters',
+                onClick: function () { reqState.steps = Math.max(1, reqState.steps - 1); renderControls(); runPreview(); }
+              }, '−'),
+              h('span', { className: 'adv-stepper-val' }, String(reqState.steps)),
+              h('button', {
+                type: 'button',
+                disabled: reqState.steps >= 20,
+                'aria-label': 'Increase chapters',
+                onClick: function () { reqState.steps = Math.min(20, reqState.steps + 1); renderControls(); runPreview(); }
+              }, '+')
+            ),
+            h('span', null, reqState.steps === 1 ? 'additional chapter' : 'additional chapters')
           )
-        : null;
+        : h('div', { className: 'adv-stepper-phrase' }, h('strong', null, 'Custom chapters per audience'));
 
       var customGrid = null;
       if (reqState.advance_scope === 'custom') {
-        var rows = [{ key: 'baseline', label: 'Public / Mature Pass (Baseline)' }].concat(
-          paidTiers.slice(0, -1).map(function (t) { return { key: t.slug, label: t.name }; })
-        );
+        var rows = paidTiers.slice(0, -1).slice().reverse().map(function (t) {
+          return { key: t.slug, label: t.name, color: st.getTierVisual(t).color };
+        }).concat([{ key: 'baseline', label: 'Public / Mature Pass', color: st.getTierVisual('public').color }]);
         customGrid = h('div', { className: 'custom-delta-grid' }, rows.map(function (r) {
           var val = Number(reqState.custom_deltas[r.key] || 0);
           return h('label', { className: 'custom-delta-item' },
-            h('span', null, r.label),
+            h('span', { style: { color: r.color, fontWeight: '600' } }, r.label),
             h('input', {
               type: 'number', min: '0', max: '20', className: 'studio-input', value: String(val),
               onChange: function (ev) {
@@ -622,36 +788,15 @@
         }));
       }
 
-      var shortfallSelect = h('select', {
-        className: 'studio-select',
-        style: { width: 'auto', minHeight: '32px', fontSize: '12px' },
-        onChange: function (ev) {
-          reqState.shortfall_policy = ev.target.value;
-          runPreview();
-        }
-      },
-        h('option', { value: 'preserve_gaps', selected: reqState.shortfall_policy === 'preserve_gaps' }, 'Shortfall: Preserve gaps (default)'),
-        h('option', { value: 'max_available', selected: reqState.shortfall_policy === 'max_available' }, 'Shortfall: Max available per tier')
-      );
-
-      var discordToggle = h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: '7px', fontSize: '12px', cursor: 'pointer' } },
-        h('input', {
-          type: 'checkbox', checked: reqState.announce_discord,
-          onChange: function (ev) { reqState.announce_discord = ev.target.checked; }
-        }),
-        'Queue Discord announcement (with grace window)'
-      );
-
-      controlsWrap.appendChild(h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' } }, scopeSeg, stepControl));
+      controlsWrap.appendChild(h('div', { className: 'adv-hero-row' }, stepPhrase, scopeSeg));
       if (customGrid) controlsWrap.appendChild(customGrid);
-      controlsWrap.appendChild(h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' } }, shortfallSelect, discordToggle));
     }
 
     function renderPreviewArea() {
       previewSlot.innerHTML = '';
       if (previewLoading) {
         applyBtn.disabled = true;
-        previewSlot.appendChild(h('div', { className: 'studio-empty', style: { padding: '24px' } }, 'Simulating set-containment release…'));
+        previewSlot.appendChild(h('div', { className: 'studio-empty', style: { padding: '22px' } }, 'Calculating chapter access…'));
         return;
       }
       if (previewError) {
@@ -670,10 +815,15 @@
       var movements = Array.isArray(previewData.chapter_movements) ? previewData.chapter_movements : [];
       var schedConflicts = Array.isArray(previewData.conflicting_schedules) ? previewData.conflicting_schedules : [];
 
-      applyBtn.disabled = !previewData.can_apply;
-      applyBtn.textContent = movements.length ? ('Apply release (' + movements.length + ' chapters)') : 'No changes to apply';
+      var shortfallWarn = warnings.find(function (w) {
+        return w && (/shortfall|surplus|insufficient/i.test(String(w.code || '') + ' ' + String(w.message || '')));
+      });
+      var otherWarnings = warnings.filter(function (w) { return w !== shortfallWarn; });
 
-      // Blocking conflicts with interactive resolution actions
+      applyBtn.disabled = !previewData.can_apply;
+      applyBtn.textContent = movements.length ? 'Confirm release' : 'No chapters changing';
+
+      // Blocking conflicts
       blocking.forEach(function (blk) {
         var actionBtn = null;
         if (blk.code === 'hierarchy_inversion') {
@@ -693,12 +843,43 @@
         ));
       });
 
-      // Warnings (multi-boundary, shortfall, draft gaps, zero-width)
-      warnings.forEach(function (w) {
+      // Conditional Shortfall Callout — ONLY rendered when shortfall actually occurs
+      if (shortfallWarn && reqState.advance_scope !== 'custom') {
+        var tallyNow = computeLiveTally();
+        var evilLane = tallyNow.tierLanes[tallyNow.tierLanes.length - 1];
+        var surp = evilLane ? evilLane.count : 0;
+        previewSlot.appendChild(h('div', { className: 'shortfall-box' },
+          h('strong', null, surp === 0
+            ? 'No Evil surplus chapters are available.'
+            : ('Only ' + surp + ' surplus ' + (surp === 1 ? 'chapter is' : 'chapters are') + ' available.')),
+          h('div', { style: { fontSize: '12px', color: 'var(--text-soft)' } },
+            shortfallWarn.message || ('You requested +' + reqState.steps + '. Choose how to handle the shortfall:')
+          ),
+          h('div', { className: 'sched-radio-stack' },
+            [
+              ['preserve_gaps', surp === 0 ? 'Pause until more surplus is published' : ('Release ' + surp + ' chapter to everyone'), 'Keeps all tier gaps balanced.'],
+              ['max_available', 'Release as many as possible to each audience', 'Lower tiers catch up where chapters are available.']
+            ].map(function (opt) {
+              var sel = reqState.shortfall_policy === opt[0];
+              return h('label', { className: 'sched-radio-row' + (sel ? ' is-selected' : '') },
+                h('input', {
+                  type: 'radio', name: 'adv-sf-policy', value: opt[0], checked: sel,
+                  onChange: function () { reqState.shortfall_policy = opt[0]; runPreview(); }
+                }),
+                h('span', null,
+                  h('strong', { style: { display: 'block', fontSize: '12.5px', color: 'var(--text)' } }, opt[1]),
+                  h('span', { className: 'studio-muted', style: { fontSize: '11px' } }, opt[2])
+                )
+              );
+            })
+          )
+        ));
+      }
+
+      otherWarnings.forEach(function (w) {
         previewSlot.appendChild(h('div', { className: 'release-alert is-warn' }, w.message || w.code));
       });
 
-      // Conflicting pending schedules banner
       if (schedConflicts.length) {
         previewSlot.appendChild(h('div', { className: 'release-alert is-warn' },
           h('div', null, schedConflicts.length + ' pending schedule(s) target chapters moved in this release.'),
@@ -707,64 +888,119 @@
               type: 'checkbox', checked: reqState.cancel_conflicting_schedules,
               onChange: function (ev) { reqState.cancel_conflicting_schedules = ev.target.checked; }
             }),
-            'Cancel conflicting schedule(s) on apply'
+            'Cancel conflicting schedule(s) on release'
           )
         ));
       }
 
-      // Preview tabs: Reader gains (Format A) vs Chapter movements
-      var tabs = h('div', { className: 'studio-seg compact', role: 'tablist' },
-        h('button', {
-          type: 'button', role: 'tab', className: previewTab === 'gains' ? 'is-active' : '',
-          onClick: function () { previewTab = 'gains'; renderPreviewArea(); }
-        }, 'Reader gains (' + gains.reduce(function (s, g) { return s + (g.chapter_count || 0); }, 0) + ')'),
-        h('button', {
-          type: 'button', role: 'tab', className: previewTab === 'movements' ? 'is-active' : '',
-          onClick: function () { previewTab = 'movements'; renderPreviewArea(); }
-        }, 'Chapter movements (' + movements.length + ')')
-      );
-      previewSlot.appendChild(tabs);
+      // Tabs: What readers get vs Access changes
+      var liveTally = computeLiveTally();
+      var evilLaneNow = liveTally.tierLanes[liveTally.tierLanes.length - 1];
+      var surpBefore = evilLaneNow ? evilLaneNow.count : 0;
+      var movedOutOfEvil = evilLaneNow
+        ? movements.filter(function (m) { return m.from_tier_id === evilLaneNow.tier.id; }).length
+        : 0;
+      var surpAfter = Math.max(0, surpBefore - movedOutOfEvil);
+
+      previewSlot.appendChild(h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' } },
+        h('div', { className: 'studio-seg compact', role: 'tablist' },
+          h('button', {
+            type: 'button', role: 'tab', className: previewTab === 'gains' ? 'is-active' : '',
+            onClick: function () { previewTab = 'gains'; renderPreviewArea(); }
+          }, 'What readers get'),
+          h('button', {
+            type: 'button', role: 'tab', className: previewTab === 'movements' ? 'is-active' : '',
+            onClick: function () { previewTab = 'movements'; renderPreviewArea(); }
+          }, 'Access changes (' + movements.length + ')')
+        ),
+        h('span', { className: 'studio-muted', style: { fontSize: '12px' } },
+          'Surplus: ',
+          h('strong', { style: { color: 'var(--text)' } }, surpBefore + ' → ' + surpAfter)
+        )
+      ));
 
       if (!movements.length) {
-        previewSlot.appendChild(h('div', { className: 'studio-empty', style: { padding: '20px' } }, 'No chapters would move under these settings.'));
-        return;
+        previewSlot.appendChild(h('div', { className: 'studio-empty', style: { padding: '20px' } }, 'No chapters would change under these settings.'));
+      } else if (previewTab === 'gains') {
+        previewSlot.appendChild(h('div', { className: 'outcome-table' },
+          h('div', { className: 'outcome-head' },
+            h('div', null, 'Audience'),
+            h('div', null, 'Newly unlocked'),
+            h('div', { className: 'col-right' }, 'New')
+          ),
+          gains.map(function (g) {
+            var vis = st.getTierVisual(g.audience_slug || 'public');
+            var chList = Array.isArray(g.chapters) ? g.chapters : [];
+            var rangeLabel = chList.length
+              ? (chList.length === 1
+                ? ('Ch. ' + (chList[0].display_number || chList[0].reading_position))
+                : ('Ch. ' + (chList[0].display_number || chList[0].reading_position) + '–' + (chList[chList.length - 1].display_number || chList[chList.length - 1].reading_position)))
+              : '—';
+            return h('div', { className: 'outcome-row', style: { '--tier-color': vis.color } },
+              h('div', { className: 'outcome-row-top' },
+                h('div', { className: 'outcome-aud' },
+                  h('span', { className: 'dot-inline', style: { background: vis.color } }),
+                  h('span', null, g.audience_name)
+                ),
+                h('div', { className: 'outcome-shift' }, h('strong', null, rangeLabel)),
+                h('div', { className: 'outcome-delta' }, '+' + (g.chapter_count || chList.length))
+              ),
+              h('div', { className: 'outcome-chapters' }, chList.map(function (c) {
+                var multi = (Number(c.boundaries_crossed) || 0) >= 2;
+                var labelTitle = WB().stripRedundantChapterPrefix(c);
+                return h('div', { className: 'outcome-ch-line' },
+                  h('span', null, (c.display_number ? (c.display_number + ' · ') : '') + labelTitle),
+                  h('span', { className: 'preview-item-tags' },
+                    c.is_nsfw ? h('span', { className: 'tag-18' }, '18+') : null,
+                    multi ? h('span', { className: 'boundary-pill' }, c.boundaries_crossed + '× tiers') : null
+                  )
+                );
+              }))
+            );
+          })
+        ));
+      } else {
+        previewSlot.appendChild(h('div', { className: 'outcome-table' },
+          h('div', { className: 'outcome-head' },
+            h('div', null, 'Chapter'),
+            h('div', null, 'Access change'),
+            h('div', { className: 'col-right' }, 'Tiers')
+          ),
+          movements.map(function (m) {
+            var fromTierObj = m.from_tier_id ? st.getTier(m.from_tier_id) : null;
+            var toTierObj = m.to_tier_id ? st.getTier(m.to_tier_id) : null;
+            var fVis = st.getTierVisual(fromTierObj || 'public');
+            var tVis = st.getTierVisual(toTierObj || 'public');
+            var multi = (Number(m.boundaries_crossed) || 0) >= 2;
+            return h('div', { className: 'outcome-row' },
+              h('div', { className: 'outcome-row-top' },
+                h('div', { className: 'outcome-aud', style: { fontSize: '12.5px' } },
+                  'Ch. ' + (m.display_number || m.reading_position) + ' · ' + WB().stripRedundantChapterPrefix(m)
+                ),
+                h('div', { className: 'outcome-shift' },
+                  h('span', { style: { color: fVis.color } }, fVis.short),
+                  h('span', { className: 'studio-muted' }, '→'),
+                  h('strong', { style: { color: tVis.color } }, tVis.short)
+                ),
+                h('div', { className: 'outcome-delta', style: { color: multi ? 'var(--brand)' : 'var(--text-soft)' } },
+                  (Number(m.boundaries_crossed) || 1) + '×'
+                )
+              )
+            );
+          })
+        ));
       }
 
-      if (previewTab === 'gains') {
-        previewSlot.appendChild(h('div', { className: 'preview-list' }, gains.map(function (g) {
-          return h('div', { className: 'preview-group-card' },
-            h('div', { className: 'preview-group-head' },
-              h('strong', null, g.audience_name),
-              h('span', { className: 'studio-mono studio-muted', style: { fontSize: '11.5px' } }, '+' + g.chapter_count + ' new')
-            ),
-            h('ul', { className: 'preview-group-items' }, (g.chapters || []).map(function (c) {
-              var multi = (Number(c.boundaries_crossed) || 0) >= 2;
-              return h('li', null,
-                h('span', null, (c.display_number ? ('Ch. ' + c.display_number + ' · ') : '') + (c.title || '')),
-                h('span', { className: 'preview-item-tags' },
-                  c.is_nsfw ? h('span', { className: 'status-pill', dataset: { status: 'revoked' } }, '18+') : null,
-                  multi ? h('span', { className: 'boundary-pill' }, c.boundaries_crossed + '× boundaries') : null
-                )
-              );
-            }))
-          );
-        })));
-      } else {
-        previewSlot.appendChild(h('div', { className: 'preview-list' }, movements.map(function (m) {
-          var multi = (Number(m.boundaries_crossed) || 0) >= 2;
-          return h('div', { className: 'preview-move-row' },
-            h('div', { style: { minWidth: 0 } },
-              h('div', { style: { fontWeight: '600', color: 'var(--text)' } },
-                (m.display_number ? ('Ch. ' + m.display_number + ' · ') : ('#' + m.reading_position + ' · ')) + (m.title || '')
-              ),
-              h('div', { className: 'studio-muted', style: { fontSize: '11.5px' } },
-                m.from_tier_name + ' → ' + m.to_tier_name + (m.is_nsfw ? ' · Mature (18+)' : '')
-              )
-            ),
-            multi ? h('span', { className: 'boundary-pill' }, m.boundaries_crossed + '× boundaries') : null
-          );
-        })));
-      }
+      previewSlot.appendChild(h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px', fontSize: '12.5px', color: 'var(--muted)' } },
+        h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: '7px', cursor: 'pointer', color: 'var(--text-soft)' } },
+          h('input', {
+            type: 'checkbox', checked: reqState.announce_discord,
+            onChange: function (ev) { reqState.announce_discord = ev.target.checked; }
+          }),
+          'Announce on Discord in 3 minutes'
+        ),
+        h('span', null, movements.length + ' ' + (movements.length === 1 ? 'chapter' : 'chapters') + ' changing')
+      ));
     }
 
     var body = h('div', { style: { display: 'grid', gap: '14px' } }, controlsWrap, previewSlot);
@@ -772,7 +1008,7 @@
     runPreview();
 
     UI().openModal({
-      title: 'Advance chapter ladder',
+      title: 'Advance chapter access',
       wide: true,
       bodyNode: body,
       buttons: [
@@ -781,7 +1017,7 @@
           applyBtn.addEventListener('click', async function () {
             if (!previewData || !previewData.can_apply) return;
             applyBtn.disabled = true;
-            applyBtn.textContent = 'Applying…';
+            applyBtn.textContent = 'Releasing…';
             try {
               var res = await DB().applyChapterReleaseBatch(
                 story.id,
@@ -790,15 +1026,20 @@
                 commitIdemKey
               );
               if (res && res.error === 'stale_preview') {
-                UI().toast('Story chapters changed while this modal was open — preview refreshed. Review and click Apply again.', 'warn', 5200);
+                UI().toast('Chapters changed while this dialog was open — preview refreshed. Review and confirm again.', 'warn', 5200);
                 previewData = res.fresh_preview || null;
                 commitIdemKey = DB().makeUniqueId();
                 renderPreviewArea();
                 return;
               }
               if (!res || res.ok === false) {
-                throw new Error((res && res.message) || 'Could not apply release batch.');
+                throw new Error((res && res.message) || 'Could not apply release.');
               }
+              var movedIds = Array.isArray(previewData.chapter_movements)
+                ? previewData.chapter_movements.map(function (m) { return m.chapter_id; })
+                : [];
+              viewState.justShiftedIds = new Set(movedIds);
+              setTimeout(function () { viewState.justShiftedIds.clear(); }, 800);
               finish(true);
               await refreshStoryData();
               WB().showReleaseReceiptModal(res, story, { onRefresh: refreshStoryData });
@@ -933,7 +1174,7 @@
     var includePublished = false;
 
     var modeRadios = [
-      ['preserve', 'Preserve existing display numbers (Recommended for published chapters)'],
+      ['preserve', 'Preserve existing chapter numbers (Recommended for published chapters)'],
       ['from_first_affected', 'Renumber sequentially from first affected position'],
       ['entire_story', 'Renumber entire story sequentially (1..N)']
     ];
@@ -954,18 +1195,18 @@
 
     var body = h('div', { style: { display: 'grid', gap: '12px' } },
       h('p', { className: 'studio-muted', style: { margin: 0, fontSize: '12.5px' } },
-        'Saving order updates canonical reading_position atomically with zero changes to chapter access, publication status, notifications, or release history.'
+        'Saving order updates reading sequence atomically with zero changes to chapter access, publication status, notifications, or release history.'
       ),
       radioGroup,
       h('label', { style: { display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', cursor: 'pointer', paddingTop: '4px' } },
         includePubCheck,
         'Also renumber already-published chapters (unchecked = drafts & blank labels only)'
       ),
-      h('div', { className: 'warn-banner', style: { margin: 0 } }, 'Chapter titles are NEVER modified by rearranging or renumbering.')
+      h('div', { className: 'warn-banner', style: { margin: 0 } }, 'Chapter titles are never modified by rearranging or renumbering.')
     );
 
     UI().openModal({
-      title: 'Save chapter order',
+      title: 'Save chapter arrangement',
       bodyNode: body,
       buttons: [
         function (finish) { return h('button', { type: 'button', className: 'btn ghost sm', onClick: function () { finish(false); } }, 'Back'); },
@@ -1006,10 +1247,11 @@
   }
 
   // --------------------------------------------------------------------------
-  // Unified Chapter Row Action Menu (⋯ Button AND Right-Click Context Menu)
+  // Unified Chapter Row Action Menu (⋯ Button AND Right-Click + Copy as ▸ Submenu)
   // --------------------------------------------------------------------------
   function openChapterActionMenu(chapter, posOrAnchor) {
     closeContextMenu();
+    closeFloatingConfirm(true);
     UI().closeAllPopovers();
     var story = activeStory();
     var schedMap = activeScheduleByChapter();
@@ -1036,24 +1278,70 @@
       menu.appendChild(btn);
     }
     function sep() { menu.appendChild(h('div', { className: 'ctx-sep' })); }
-    function section(label) { menu.appendChild(h('div', { className: 'ctx-section-label' }, label)); }
 
-    // 1. Navigation
-    section('Navigation');
+    // 1. Navigation & Copy as ▸ submenu
     item('Edit chapter', 'editor', function () {
       window.StudioRouter.navigate('#/writer/editor/' + encodeURIComponent(chapter.id));
     });
     item('Open in reader', 'external', function () {
       window.open(WB().buildReaderChapterUrl(chapter.id), '_blank', 'noopener');
     });
-    item('Copy link', 'link', async function () {
-      var ok = await UI().copyToClipboard(WB().buildReaderChapterUrl(chapter.id));
-      UI().toast(ok ? 'Reader link copied.' : 'Clipboard access denied.', ok ? 'success' : 'error');
-    });
+
+    // Nested "Copy as ▸" submenu (Rich text, Markdown, Plain text, Context export, Reader link)
+    var copySubWrap = h('div', { className: 'ctx-sub-wrap' });
+    var copyTrigger = h('button', {
+      type: 'button',
+      role: 'menuitem',
+      'aria-haspopup': 'menu',
+      'aria-expanded': 'false',
+      style: { justifyContent: 'space-between' },
+      onClick: function (ev) {
+        ev.stopPropagation();
+        var open = copySubWrap.classList.toggle('is-open');
+        copyTrigger.setAttribute('aria-expanded', String(open));
+      }
+    },
+      h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '8px' } },
+        h('span', { html: svg('copy', 13), style: { display: 'inline-flex' } }),
+        h('span', null, 'Copy as')
+      ),
+      h('span', { html: svg('chevronRight', 12), style: { display: 'inline-flex', color: 'var(--muted)' } })
+    );
+
+    function subItem(title, sub, onClick) {
+      return h('button', {
+        type: 'button',
+        role: 'menuitem',
+        onClick: function (ev) {
+          ev.stopPropagation();
+          closeContextMenu();
+          onClick();
+        }
+      },
+        h('span', { style: { display: 'block' } },
+          h('strong', { style: { fontWeight: '600', color: 'var(--text)' } }, title),
+          sub ? h('span', { className: 'ctx-sub-meta' }, sub) : null
+        )
+      );
+    }
+
+    var copySubmenu = h('div', { className: 'ctx-submenu', role: 'menu', 'aria-label': 'Copy chapter formats' },
+      subItem('Rich text', 'Formatted HTML for Patreon / Docs', function () { WB().copyChapterContentAs(chapter, 'rich'); }),
+      subItem('Markdown', 'Clean .md without media embeds', function () { WB().copyChapterContentAs(chapter, 'markdown'); }),
+      subItem('Plain text', 'Unformatted prose', function () { WB().copyChapterContentAs(chapter, 'text'); }),
+      subItem('Context export', 'Structured chapter reference block', function () { WB().copyChapterContentAs(chapter, 'context'); }),
+      h('div', { className: 'ctx-sep' }),
+      subItem('Copy reader link', null, async function () {
+        var ok = await UI().copyToClipboard(WB().buildReaderChapterUrl(chapter.id));
+        UI().toast(ok ? 'Reader link copied.' : 'Clipboard access denied.', ok ? 'success' : 'error');
+      })
+    );
+    copySubWrap.appendChild(copyTrigger);
+    copySubWrap.appendChild(copySubmenu);
+    menu.appendChild(copySubWrap);
 
     // 2. Arrangement
     sep();
-    section('Arrangement');
     item('Insert chapter before', 'plus', function () {
       WB().openInsertChapterModal(story, chapter, 'before', refreshStoryData);
     });
@@ -1062,11 +1350,8 @@
     });
     item('Move chapter to…', 'sort', function () {
       WB().openMoveDestinationModal([chapter.id], sortedCanonicalChapters(), async function (nextIds) {
-        if (viewState.arrangeMode) {
-          pushArrangeOrder(nextIds);
-        } else {
-          await commitReorderIds(nextIds, 'preserve', {});
-        }
+        if (viewState.arrangeMode) pushArrangeOrder(nextIds);
+        else await commitReorderIds(nextIds, 'preserve', {});
       });
     });
     item('Duplicate as draft', 'copy', function () {
@@ -1075,26 +1360,38 @@
 
     // 3. Access & Scheduling
     sep();
-    section('Access & scheduling');
     item('Change audience…', 'access', function () {
       openChangeAudienceModal([chapter]);
     });
-    item(existingSched ? 'Edit scheduled release…' : 'Schedule release…', 'refresh', function () {
+    item(existingSched ? 'Edit schedule…' : 'Schedule release…', 'clock', function () {
       WB().openScheduleModal(story, chapter, existingSched, refreshStoryData);
     });
-    item(isFixed ? 'Set standard release' : 'Set fixed audience', 'lock', function () {
+    item(isFixed ? 'Return to normal progression' : 'Set fixed audience', 'pin', function () {
       applyManualChanges([{
         chapter_id: chapter.id,
         release_behavior: isFixed ? 'standard' : 'fixed_audience'
       }], {
-        toast: isFixed ? 'Set to standard progression.' : 'Marked as fixed audience (bonus).'
+        toast: isFixed ? 'Returned to normal progression.' : 'Pinned as fixed audience.'
+      });
+    });
+    item(chapter.is_nsfw ? 'Mark as Regular (SFW)' : 'Mark as 18+ Mature', 'shield', function () {
+      var nextNsfw = !chapter.is_nsfw;
+      var passTier = WB().getWebnovelPassTier(window.StudioState.tiers);
+      var patch = { chapter_id: chapter.id, is_nsfw: nextNsfw };
+      if (nextNsfw && !chapter.required_tier_id && passTier) {
+        patch.required_tier_id = passTier.id;
+      } else if (!nextNsfw && passTier && chapter.required_tier_id === passTier.id) {
+        patch.required_tier_id = null;
+      }
+      applyManualChanges([patch], {
+        toast: nextNsfw ? 'Marked 18+ Mature.' : 'Marked Regular.'
       });
     });
 
     // 4. Publication
     sep();
     if (chapter.is_published) {
-      item('Unpublish (revert to draft)', 'eyeOff', function () {
+      item('Unpublish to draft', 'eyeOff', function () {
         unpublishChapterIds([chapter.id]);
       });
     } else {
@@ -1104,7 +1401,7 @@
       });
     }
 
-    // 5. Destructive (visually separated)
+    // 5. Destructive
     sep();
     item('Delete permanently', 'trash', function () {
       deleteChapterRow(chapter);
@@ -1114,11 +1411,10 @@
     menu.hidden = false;
     document.body.appendChild(menu);
 
-    // Measure & clamp within viewport
     var vw = window.innerWidth;
     var vh = window.innerHeight;
     var mw = menu.offsetWidth || 236;
-    var mh = menu.offsetHeight || 360;
+    var mh = menu.offsetHeight || 380;
     var left = 8;
     var top = 8;
     if (posOrAnchor && typeof posOrAnchor.x === 'number') {
@@ -1135,6 +1431,12 @@
     menu.style.left = Math.max(8, left) + 'px';
     menu.style.top = Math.max(8, top) + 'px';
     menu.style.visibility = '';
+
+    // Flip "Copy as" flyout to the left when menu is near the right viewport edge
+    var finalRect = menu.getBoundingClientRect();
+    if (finalRect.right + 225 > vw) {
+      copySubWrap.classList.add('is-flip-left');
+    }
 
     var triggerEl = (posOrAnchor && typeof posOrAnchor.focus === 'function') ? posOrAnchor : null;
     var onPointerDown = function (ev) {
@@ -1167,229 +1469,787 @@
   }
 
   // --------------------------------------------------------------------------
-  // Release History Drawer (Multi-Batch Format A/B Copy, Posting Status, Undo, Discord)
+  // Morphing Hairline-to-Pill Discrete Tier Slider + Inline Confirm Popover
   // --------------------------------------------------------------------------
-  function buildReleaseHistoryDrawer() {
+  function openSliderConfirmPopover(chapter, targetTier, anchorCell) {
     var st = window.StudioState;
-    var story = activeStory();
-    var batches = st.releaseBatches || [];
-    var latestUndoable = batches.find(function (b) { return b && !b.reverted_at && b.batch_type !== 'undo'; }) || null;
+    var targetId = targetTier ? (targetTier.id || null) : null;
+    var curId = chapter.required_tier_id || null;
+    if (targetId === curId) {
+      viewState.dragPreview = null;
+      renderProgressionDynamicOnly();
+      return;
+    }
 
-    var unposted = unpostedBatches();
-    var selectedBatches = batches.filter(function (b) { return viewState.selectedBatchIds.has(b.id); });
+    // Unpublished drafts save immediately without a live-release confirmation popover
+    if (!chapter.is_published) {
+      applyManualChanges([{ chapter_id: chapter.id, required_tier_id: targetId }], {
+        toast: 'Draft Ch. ' + (WB().displayNumberOf(chapter) || WB().positionOf(chapter)) + ' target set to ' + (targetTier ? targetTier.name : 'Public') + '.'
+      });
+      return;
+    }
 
-    var formatSeg = h('div', { className: 'studio-seg compact', role: 'group', 'aria-label': 'Copy access list format' },
-      h('button', {
-        type: 'button', className: viewState.historyFormat === 'A' ? 'is-active' : '',
-        onClick: function () { viewState.historyFormat = 'A'; render(); }
-      }, 'Format A · New by audience'),
-      h('button', {
-        type: 'button', className: viewState.historyFormat === 'B' ? 'is-active' : '',
-        onClick: function () { viewState.historyFormat = 'B'; render(); }
-      }, 'Format B · Min access')
+    closeFloatingConfirm(false);
+    anchorCell.classList.add('is-pending-confirm');
+    var fromTier = curId ? st.getTier(curId) : null;
+    var fromVis = st.getTierVisual(fromTier || 'public');
+    var toVis = st.getTierVisual(targetTier || 'public');
+    var fromRank = fromTier ? WB().rankOf(fromTier) : 0;
+    var toRank = targetTier ? WB().rankOf(targetTier) : 0;
+    var isRestricting = toRank > fromRank;
+
+    var pop = h('div', { className: 'slider-confirm-pop', role: 'dialog', 'aria-label': 'Confirm access change' },
+      h('div', { className: 'slider-confirm-title' }, 'Ch. ' + (WB().displayNumberOf(chapter) || WB().positionOf(chapter)) + ' · ' + WB().stripRedundantChapterPrefix(chapter)),
+      h('div', { className: 'slider-confirm-flow' },
+        h('span', { style: { color: fromVis.color } }, fromVis.short),
+        h('span', { className: 'studio-muted', html: svg('arrowRight', 13) }),
+        h('span', { style: { color: toVis.color } }, toVis.short)
+      ),
+      isRestricting
+        ? h('p', { className: 'slider-confirm-warn' },
+            h('span', { html: svg('warning', 13), style: { flex: 'none', marginTop: '2px' } }),
+            h('span', null, (fromTier ? fromTier.name : 'Public') + ' readers will immediately lose access to this live chapter.')
+          )
+        : h('p', { className: 'slider-confirm-copy' },
+            'Unlocks this chapter for ' + (targetTier ? targetTier.name : 'Public') + ' readers right away.'
+          ),
+      h('div', { className: 'slider-confirm-actions' },
+        h('button', {
+          type: 'button', className: 'btn ghost sm',
+          onClick: function () { closeFloatingConfirm(true); }
+        }, 'Cancel'),
+        h('button', {
+          type: 'button', className: isRestricting ? 'btn danger-ghost sm' : 'btn story sm',
+          onClick: function () {
+            closeFloatingConfirm(false);
+            applyManualChanges([{ chapter_id: chapter.id, required_tier_id: targetId }], {
+              toast: 'Ch. ' + (WB().displayNumberOf(chapter) || WB().positionOf(chapter)) + ': ' + fromVis.short + ' → ' + toVis.short + '.',
+              toastTone: isRestricting ? 'warn' : 'success'
+            });
+          }
+        }, isRestricting ? 'Restrict access' : 'Apply')
+      )
     );
 
-    var copyBtn = h('button', {
-      type: 'button',
-      className: 'btn story sm',
-      disabled: !selectedBatches.length,
-      onClick: async function () {
-        var result = WB().formatCombinedReleaseAccessList(selectedBatches, st.chapters || [], st.tiers || [], { format: viewState.historyFormat });
-        if (!result.text) {
-          UI().toast((result.warnings[0] || 'No live audience gains in the selected batch(es).'), 'warn', 4800);
-          return;
-        }
-        var ok = await UI().copyToClipboard(result.text, result.html);
-        if (!ok) return UI().toast('Clipboard access denied.', 'error');
-        var gainIds = selectedBatches
-          .filter(function (b) { return !b.reverted_at && b.batch_type !== 'undo' && b.batch_type !== 'unpublish'; })
-          .map(function (b) { return b.id; });
-        if (gainIds.length) {
-          await DB().updateReleaseBatchPostingStatus(gainIds, 'copied').catch(function () {});
-        }
-        var warnSuffix = result.warnings.length ? (' · ' + result.warnings.join(' ')) : '';
-        UI().toast('Copied Format ' + result.format + ' (' + result.entryCount + ' entries across ' + result.chapterCount + ' chapter' + (result.chapterCount === 1 ? '' : 's') + ').' + warnSuffix, result.warnings.length ? 'warn' : 'success', 5500);
-        await refreshStoryData();
+    document.body.appendChild(pop);
+    var r = anchorCell.getBoundingClientRect();
+    positionFixedEl(pop, r.left - 10, r.bottom + 8);
+
+    var onOutside = function (ev) {
+      if (pop.contains(ev.target) || anchorCell.contains(ev.target)) return;
+      closeFloatingConfirm(true);
+    };
+    var onEsc = function (ev) {
+      if (ev.key === 'Escape') closeFloatingConfirm(true);
+    };
+    document.addEventListener('pointerdown', onOutside, true);
+    document.addEventListener('keydown', onEsc, true);
+
+    viewState.activeFloatingEl = {
+      close: function () {
+        anchorCell.classList.remove('is-pending-confirm');
+        document.removeEventListener('pointerdown', onOutside, true);
+        document.removeEventListener('keydown', onEsc, true);
+        pop.remove();
       }
-    }, h('span', { html: svg('copy', 13) }), 'Copy access list' + (selectedBatches.length ? ' (' + selectedBatches.length + ')' : ''));
+    };
+  }
 
-    var markPostedBtn = h('button', {
-      type: 'button',
-      className: 'btn gold sm',
-      disabled: !selectedBatches.length,
-      onClick: async function () {
-        try {
-          await DB().updateReleaseBatchPostingStatus(selectedBatches.map(function (b) { return b.id; }), 'posted');
-          viewState.selectedBatchIds.clear();
-          UI().toast('Marked ' + selectedBatches.length + ' batch(es) as posted.', 'success');
-          await refreshStoryData();
-        } catch (err) {
-          UI().toast((err && err.message) || 'Could not mark posted.', 'error');
+  function wireDiscreteTierSlider(trackEl, chapter, stops, cellEl, trEl, labelSpan) {
+    var st = window.StudioState;
+    if (!stops.length || stops.length < 2) return;
+
+    function idxFromClientX(clientX) {
+      var r = trackEl.getBoundingClientRect();
+      var inset = 11;
+      var span = Math.max(1, r.width - inset * 2);
+      var ratio = Math.max(0, Math.min(1, (clientX - (r.left + inset)) / span));
+      return Math.round(ratio * (stops.length - 1));
+    }
+
+    function applyPreviewAt(stopIdx, showTip) {
+      var target = stops[stopIdx];
+      var vis = st.getTierVisual(target);
+      var frac = stopIdx / (stops.length - 1);
+      var thumbLeft = 'calc(11px + ' + frac + ' * (100% - 22px))';
+
+      trEl.setAttribute('data-tier-key', vis.key);
+      trEl.style.setProperty('--tier-color', vis.color);
+      trEl.style.setProperty('--tier-rgb', vis.rgb);
+      if (labelSpan) labelSpan.textContent = target.id ? target.name : 'Public';
+
+      trackEl.style.setProperty('--slider-frac', String(frac));
+      trackEl.setAttribute('aria-valuenow', String(stopIdx));
+      trackEl.setAttribute('aria-valuetext', target.id ? target.name : 'Public');
+
+      trackEl.querySelectorAll('.tier-stop-dot').forEach(function (dot, i) {
+        dot.classList.toggle('is-passed', i <= stopIdx);
+      });
+
+      var nextId = target.id || null;
+      var curId = chapter.required_tier_id || null;
+      viewState.dragPreview = nextId === curId ? null : { chapterId: chapter.id, tierId: nextId, tierSlug: target.slug };
+      renderProgressionDynamicOnly();
+
+      var tip = cellEl.querySelector('.slider-drag-tip');
+      if (showTip) {
+        if (!tip) {
+          tip = h('div', { className: 'slider-drag-tip' });
+          cellEl.appendChild(tip);
+        }
+        var curTierObj = curId ? st.getTier(curId) : null;
+        var origRank = curTierObj ? WB().rankOf(curTierObj) : 0;
+        var nextRank = WB().rankOf(target);
+        var sub = 'Current access level';
+        if (!chapter.is_published && nextRank !== origRank) sub = 'Draft target: ' + vis.short;
+        else if (nextRank < origRank) sub = 'Unlocks for ' + vis.short + ' readers';
+        else if (nextRank > origRank) sub = 'Restricts lower tiers';
+        tip.style.left = thumbLeft;
+        tip.innerHTML = '<strong>' + UI().escapeHtml(target.id ? target.name : 'Public') + '</strong><span>' + UI().escapeHtml(sub) + '</span>';
+      } else if (tip) {
+        tip.remove();
+      }
+    }
+
+    trackEl.addEventListener('pointerdown', function (ev) {
+      if (ev.button !== 0 || viewState.arrangeMode) return;
+      ev.preventDefault();
+      closeContextMenu();
+      closeFloatingConfirm(false);
+      UI().closeAllPopovers();
+      cellEl.classList.add('is-dragging');
+      try { trackEl.setPointerCapture(ev.pointerId); } catch (_) {}
+
+      var curIdx = idxFromClientX(ev.clientX);
+      applyPreviewAt(curIdx, true);
+
+      function onMove(mv) {
+        var nextIdx = idxFromClientX(mv.clientX);
+        if (nextIdx !== curIdx) {
+          curIdx = nextIdx;
+          applyPreviewAt(curIdx, true);
         }
       }
-    }, 'Mark as posted');
-
-    var selectUnpostedBtn = h('button', {
-      type: 'button',
-      className: 'btn ghost sm',
-      disabled: !unposted.length,
-      onClick: function () {
-        viewState.selectedBatchIds.clear();
-        unposted.forEach(function (b) { viewState.selectedBatchIds.add(b.id); });
-        render();
+      function onUp() {
+        trackEl.removeEventListener('pointermove', onMove);
+        trackEl.removeEventListener('pointerup', onUp);
+        trackEl.removeEventListener('pointercancel', onUp);
+        cellEl.classList.remove('is-dragging');
+        var tip = cellEl.querySelector('.slider-drag-tip');
+        if (tip) tip.remove();
+        openSliderConfirmPopover(chapter, stops[curIdx], cellEl);
       }
-    }, 'Select all unposted (' + unposted.length + ')');
+      trackEl.addEventListener('pointermove', onMove);
+      trackEl.addEventListener('pointerup', onUp);
+      trackEl.addEventListener('pointercancel', onUp);
+    });
 
-    var hasPendingGrace = false;
-    var cards = batches.map(function (batch) {
-      var items = Array.isArray(batch.chapter_release_batch_items) ? batch.chapter_release_batch_items : [];
-      var anns = Array.isArray(batch.discord_announcements)
-        ? batch.discord_announcements
-        : (batch.discord_announcements ? [batch.discord_announcements] : []);
-      var ann = anns[0] || null;
-      var isReverted = Boolean(batch.reverted_at);
-      var isGainBatch = !isReverted && batch.batch_type !== 'undo' && batch.batch_type !== 'unpublish';
-      var isLatest = latestUndoable && latestUndoable.id === batch.id;
-      var checked = viewState.selectedBatchIds.has(batch.id);
+    trackEl.addEventListener('keydown', function (ev) {
+      if (viewState.arrangeMode) return;
+      if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+      ev.preventDefault();
+      var curId = chapter.required_tier_id || null;
+      var curIdx = stops.findIndex(function (s) { return (s.id || null) === curId; });
+      if (curIdx < 0) curIdx = 0;
+      var nextIdx = Math.max(0, Math.min(stops.length - 1, curIdx + (ev.key === 'ArrowRight' ? 1 : -1)));
+      if (nextIdx === curIdx) return;
+      applyPreviewAt(nextIdx, false);
+      openSliderConfirmPopover(chapter, stops[nextIdx], cellEl);
+    });
+  }
 
-      var discordRow = null;
-      if (ann) {
-        var dStatus = ann.status || 'pending_grace';
-        var chipText = 'Discord: ' + dStatus.replace('_', ' ');
-        if (dStatus === 'pending_grace') {
-          hasPendingGrace = true;
-          chipText = 'Sending in ' + WB().formatCountdown(ann.send_after);
-        } else if (dStatus === 'sent') {
-          chipText = 'Discord: Sent ✓';
-        } else if (dStatus === 'failed') {
-          chipText = 'Discord: Failed' + (ann.last_error_code ? ' (' + ann.last_error_code + ')' : '');
-        }
-        var dBtns = [];
-        if (dStatus === 'pending_grace' || dStatus === 'paused') {
-          dBtns.push(h('button', {
-            type: 'button', className: 'btn ghost sm', style: { minHeight: '24px', fontSize: '11px', padding: '0 7px' },
-            onClick: function () { WB().triggerDiscordAction(ann.id, 'send_now', refreshStoryData); }
-          }, 'Send now'));
-          dBtns.push(h('button', {
-            type: 'button', className: 'btn danger-ghost sm', style: { minHeight: '24px', fontSize: '11px', padding: '0 7px' },
-            onClick: function () { WB().triggerDiscordAction(ann.id, 'cancel', refreshStoryData); }
-          }, 'Cancel'));
-        } else if (dStatus === 'sent' || dStatus === 'edited') {
-          dBtns.push(h('button', {
-            type: 'button', className: 'btn danger-ghost sm', style: { minHeight: '24px', fontSize: '11px', padding: '0 7px' },
-            onClick: function () { WB().triggerDiscordAction(ann.id, 'retract', refreshStoryData); }
-          }, 'Retract'));
-        } else if (dStatus === 'failed' || dStatus === 'retry_wait') {
-          dBtns.push(h('button', {
-            type: 'button', className: 'btn gold sm', style: { minHeight: '24px', fontSize: '11px', padding: '0 7px' },
-            onClick: function () { WB().triggerDiscordAction(ann.id, 'retry', refreshStoryData); }
-          }, 'Retry'));
-          dBtns.push(h('button', {
-            type: 'button', className: 'btn ghost sm', style: { minHeight: '24px', fontSize: '11px', padding: '0 7px' },
-            onClick: function () { WB().triggerDiscordAction(ann.id, 'cancel', refreshStoryData); }
-          }, 'Cancel'));
-        }
-        discordRow = h('div', { className: 'history-discord-row' },
-          h('span', {
-            className: 'discord-chip',
-            dataset: { state: dStatus, sendAfter: dStatus === 'pending_grace' ? ann.send_after : '' }
-          }, chipText),
-          h('div', { style: { display: 'inline-flex', gap: '4px' } }, dBtns)
-        );
-      }
+  // --------------------------------------------------------------------------
+  // Level 2: Chapter Progression Ribbon (Flicker-free dynamic updates!)
+  // --------------------------------------------------------------------------
+  function showRibbonTooltip(anchorEl, chapter) {
+    removeRibbonTooltip();
+    var st = window.StudioState;
+    var tObj = effectiveTierObjFor(chapter);
+    var schedMap = activeScheduleByChapter();
+    var sched = schedMap.get(chapter.id);
+    var disp = WB().displayNumberOf(chapter) || String(WB().positionOf(chapter));
+    var tip = h('div', { className: 'ribbon-tip', id: 'studio-ribbon-tip' },
+      h('strong', null, 'Ch. ' + disp + ' · ' + WB().stripRedundantChapterPrefix(chapter)),
+      h('span', null, (tObj ? tObj.name : 'Public') + (chapter.is_nsfw ? ' · 18+' : '') + (sched ? ' · Scheduled' : ''))
+    );
+    document.body.appendChild(tip);
+    var r = anchorEl.getBoundingClientRect();
+    var tr = tip.getBoundingClientRect();
+    tip.style.left = Math.round(Math.max(10, Math.min(window.innerWidth - tr.width - 10, r.left + r.width / 2 - tr.width / 2))) + 'px';
+    tip.style.top = Math.round(Math.max(10, r.top - tr.height - 8)) + 'px';
+  }
 
-      var undoBtn = isLatest
-        ? h('button', {
+  function renderProgressionDynamicOnly() {
+    var dynHost = viewState.root ? viewState.root.querySelector('#studio-prog-dynamic') : null;
+    if (!dynHost) return;
+    var story = activeStory();
+    var st = window.StudioState;
+    var tally = computeLiveTally();
+    var preview = viewState.hoverAdvancePreview ? computeLocalHoverAdvancePreview() : null;
+
+    var evilLane = tally.tierLanes[tally.tierLanes.length - 1];
+    var evilCount = evilLane ? evilLane.count : 0;
+
+    var surplusEl;
+    if (preview && preview.movements.length) {
+      surplusEl = h('span', { className: 'prog-preview-callout' },
+        'Previewing +1 release: ' + preview.movements.length + ' chapters shifting · Surplus ' + preview.surplusBefore + ' → ' + preview.surplusAfter
+      );
+    } else if (evilCount === 0) {
+      surplusEl = h('span', { className: 'prog-status-call' },
+        h('strong', null, 'No surplus remaining'),
+        ' · Evil and Nemesis currently have equal access'
+      );
+    } else {
+      surplusEl = h('span', { className: 'prog-status-call' },
+        h('strong', null, evilCount + ' surplus ' + (evilCount === 1 ? 'chapter' : 'chapters')),
+        ' ahead of Nemesis'
+      );
+    }
+
+    var schedEl;
+    if (tally.nextSchedule) {
+      var schCh = st.getChapter(tally.nextSchedule.chapter_id);
+      var targetTier = tally.nextSchedule.target_tier_id ? st.getTier(tally.nextSchedule.target_tier_id) : null;
+      var schDisp = schCh ? (WB().displayNumberOf(schCh) || WB().positionOf(schCh)) : '?';
+      schedEl = h('button', {
+        type: 'button',
+        className: 'prog-inline-link',
+        style: { color: 'var(--text-soft)', fontWeight: '500' },
+        onClick: function () { WB().openScheduleModal(story, schCh, tally.nextSchedule, refreshStoryData); }
+      },
+        'Next unlock: ',
+        h('strong', { style: { color: 'var(--text)' } }, 'Ch. ' + schDisp),
+        ' → ' + (targetTier ? st.getTierVisual(targetTier).short : 'Public') + ' (' + UI().formatRelativeTime(tally.nextSchedule.release_at) + ')'
+      );
+    } else {
+      schedEl = h('span', null,
+        'No releases scheduled · ',
+        h('button', {
+          type: 'button', className: 'prog-inline-link',
+          onClick: function () { WB().openScheduleModal(story, null, null, refreshStoryData); }
+        }, 'Schedule next')
+      );
+    }
+
+    var lanesNodes = tally.tierLanes.map(function (lane) {
+      var vis = lane.visual;
+      var count = lane.count;
+      var isEmpty = count === 0;
+      var isActive = viewState.tierFilterId === lane.tier.id;
+      var flexWeight = Math.max(count, lane.target ? Math.min(lane.target, 2.2) : 1.5);
+      var ratioText = lane.target != null
+        ? (count + ' / ' + lane.target)
+        : (count === 0 ? 'No surplus' : (count + ' surplus'));
+      var isDrift = lane.target != null && count !== lane.target;
+
+      var barChildren;
+      if (isEmpty) {
+        barChildren = [h('span', null, lane.isSurplus ? '0 surplus' : 'Empty')];
+      } else if (count > 12) {
+        // Condense huge ranges cleanly instead of cramming 20 tiny segments
+        var firstCh = lane.chapters[0];
+        var lastCh = lane.chapters[lane.chapters.length - 1];
+        barChildren = [h('button', {
+          type: 'button', className: 'ribbon-seg',
+          onClick: function () {
+            viewState.tierFilterId = viewState.tierFilterId === lane.tier.id ? '' : lane.tier.id;
+            render();
+          }
+        }, 'Ch. ' + (WB().displayNumberOf(firstCh) || WB().positionOf(firstCh)) + '–' + (WB().displayNumberOf(lastCh) || WB().positionOf(lastCh)) + ' (' + count + ')')];
+      } else {
+        barChildren = lane.chapters.map(function (ch) {
+          var mv = preview ? preview.movementMap.get(ch.id) : null;
+          var disp = WB().displayNumberOf(ch) || String(WB().positionOf(ch));
+          var segStyle = mv ? { '--dest-color': mv.toVisual.color, '--dest-rgb': mv.toVisual.rgb } : {};
+          var segBtn = h('button', {
             type: 'button',
-            className: 'btn danger-ghost sm',
-            style: { minHeight: '24px', fontSize: '11px', padding: '0 8px' },
-            onClick: async function () {
-              var ok = await UI().confirm({
-                title: 'Undo latest release?',
-                message: 'Revert "' + batch.summary_label + '"? Chapters will restore to their previous audience/publish state, alerts & queued emails will be withdrawn, and Discord will be canceled or retracted.',
-                confirmLabel: 'Undo latest release',
-                danger: true
-              });
-              if (!ok) return;
-              try {
-                var undoRes = await DB().undoChapterReleaseBatch(story.id, batch.id);
-                if (!undoRes || undoRes.ok === false) {
-                  UI().toast((undoRes && undoRes.message) || ('Undo refused: ' + (undoRes && undoRes.error)), 'error', 5500);
-                  return;
-                }
-                UI().toast('Undid release (' + (undoRes.restored_count || 0) + ' chapters restored).', 'info');
-                await refreshStoryData();
-              } catch (err) {
-                UI().toast((err && err.message) || 'Undo failed.', 'error');
+            className: 'ribbon-seg' + (ch.is_nsfw ? ' is-nsfw' : '') + (mv ? ' is-shifting' : ''),
+            style: segStyle,
+            onClick: function () {
+              removeRibbonTooltip();
+              viewState.filter = 'all';
+              viewState.tierFilterId = '';
+              viewState.search = '';
+              render();
+              var row = viewState.root && viewState.root.querySelector('.ch-grid-row[data-chapter-id="' + ch.id + '"]');
+              if (row) {
+                row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                row.classList.add('is-just-shifted');
+                setTimeout(function () { row.classList.remove('is-just-shifted'); }, 800);
               }
             }
-          }, 'Undo latest')
-        : null;
+          }, disp);
+          segBtn.addEventListener('mouseenter', function () { showRibbonTooltip(segBtn, ch); });
+          segBtn.addEventListener('mouseleave', removeRibbonTooltip);
+          return segBtn;
+        });
+      }
 
-      return h('div', { className: 'history-batch-card' + (isReverted ? ' is-reverted' : '') + (checked ? ' is-selected' : '') },
-        h('div', { className: 'history-batch-top' },
-          h('label', { style: { display: 'flex', alignItems: 'flex-start', gap: '8px', cursor: 'pointer', flex: '1', minWidth: 0 } },
-            h('input', {
-              type: 'checkbox',
-              checked: checked,
-              disabled: !isGainBatch,
-              onChange: function (ev) {
-                if (ev.target.checked) viewState.selectedBatchIds.add(batch.id);
-                else viewState.selectedBatchIds.delete(batch.id);
-                render();
-              }
-            }),
-            h('div', { style: { display: 'grid', gap: '2px', minWidth: 0 } },
-              h('strong', { style: { fontSize: '12.5px', color: 'var(--text)' } }, batch.summary_label || batch.batch_type),
-              h('span', { className: 'studio-muted', style: { fontSize: '11px' } },
-                UI().formatRelativeTime(batch.created_at) + ' · ' + items.length + ' item' + (items.length === 1 ? '' : 's') + ' · ' + batch.batch_type
-              )
-            )
+      return h('div', {
+        className: 'ribbon-group' + (isEmpty ? ' is-empty' : '') + (isActive ? ' is-filter-active' : ''),
+        style: { flex: flexWeight + ' 1 0', '--tier-color': vis.color, '--tier-rgb': vis.rgb }
+      },
+        h('button', {
+          type: 'button',
+          className: 'ribbon-group-head',
+          title: 'Filter list to ' + lane.tier.name,
+          onClick: function () {
+            viewState.tierFilterId = viewState.tierFilterId === lane.tier.id ? '' : lane.tier.id;
+            render();
+          }
+        },
+          h('span', { className: 'ribbon-group-name' },
+            h('span', { className: 'dot-inline', style: { background: vis.color } }),
+            vis.short
           ),
-          h('div', { style: { display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap', justifyContent: 'flex-end' } },
-            isReverted ? h('span', { className: 'status-pill', dataset: { status: 'revoked' } }, 'Undone') : null,
-            isGainBatch ? h('span', {
-              className: 'status-pill',
-              dataset: { status: batch.patreon_status === 'posted' ? 'published' : (batch.patreon_status === 'copied' ? 'active' : 'draft') }
-            }, batch.patreon_status === 'posted' ? 'Posted' : (batch.patreon_status === 'copied' ? 'Copied' : 'Not posted')) : null,
-            undoBtn
-          )
+          h('span', { className: 'ribbon-group-adv' }, '+' + lane.cumulativeAdvance)
         ),
-        discordRow
+        h('div', { className: 'ribbon-bar' }, barChildren),
+        h('div', { className: 'ribbon-group-foot' },
+          h('span', { className: 'ribbon-ratio' + (isDrift ? ' is-drift' : '') }, ratioText),
+          h('span', null, lane.target != null ? 'target' : '')
+        )
       );
     });
 
+    dynHost.innerHTML = '';
+    dynHost.appendChild(h('div', { className: 'ribbon-stage' },
+      h('button', {
+        type: 'button',
+        className: 'ribbon-baseline' + (viewState.tierFilterId === '__baseline__' ? ' is-active' : ''),
+        title: 'Filter to Public & Mature Access Pass chapters',
+        onClick: function () {
+          viewState.tierFilterId = viewState.tierFilterId === '__baseline__' ? '' : '__baseline__';
+          render();
+        }
+      },
+        h('span', { className: 'ribbon-baseline-main' }, 'Through Ch. ' + tally.throughNum),
+        h('span', { className: 'ribbon-baseline-sub' },
+          h('span', null, h('span', { className: 'dot-inline', style: { background: 'var(--tier-public)' } }), tally.publicCount + ' public'),
+          h('span', null, h('span', { className: 'dot-inline', style: { background: 'var(--tier-pass)' } }), tally.passCount + ' mature')
+        )
+      ),
+      h('div', { className: 'ribbon-lanes' }, lanesNodes)
+    ));
+    dynHost.appendChild(h('div', { className: 'prog-foot' },
+      h('div', null, surplusEl),
+      h('div', null, schedEl)
+    ));
+  }
+
+  function buildProgressionSection(tally, story, unpostedCount, onHoverChange) {
+    var st = window.StudioState;
+    var advBtn = h('button', {
+      type: 'button',
+      className: 'btn gold sm',
+      disabled: !story || st.saveOutcomeUncertain || viewState.arrangeMode,
+      onClick: function () {
+        viewState.hoverAdvancePreview = false;
+        openAdvanceModal();
+      }
+    }, h('span', { html: svg('arrowUp', 13) }), 'Advance +1');
+
+    advBtn.addEventListener('mouseenter', function () {
+      if (viewState.arrangeMode || viewState.dragPreview) return;
+      viewState.hoverAdvancePreview = true;
+      renderProgressionDynamicOnly();
+      if (typeof onHoverChange === 'function') onHoverChange();
+    });
+    advBtn.addEventListener('mouseleave', function () {
+      if (!viewState.hoverAdvancePreview) return;
+      viewState.hoverAdvancePreview = false;
+      renderProgressionDynamicOnly();
+      if (typeof onHoverChange === 'function') onHoverChange();
+    });
+
+    var sec = h('section', { className: 'progression-section', 'aria-label': 'Release progression' },
+      h('div', { className: 'prog-head' },
+        h('div', { className: 'prog-head-left' },
+          h('h2', { className: 'prog-title' }, 'Release progression'),
+          h('span', { className: 'prog-summary' },
+            tally.publishedCount + ' published · ' + tally.draftCount + ' ' + (tally.draftCount === 1 ? 'draft' : 'drafts') +
+            (tally.bonusCount ? (' · ' + tally.bonusCount + ' fixed bonus') : '')
+          )
+        ),
+        h('div', { className: 'prog-actions' },
+          advBtn,
+          h('button', {
+            type: 'button', className: 'btn ghost sm',
+            disabled: !story || st.saveOutcomeUncertain || viewState.arrangeMode,
+            onClick: function () { WB().openScheduleModal(story, null, null, refreshStoryData); }
+          }, h('span', { html: svg('clock', 13) }), 'Schedule'),
+          h('button', {
+            type: 'button',
+            className: 'btn sm ' + (viewState.drawer === 'history' ? 'gold' : 'ghost'),
+            disabled: !story,
+            onClick: function () {
+              viewState.drawer = viewState.drawer === 'history' ? '' : 'history';
+              render();
+            }
+          },
+            h('span', { html: svg('history', 13) }),
+            'Release history',
+            unpostedCount > 0 ? h('span', { className: 'studio-count-pill' }, String(unpostedCount)) : null
+          )
+        )
+      ),
+      h('div', { className: 'prog-dynamic', id: 'studio-prog-dynamic' })
+    );
+    return sec;
+  }
+
+  // --------------------------------------------------------------------------
+  // Chronological Overlay Release History Drawer (Never Squeezes Workspace!)
+  // --------------------------------------------------------------------------
+  function formatDayGroupLabel(isoStr) {
+    var d = new Date(isoStr || Date.now());
+    if (isNaN(d.getTime())) return 'EARLIER';
+    var now = new Date();
+    var todayStr = now.toDateString();
+    var yest = new Date(now.getTime() - 86400000).toDateString();
+    if (d.toDateString() === todayStr) return 'TODAY';
+    if (d.toDateString() === yest) return 'YESTERDAY';
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }).toUpperCase();
+  }
+
+  function formatShortTime(isoStr) {
+    var d = new Date(isoStr || Date.now());
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  }
+
+  function buildReleaseHistoryOverlay() {
+    var st = window.StudioState;
+    var story = activeStory();
+    // Collapse standalone 'undo' audit records into their reverted parent batch so history stays clean
+    var allBatches = (st.releaseBatches || []).filter(function (b) { return b && b.batch_type !== 'undo'; });
+    var latestUndoable = allBatches.find(function (b) { return !b.reverted_at; }) || null;
+    var unposted = unpostedBatches();
+    var pendingSchedules = (st.chapterSchedules || []).filter(function (s) {
+      return s && (s.status === 'pending' || s.status === 'needs_review' || s.status === 'failed');
+    });
+
+    var visibleBatches = viewState.historyTab === 'unposted'
+      ? unposted
+      : allBatches;
+
+    var selectedBatches = allBatches.filter(function (b) {
+      return viewState.selectedBatchIds.has(b.id) && !b.reverted_at && b.batch_type !== 'unpublish';
+    });
+
+    var hasPendingGrace = false;
+    var bodyNodes = [];
+
+    if (viewState.historyTab === 'scheduled') {
+      if (!pendingSchedules.length) {
+        bodyNodes.push(h('div', { className: 'studio-empty', style: { padding: '28px 12px' } },
+          'No releases scheduled · ',
+          h('button', {
+            type: 'button', className: 'prog-inline-link',
+            onClick: function () { viewState.drawer = ''; render(); WB().openScheduleModal(story, null, null, refreshStoryData); }
+          }, 'Schedule next')
+        ));
+      } else {
+        bodyNodes.push(h('div', { className: 'timeline-day' },
+          h('div', { className: 'timeline-day-label' }, 'UPCOMING'),
+          h('div', { className: 'timeline-list' }, pendingSchedules.map(function (sch) {
+            var ch = st.getChapter(sch.chapter_id);
+            var fromT = ch && ch.required_tier_id ? st.getTier(ch.required_tier_id) : null;
+            var toT = sch.target_tier_id ? st.getTier(sch.target_tier_id) : null;
+            var fVis = st.getTierVisual(fromT || 'public');
+            var tVis = st.getTierVisual(toT || 'public');
+            return h('div', { className: 'timeline-entry' },
+              h('div', { className: 'timeline-entry-top' },
+                h('span', { className: 'timeline-time' }, new Date(sch.release_at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })),
+                h('span', { className: 'timeline-status' }, sch.status === 'needs_review' ? 'Needs review' : UI().formatRelativeTime(sch.release_at))
+              ),
+              h('div', { className: 'timeline-title' }, ch ? ('Ch. ' + (WB().displayNumberOf(ch) || WB().positionOf(ch)) + ' · ' + WB().stripRedundantChapterPrefix(ch)) : 'Scheduled chapter'),
+              h('div', { className: 'timeline-move-row' },
+                h('span', { style: { color: fVis.color } }, ch && !ch.is_published ? 'Draft' : fVis.short),
+                h('span', { className: 'studio-muted' }, '→'),
+                h('span', { style: { color: tVis.color } }, tVis.short)
+              ),
+              h('div', { className: 'timeline-foot' },
+                h('span', null, sch.advance_mode === 'all' ? 'Also advances everyone' : (sch.advance_mode === 'paid_only' ? 'Also advances paid tiers' : 'This chapter only')),
+                h('button', {
+                  type: 'button', className: 'prog-inline-link',
+                  onClick: function () { viewState.drawer = ''; render(); WB().openScheduleModal(story, ch, sch, refreshStoryData); }
+                }, 'Edit')
+              )
+            );
+          }))
+        ));
+      }
+    } else if (!visibleBatches.length) {
+      bodyNodes.push(h('div', { className: 'studio-empty', style: { padding: '28px 12px' } },
+        viewState.historyTab === 'unposted' ? 'All releases have been marked posted.' : 'No releases recorded yet.'
+      ));
+    } else {
+      var groups = new Map();
+      visibleBatches.forEach(function (batch) {
+        var gKey = formatDayGroupLabel(batch.created_at);
+        if (!groups.has(gKey)) groups.set(gKey, []);
+        groups.get(gKey).push(batch);
+      });
+
+      groups.forEach(function (itemsList, dayLabel) {
+        bodyNodes.push(h('div', { className: 'timeline-day' },
+          h('div', { className: 'timeline-day-label' }, dayLabel),
+          h('div', { className: 'timeline-list' }, itemsList.map(function (batch) {
+            var items = Array.isArray(batch.chapter_release_batch_items) ? batch.chapter_release_batch_items : [];
+            var anns = Array.isArray(batch.discord_announcements)
+              ? batch.discord_announcements
+              : (batch.discord_announcements ? [batch.discord_announcements] : []);
+            var ann = anns[0] || null;
+            var isReverted = Boolean(batch.reverted_at);
+            var isGainBatch = !isReverted && batch.batch_type !== 'unpublish';
+            var isLatest = latestUndoable && latestUndoable.id === batch.id;
+            var checked = viewState.selectedBatchIds.has(batch.id);
+            var isExpanded = viewState.expandedReversedIds.has(batch.id);
+
+            var statusLabel = isReverted
+              ? h('span', { className: 'timeline-status is-reversed' }, 'Reversed')
+              : (isGainBatch
+                ? h('span', { className: 'timeline-status' + (batch.patreon_status === 'posted' ? ' is-posted' : '') },
+                    batch.patreon_status === 'posted' ? 'Posted' : (batch.patreon_status === 'copied' ? 'Copied' : 'Not posted')
+                  )
+                : h('span', { className: 'timeline-status is-reversed' }, 'Unpublished'));
+
+            var movesNode = (!isReverted || isExpanded)
+              ? h('div', { className: 'timeline-moves' }, items.slice(0, 8).map(function (it) {
+                  var ch = st.getChapter(it.chapter_id);
+                  var num = ch ? (WB().displayNumberOf(ch) || String(WB().positionOf(ch))) : (it.display_number || '?');
+                  var fromT = it.from_required_tier_id ? st.getTier(it.from_required_tier_id) : null;
+                  var toT = it.to_required_tier_id ? st.getTier(it.to_required_tier_id) : null;
+                  var fVis = st.getTierVisual(fromT || 'public');
+                  var tVis = st.getTierVisual(toT || 'public');
+                  return h('div', { className: 'timeline-move-row' },
+                    h('span', { style: { minWidth: '30px', color: 'var(--text)' } }, num),
+                    h('span', { style: { color: it.from_is_published === false ? 'var(--muted)' : fVis.color } }, it.from_is_published === false ? 'Draft' : fVis.short),
+                    h('span', { className: 'studio-muted' }, '→'),
+                    h('span', { style: { color: it.to_is_published === false ? 'var(--muted)' : tVis.color } }, it.to_is_published === false ? 'Draft' : tVis.short)
+                  );
+                }))
+              : h('div', { style: { fontSize: '12px', color: 'var(--muted)' } },
+                  'Released at ' + formatShortTime(batch.created_at) + ' · Reversed ' + UI().formatRelativeTime(batch.reverted_at)
+                );
+
+            // Discord status + inline controls
+            var discordText = 'Discord: Skipped';
+            var discordControls = [];
+            if (ann) {
+              var dStatus = ann.status || 'pending_grace';
+              if (dStatus === 'pending_grace') {
+                hasPendingGrace = true;
+                discordText = 'Discord: Sending in ' + WB().formatCountdown(ann.send_after);
+                discordControls.push(h('button', { type: 'button', className: 'prog-inline-link', onClick: function () { WB().triggerDiscordAction(ann.id, 'send_now', refreshStoryData); } }, 'Send now'));
+                discordControls.push(h('button', { type: 'button', className: 'prog-inline-link', style: { color: 'var(--bad)' }, onClick: function () { WB().triggerDiscordAction(ann.id, 'cancel', refreshStoryData); } }, 'Cancel'));
+              } else if (dStatus === 'sent' || dStatus === 'edited') {
+                discordText = 'Discord: Sent';
+                discordControls.push(h('button', { type: 'button', className: 'prog-inline-link', style: { color: 'var(--bad)' }, onClick: function () { WB().triggerDiscordAction(ann.id, 'retract', refreshStoryData); } }, 'Retract'));
+              } else if (dStatus === 'failed' || dStatus === 'retry_wait') {
+                discordText = 'Discord: Failed';
+                discordControls.push(h('button', { type: 'button', className: 'prog-inline-link', onClick: function () { WB().triggerDiscordAction(ann.id, 'retry', refreshStoryData); } }, 'Retry'));
+                discordControls.push(h('button', { type: 'button', className: 'prog-inline-link', onClick: function () { WB().triggerDiscordAction(ann.id, 'cancel', refreshStoryData); } }, 'Cancel'));
+              } else {
+                discordText = 'Discord: ' + dStatus.replace(/_/g, ' ');
+              }
+            }
+
+            if (isReverted) {
+              discordControls.push(h('button', {
+                type: 'button', className: 'prog-inline-link',
+                onClick: function () {
+                  if (viewState.expandedReversedIds.has(batch.id)) viewState.expandedReversedIds.delete(batch.id);
+                  else viewState.expandedReversedIds.add(batch.id);
+                  render();
+                }
+              }, isExpanded ? 'Hide details' : 'View details'));
+            } else if (isLatest) {
+              discordControls.push(h('button', {
+                type: 'button', className: 'prog-inline-link', style: { color: 'var(--bad)' },
+                onClick: async function () {
+                  var ok = await UI().confirm({
+                    title: 'Undo latest release?',
+                    message: 'Revert "' + (batch.summary_label || batch.batch_type) + '"? Chapters restore to prior access, alerts & queued emails withdraw, and Discord cancels or retracts.',
+                    confirmLabel: 'Undo release',
+                    danger: true
+                  });
+                  if (!ok) return;
+                  try {
+                    var undoRes = await DB().undoChapterReleaseBatch(story.id, batch.id);
+                    if (!undoRes || undoRes.ok === false) {
+                      UI().toast((undoRes && undoRes.message) || ('Undo refused: ' + (undoRes && undoRes.error)), 'error', 5500);
+                      return;
+                    }
+                    viewState.selectedBatchIds.delete(batch.id);
+                    UI().toast('Reversed release (' + (undoRes.restored_count || 0) + ' chapters restored).', 'info');
+                    await refreshStoryData();
+                  } catch (err) {
+                    UI().toast((err && err.message) || 'Undo failed.', 'error');
+                  }
+                }
+              }, 'Undo'));
+            }
+
+            return h('div', { className: 'timeline-entry' + (isReverted ? ' is-reversed' : '') + (checked ? ' is-selected' : '') },
+              h('div', { className: 'timeline-entry-top' },
+                h('div', { className: 'timeline-entry-left' },
+                  isGainBatch ? h('input', {
+                    type: 'checkbox',
+                    checked: checked,
+                    'aria-label': 'Select release',
+                    onChange: function (ev) {
+                      if (ev.target.checked) viewState.selectedBatchIds.add(batch.id);
+                      else viewState.selectedBatchIds.delete(batch.id);
+                      render();
+                    }
+                  }) : null,
+                  h('span', { className: 'timeline-time' }, formatShortTime(batch.created_at))
+                ),
+                statusLabel
+              ),
+              h('div', { className: 'timeline-title' }, batch.summary_label || batch.batch_type),
+              movesNode,
+              h('div', { className: 'timeline-foot' },
+                h('span', {
+                  className: ann && ann.status === 'pending_grace' ? 'discord-grace-live' : '',
+                  dataset: { sendAfter: ann && ann.status === 'pending_grace' ? ann.send_after : '' }
+                }, discordText),
+                h('div', { style: { display: 'inline-flex', gap: '10px', flexWrap: 'wrap' } }, discordControls)
+              )
+            );
+          }))
+        ));
+      });
+    }
+
     if (hasPendingGrace) {
       viewState.graceTimer = setInterval(function () {
-        if (!viewState.root) return;
-        viewState.root.querySelectorAll('.discord-chip[data-send-after]').forEach(function (el) {
+        document.querySelectorAll('.discord-grace-live[data-send-after]').forEach(function (el) {
           var target = el.dataset.sendAfter;
-          if (!target) return;
-          el.textContent = 'Sending in ' + WB().formatCountdown(target);
+          if (target) el.textContent = 'Discord: Sending in ' + WB().formatCountdown(target);
         });
       }, 1000);
     }
 
-    return h('aside', { className: 'docked-inspector release-history-drawer', 'aria-label': 'Release history' },
-      h('div', { className: 'inspector-head' },
+    // Contextual Sticky Bottom Bar (only when 1+ releases selected)
+    var stickyBar = null;
+    if (selectedBatches.length > 0) {
+      var totalMoved = selectedBatches.reduce(function (sum, b) {
+        return sum + (Array.isArray(b.chapter_release_batch_items) ? b.chapter_release_batch_items.length : 0);
+      }, 0);
+
+      async function runCopyUpdate(formatKey) {
+        var result = WB().formatCombinedReleaseAccessList(selectedBatches, st.chapters || [], st.tiers || [], { format: formatKey });
+        if (!result.text) {
+          UI().toast((result.warnings[0] || 'No live audience gains in the selected release(s).'), 'warn', 4800);
+          return;
+        }
+        var ok = await UI().copyToClipboard(result.text, result.html);
+        if (!ok) return UI().toast('Clipboard access denied.', 'error');
+        var gainIds = selectedBatches.map(function (b) { return b.id; });
+        if (gainIds.length) {
+          await DB().updateReleaseBatchPostingStatus(gainIds, 'copied').catch(function () {});
+        }
+        var label = formatKey === 'B' ? 'By chapter' : 'By audience';
+        var warnSuffix = result.warnings.length ? (' · ' + result.warnings.join(' ')) : '';
+        UI().toast('Copied update (' + label + ' · ' + result.chapterCount + ' chapter' + (result.chapterCount === 1 ? '' : 's') + ').' + warnSuffix, result.warnings.length ? 'warn' : 'success', 5500);
+        await refreshStoryData();
+      }
+
+      var copyDropBtn = h('button', {
+        type: 'button', className: 'btn story sm'
+      }, h('span', { html: svg('copy', 13) }), 'Copy update', h('span', { html: svg('chevronDown', 12) }));
+
+      var copyMenu = h('div', { className: 'studio-popover', hidden: true },
+        h('button', {
+          type: 'button',
+          onClick: function () { UI().closeAllPopovers(); runCopyUpdate('A'); }
+        }, h('span', null, h('strong', { style: { display: 'block' } }, 'By audience'), h('span', { className: 'ctx-sub-meta' }, 'What each membership tier received'))),
+        h('button', {
+          type: 'button',
+          onClick: function () { UI().closeAllPopovers(); runCopyUpdate('B'); }
+        }, h('span', null, h('strong', { style: { display: 'block' } }, 'By chapter'), h('span', { className: 'ctx-sub-meta' }, 'Minimum access required for each chapter')))
+      );
+      document.body.appendChild(copyMenu);
+      var detachCopy = UI().attachPopover(copyDropBtn, copyMenu, { floating: true, align: 'left' });
+      viewState.detachFns.push(function () { detachCopy(); copyMenu.remove(); });
+
+      stickyBar = h('div', { className: 'drawer-sticky-bar' },
+        h('div', { className: 'drawer-sticky-top' },
+          h('span', null, selectedBatches.length + ' ' + (selectedBatches.length === 1 ? 'release' : 'releases') + ' selected · ' + totalMoved + ' chapters'),
+          h('button', {
+            type: 'button', className: 'prog-inline-link',
+            onClick: function () { viewState.selectedBatchIds.clear(); render(); }
+          }, 'Clear')
+        ),
+        h('div', { className: 'drawer-sticky-actions' },
+          copyDropBtn,
+          h('button', {
+            type: 'button', className: 'btn gold sm',
+            onClick: async function () {
+              try {
+                await DB().updateReleaseBatchPostingStatus(selectedBatches.map(function (b) { return b.id; }), 'posted');
+                viewState.selectedBatchIds.clear();
+                UI().toast('Marked ' + selectedBatches.length + ' release(s) as posted.', 'success');
+                await refreshStoryData();
+              } catch (err) {
+                UI().toast((err && err.message) || 'Could not mark posted.', 'error');
+              }
+            }
+          }, h('span', { html: svg('check', 13) }), 'Mark posted')
+        )
+      );
+    }
+
+    var backdrop = h('div', {
+      className: 'history-overlay-backdrop',
+      onClick: function () { viewState.drawer = ''; render(); }
+    });
+
+    var drawer = h('aside', { className: 'history-overlay-drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Release history' },
+      h('div', { className: 'history-drawer-head' },
         h('h2', null, 'Release history'),
         h('button', {
-          type: 'button', className: 'icon-btn', 'aria-label': 'Close release history', html: svg('close', 14),
+          type: 'button', className: 'icon-btn', 'aria-label': 'Close release history', html: svg('close', 15),
           onClick: function () { viewState.drawer = ''; render(); }
         })
       ),
-      h('div', { className: 'inspector-section' },
-        formatSeg,
-        h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } }, selectUnpostedBtn, copyBtn, markPostedBtn)
+      h('div', { className: 'history-drawer-tabs' },
+        h('div', { className: 'studio-seg compact', role: 'tablist' },
+          [
+            ['all', 'All releases'],
+            ['unposted', 'Unposted' + (unposted.length ? ' (' + unposted.length + ')' : '')],
+            ['scheduled', 'Scheduled' + (pendingSchedules.length ? ' (' + pendingSchedules.length + ')' : '')]
+          ].map(function (t) {
+            return h('button', {
+              type: 'button', role: 'tab', className: viewState.historyTab === t[0] ? 'is-active' : '',
+              onClick: function () { viewState.historyTab = t[0]; render(); }
+            }, t[1]);
+          })
+        ),
+        viewState.historyTab !== 'scheduled' && unposted.length > 0
+          ? h('button', {
+              type: 'button', className: 'prog-inline-link',
+              onClick: function () {
+                viewState.selectedBatchIds.clear();
+                unposted.forEach(function (b) { viewState.selectedBatchIds.add(b.id); });
+                render();
+              }
+            }, 'Select unposted')
+          : null
       ),
-      h('div', { className: 'history-batch-list' },
-        cards.length ? cards : h('div', { className: 'studio-empty', style: { padding: '24px 12px' } }, 'No release batches recorded yet.')
-      )
+      h('div', { className: 'history-drawer-body' }, bodyNodes),
+      stickyBar
     );
+
+    return [backdrop, drawer];
   }
 
   // --------------------------------------------------------------------------
-  // Secondary Tools Drawer (Lifetime Pass Keys, Test Account, Censorship)
+  // Secondary Tools Overlay Drawer (Pass Codes, Test Account, Censorship)
   // --------------------------------------------------------------------------
   async function loadAccessKeys() {
     if (viewState.keysLoading) return;
@@ -1412,7 +2272,7 @@
     }
   }
 
-  function buildToolsDrawer() {
+  function buildToolsOverlay() {
     var st = window.StudioState;
     var maxUsesInput = h('input', { type: 'number', min: '1', className: 'studio-input', value: '1', style: { width: '74px' } });
     var genBtn = h('button', {
@@ -1487,112 +2347,45 @@
       });
     }
 
-    return h('aside', { className: 'docked-inspector', 'aria-label': 'Access codes and tools' },
-      h('div', { className: 'inspector-head' },
+    var backdrop = h('div', {
+      className: 'history-overlay-backdrop',
+      onClick: function () { viewState.drawer = ''; render(); }
+    });
+
+    var drawer = h('aside', { className: 'history-overlay-drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Access codes and author tools' },
+      h('div', { className: 'history-drawer-head' },
         h('h2', null, 'Pass codes & tools'),
         h('button', {
-          type: 'button', className: 'icon-btn', 'aria-label': 'Close panel', html: svg('close', 14),
+          type: 'button', className: 'icon-btn', 'aria-label': 'Close panel', html: svg('close', 15),
           onClick: function () { viewState.drawer = ''; render(); }
         })
       ),
-      h('div', { className: 'inspector-section' },
-        h('h3', null, 'Lifetime Mature Access Pass codes'),
-        h('p', { className: 'studio-muted', style: { margin: 0, fontSize: '11.5px' } }, 'Single-source audience model active: assign Mature Access Pass directly on mature chapters.'),
-        h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
-          h('span', { className: 'studio-muted', style: { fontSize: '11.5px' } }, 'Max uses'),
-          maxUsesInput, genBtn
+      h('div', { className: 'history-drawer-body' },
+        h('div', { style: { display: 'grid', gap: '10px' } },
+          h('strong', { style: { fontSize: '13.5px' } }, 'Lifetime Mature Access Pass codes'),
+          h('p', { className: 'studio-muted', style: { margin: 0, fontSize: '12px' } }, 'Generate single-use or multi-use codes granting the pink Mature Access Pass floor.'),
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
+            h('span', { className: 'studio-muted', style: { fontSize: '12px' } }, 'Max uses'),
+            maxUsesInput, genBtn
+          ),
+          generatedBox,
+          keysList
         ),
-        generatedBox,
-        keysList
-      ),
-      h('div', { className: 'inspector-section' },
-        h('h3', null, 'Author tools'),
-        h('div', { style: { display: 'grid', gap: '6px' } },
+        h('div', { style: { display: 'grid', gap: '8px', paddingTop: '12px', borderTop: '1px solid var(--line)' } },
+          h('strong', { style: { fontSize: '13.5px' } }, 'Author utilities'),
           h('button', {
             type: 'button', className: 'btn ghost sm', style: { justifyContent: 'space-between' },
-            onClick: function () { WB().openTestAccountModal(); }
+            onClick: function () { viewState.drawer = ''; render(); WB().openTestAccountModal(); }
           }, 'Test Account tier override', h('span', { html: svg('external', 13) })),
           h('button', {
             type: 'button', className: 'btn ghost sm', style: { justifyContent: 'space-between' },
-            onClick: function () { if (window.StudioWriterEditor) window.StudioWriterEditor.openCensorModal(); }
+            onClick: function () { viewState.drawer = ''; render(); if (window.StudioWriterEditor) window.StudioWriterEditor.openCensorModal(); }
           }, 'Censorship Dictionary', h('span', { html: svg('shield', 13) }))
         )
       )
     );
-  }
 
-  // --------------------------------------------------------------------------
-  // Release Overview & Live Tier Tally Strip
-  // --------------------------------------------------------------------------
-  function buildTallyStrip(tally, story) {
-    var st = window.StudioState;
-    var cards = [];
-
-    function makeCard(id, title, mainVal, subText, slug, isActive) {
-      return h('button', {
-        type: 'button',
-        className: 'tally-card' + (isActive ? ' is-active' : ''),
-        dataset: { tier: slug || '' },
-        onClick: function () {
-          viewState.tierFilterId = viewState.tierFilterId === id ? '' : id;
-          render();
-        }
-      },
-        h('div', { className: 'tally-card-head' },
-          h('span', { className: 'tally-tier-name' }, title),
-          h('span', { className: 'tally-val studio-mono' }, mainVal)
-        ),
-        h('div', { className: 'tally-sub' }, subText)
-      );
-    }
-
-    cards.push(makeCard(
-      '__public__', 'Public', String(tally.publicCount),
-      'Regular baseline', 'free', viewState.tierFilterId === '__public__'
-    ));
-    cards.push(makeCard(
-      '__pass__', 'Mature Pass', String(tally.passCount),
-      '18+ baseline (rank 5)', 'webnovel-pass', viewState.tierFilterId === '__pass__'
-    ));
-
-    tally.tierCards.forEach(function (tc) {
-      var valText = tc.isSurplus
-        ? (tc.count + ' surplus')
-        : (tc.target != null ? (tc.count + '/' + tc.target) : String(tc.count));
-      var subParts = ['+' + tc.cumulativeAdvance + ' adv'];
-      if (tc.range) subParts.push(tc.range);
-      cards.push(makeCard(
-        tc.tier.id,
-        tc.tier.name.replace(/^Resident\s+/i, ''),
-        valText,
-        subParts.join(' · '),
-        tc.tier.slug,
-        viewState.tierFilterId === tc.tier.id
-      ));
-    });
-
-    var metaRow = h('div', { className: 'tally-meta-bar' },
-      h('span', null, tally.publishedCount + ' published · ' + tally.draftCount + ' draft' + (tally.bonusCount ? (' · ' + tally.bonusCount + ' fixed bonus') : '')),
-      tally.nextSchedule
-        ? h('button', {
-            type: 'button',
-            className: 'tally-next-sched',
-            onClick: function () {
-              var ch = st.getChapter(tally.nextSchedule.chapter_id);
-              WB().openScheduleModal(story, ch, tally.nextSchedule, refreshStoryData);
-            }
-          },
-            'Next scheduled: ',
-            h('strong', null, WB().formatChapterDisplayTitle(st.getChapter(tally.nextSchedule.chapter_id) || {})),
-            ' · ' + UI().formatRelativeTime(tally.nextSchedule.release_at)
-          )
-        : h('span', { className: 'studio-muted' }, 'No upcoming scheduled releases')
-    );
-
-    return h('section', { className: 'release-tally-strip', 'aria-label': 'Release overview and tier tally' },
-      h('div', { className: 'tally-cards-grid' }, cards),
-      metaRow
-    );
+    return [backdrop, drawer];
   }
 
   // --------------------------------------------------------------------------
@@ -1608,7 +2401,8 @@
     var chapters = st.chapters || [];
     var schedMap = activeScheduleByChapter();
     var issueReport = WB().detectStoryIssues(chapters, st.tiers || [], st.chapterSchedules || [], st.releaseBatches || []);
-    var noteCounts = noteCountByChapter();
+    var noteSnippets = firstNoteSnippetByChapter();
+    var dupeNums = findDuplicateDisplayNumbers(chapters);
     var tally = computeLiveTally();
     var unpostedCount = unpostedBatches().length;
     var scheduledCount = schedMap.size;
@@ -1616,13 +2410,13 @@
 
     root.innerHTML = '';
 
-    // Story selector
+    // LEVEL 1: CLEAN WRITING HEADER (Chapters + Story Picker + New Chapter)
     var storySelect = null;
     if (st.stories.length > 0) {
       storySelect = h('select', {
         className: 'studio-select',
         'aria-label': 'Active story',
-        style: { width: 'auto', minHeight: '34px', maxWidth: '240px', fontSize: '12.5px', fontWeight: '600' },
+        style: { width: 'auto', minHeight: '34px', maxWidth: '280px', fontSize: '12.5px', fontWeight: '600' },
         onChange: async function (ev) {
           var nextId = ev.target.value;
           if (!nextId || nextId === st.activeStoryId) return;
@@ -1646,57 +2440,12 @@
       }));
     }
 
-    // Primary Command Center Toolbar
     var header = h('header', { className: 'studio-header' },
       h('div', { className: 'studio-heading' },
         h('h1', null, 'Chapters'),
         storySelect
       ),
       h('div', { className: 'studio-actions' },
-        !viewState.arrangeMode ? h('button', {
-          type: 'button', className: 'btn gold sm',
-          disabled: !story || st.saveOutcomeUncertain,
-          onClick: openAdvanceModal
-        }, h('span', { html: svg('arrowUp', 13) }), 'Advance +1') : null,
-        !viewState.arrangeMode ? h('button', {
-          type: 'button', className: 'btn ghost sm',
-          disabled: !story || st.saveOutcomeUncertain,
-          onClick: function () { WB().openScheduleModal(story, null, null, refreshStoryData); }
-        }, h('span', { html: svg('refresh', 13) }), 'Schedule') : null,
-        h('button', {
-          type: 'button',
-          className: 'btn sm ' + (viewState.drawer === 'history' ? 'gold' : 'ghost'),
-          disabled: !story,
-          onClick: function () {
-            viewState.drawer = viewState.drawer === 'history' ? '' : 'history';
-            render();
-          }
-        },
-          h('span', { html: svg('chapters', 13) }),
-          'Release history' + (unpostedCount > 0 ? ' (' + unpostedCount + ' unposted)' : '')
-        ),
-        h('button', {
-          type: 'button',
-          className: 'btn sm ' + (viewState.arrangeMode ? 'gold' : 'ghost'),
-          disabled: !story || !chapters.length,
-          onClick: function () {
-            if (viewState.arrangeMode) cancelArrangeMode();
-            else enterArrangeMode();
-          }
-        }, h('span', { html: svg('grip', 13) }), viewState.arrangeMode ? 'Exit rearrange' : 'Rearrange'),
-        h('button', {
-          type: 'button',
-          className: 'btn sm ' + (viewState.drawer === 'tools' ? 'gold' : 'ghost'),
-          title: 'Mature Pass codes & author tools',
-          onClick: async function () {
-            viewState.drawer = viewState.drawer === 'tools' ? '' : 'tools';
-            render();
-            if (viewState.drawer === 'tools' && !viewState.keysLoaded) {
-              await loadAccessKeys();
-              if (viewState.root) render();
-            }
-          }
-        }, h('span', { html: svg('key', 13) })),
         !viewState.arrangeMode ? h('button', {
           type: 'button', className: 'btn story sm',
           disabled: !story || st.chapterCreateInFlight || st.saveOutcomeUncertain,
@@ -1713,8 +2462,12 @@
       return;
     }
 
-    // Tally strip (shown in normal mode)
-    var tallyEl = !viewState.arrangeMode ? buildTallyStrip(tally, story) : null;
+    var tbody = h('div', { className: 'ch-grid-body' });
+
+    // LEVEL 2: PUBLISHING / CHAPTER PROGRESSION RIBBON
+    var progSection = !viewState.arrangeMode
+      ? buildProgressionSection(tally, story, unpostedCount, function () { renderTableBodyOnly(); })
+      : null;
 
     // Rearrange Mode Control Banner
     var arrangeBanner = null;
@@ -1723,9 +2476,9 @@
       var selArrCount = viewState.arrangeSelectedIds.size;
       arrangeBanner = h('div', { className: 'arrange-mode-banner' },
         h('div', { className: 'arrange-banner-left' },
-          h('strong', null, 'Rearrange mode'),
+          h('strong', null, 'Arrange chapters'),
           h('span', { className: 'studio-muted', style: { fontSize: '12px' } },
-            'Drag handles, use ↑/↓ buttons, or select multiple rows to Move together. Access tiers, publish state, titles & notifications are untouched.'
+            'Drag handles, use ↑/↓ buttons, or select multiple rows to Move together. Access tiers, publish state, titles & notifications stay untouched.'
           )
         ),
         h('div', { className: 'arrange-banner-actions' },
@@ -1746,7 +2499,7 @@
       );
     }
 
-    // Filter Bar (hidden in arrange mode so full permutation is always visible)
+    // LEVEL 3: MANAGEMENT TOOLBAR (Filters, Search, Sort, Density, Rearrange, More ⋯)
     var filterBar = null;
     if (!viewState.arrangeMode) {
       var searchInput = h('input', {
@@ -1770,16 +2523,68 @@
           renderTableBodyOnly();
         }
       },
-        h('option', { value: 'chapter-asc', selected: st.dashboardSort === 'chapter-asc' }, 'Reading order ↑'),
-        h('option', { value: 'chapter-desc', selected: st.dashboardSort === 'chapter-desc' }, 'Reading order ↓'),
+        h('option', { value: 'chapter-desc', selected: st.dashboardSort === 'chapter-desc' }, 'Newest order first'),
+        h('option', { value: 'chapter-asc', selected: st.dashboardSort === 'chapter-asc' }, 'Reading order (1 → end)'),
         h('option', { value: 'newest', selected: st.dashboardSort === 'newest' }, 'Recently updated'),
+        h('option', { value: 'words-desc', selected: st.dashboardSort === 'words-desc' }, 'Word count'),
         h('option', { value: 'oldest', selected: st.dashboardSort === 'oldest' }, 'Oldest updated')
       );
+
+      var densitySeg = h('div', { className: 'studio-seg compact', role: 'group', 'aria-label': 'Row density' },
+        h('button', {
+          type: 'button', className: st.chapterDensity !== 'compact' ? 'is-active' : '',
+          title: 'Comfortable density',
+          onClick: function () {
+            st.chapterDensity = 'comfortable';
+            st.storageSet(st.KEYS.chapterDensity, 'comfortable');
+            render();
+          }
+        }, 'Comf'),
+        h('button', {
+          type: 'button', className: st.chapterDensity === 'compact' ? 'is-active' : '',
+          title: 'Compact density',
+          onClick: function () {
+            st.chapterDensity = 'compact';
+            st.storageSet(st.KEYS.chapterDensity, 'compact');
+            render();
+          }
+        }, 'Dense')
+      );
+
+      var moreUtilBtn = h('button', {
+        type: 'button', className: 'icon-btn', title: 'Pass codes & story tools', 'aria-label': 'More utilities',
+        html: svg('more', 15)
+      });
+      var moreUtilMenu = h('div', { className: 'studio-popover', hidden: true },
+        h('button', {
+          type: 'button',
+          onClick: async function () {
+            UI().closeAllPopovers();
+            viewState.drawer = 'tools';
+            render();
+            if (!viewState.keysLoaded) {
+              await loadAccessKeys();
+              if (viewState.root) render();
+            }
+          }
+        }, h('span', { html: svg('key', 13) }), 'Mature Pass codes & tools'),
+        h('button', {
+          type: 'button',
+          onClick: function () { UI().closeAllPopovers(); WB().openTestAccountModal(); }
+        }, h('span', { html: svg('external', 13) }), 'Test Account tier override'),
+        h('button', {
+          type: 'button',
+          onClick: function () { UI().closeAllPopovers(); if (window.StudioWriterEditor) window.StudioWriterEditor.openCensorModal(); }
+        }, h('span', { html: svg('shield', 13) }), 'Censorship Dictionary')
+      );
+      document.body.appendChild(moreUtilMenu);
+      var detachUtil = UI().attachPopover(moreUtilBtn, moreUtilMenu, { floating: true, align: 'right' });
+      viewState.detachFns.push(function () { detachUtil(); moreUtilMenu.remove(); });
 
       var issueCount = issueReport.issues.length;
       var filterTabs = [
         ['all', 'All'],
-        ['drafts', 'Drafts (' + tally.draftCount + ')'],
+        ['drafts', 'Drafts' + (tally.draftCount ? ' (' + tally.draftCount + ')' : '')],
         ['published', 'Published'],
         ['scheduled', 'Scheduled' + (scheduledCount ? ' (' + scheduledCount + ')' : '')],
         ['fixed', 'Fixed' + (fixedCount ? ' (' + fixedCount + ')' : '')],
@@ -1797,18 +2602,36 @@
         })
       );
 
-      var clearTierChip = viewState.tierFilterId
-        ? h('button', {
-            type: 'button', className: 'btn ghost sm',
+      var clearTierChip = null;
+      if (viewState.tierFilterId) {
+        var tierFilterLabel = viewState.tierFilterId === '__baseline__'
+          ? 'Public & Pass'
+          : (viewState.tierFilterId === '__public__'
+            ? 'Public'
+            : (viewState.tierFilterId === '__pass__'
+              ? 'Mature Pass'
+              : ((st.getTier(viewState.tierFilterId) || {}).name || 'Tier')));
+        clearTierChip = h('span', { className: 'active-tier-filter-pill' },
+          h('span', null, 'Tier: ' + tierFilterLabel),
+          h('button', {
+            type: 'button', 'aria-label': 'Clear tier filter',
             onClick: function () { viewState.tierFilterId = ''; render(); }
-          }, 'Clear tier filter ×')
-        : null;
+          }, '×')
+        );
+      }
 
       filterBar = h('div', { className: 'filter-bar' },
         h('div', { className: 'filter-bar-left' }, filterSeg, clearTierChip),
         h('div', { className: 'filter-bar-right' },
           h('div', { className: 'search-input-wrap' }, h('span', { html: svg('search', 14), style: { display: 'contents' } }), searchInput),
-          sortSelect
+          sortSelect,
+          densitySeg,
+          h('button', {
+            type: 'button', className: 'btn ghost sm',
+            disabled: !chapters.length,
+            onClick: enterArrangeMode
+          }, h('span', { html: svg('grip', 13) }), 'Rearrange'),
+          moreUtilBtn
         )
       );
     }
@@ -1852,7 +2675,6 @@
       );
     }
 
-    var tbody = h('tbody');
     var masterCheck = h('input', {
       type: 'checkbox',
       'aria-label': 'Select visible chapters',
@@ -1865,45 +2687,30 @@
       }
     });
 
-    function buildRow(ch, indexInArrange) {
+    function buildRow(ch, indexInArrange, hoverPreview) {
       var selected = viewState.arrangeMode
         ? viewState.arrangeSelectedIds.has(ch.id)
         : st.accessListChapterIds.has(ch.id);
-      var tier = ch.required_tier_id ? st.getTier(ch.required_tier_id) : null;
-      var tierLabel = tier ? tier.name : 'Public';
-      var tierSlug = tier ? tier.slug : 'free';
-      var notesCount = noteCounts.get(ch.id) || 0;
+      var tierObj = effectiveTierObjFor(ch);
+      var tierVis = st.getTierVisual(tierObj || 'public');
+      var tierLabel = tierObj ? tierObj.name : 'Public';
+      var noteInfo = noteSnippets.get(ch.id) || null;
       var sched = schedMap.get(ch.id) || null;
       var rowIssues = issueReport.chapterIssueMap.get(ch.id) || [];
       var dispNum = WB().displayNumberOf(ch);
       var origPos = WB().positionOf(ch);
+      var isDupe = dispNum && dupeNums.has(dispNum);
+      var showPos = viewState.arrangeMode || viewState.filter === 'issues' || isDupe;
+      var hoverMove = hoverPreview ? hoverPreview.movementMap.get(ch.id) : null;
+      var isShifted = viewState.justShiftedIds.has(ch.id);
 
-      // Tier badge button (in normal mode opens quick Change Audience popover enforcing NSFW floor!)
-      var tierBtn = h('button', {
-        type: 'button',
-        className: 'tier-badge-btn',
-        dataset: { tier: tierSlug },
-        disabled: viewState.arrangeMode,
-        title: viewState.arrangeMode ? 'Exit rearrange mode to edit audience' : 'Change minimum audience (Release Engine)'
-      }, h('span', { className: 'tier-dot' }), tierLabel, !viewState.arrangeMode ? h('span', { html: svg('chevronDown', 11) }) : null);
-
-      if (!viewState.arrangeMode) {
-        var tierMenu = h('div', { className: 'studio-popover', hidden: true });
-        var allowedTiers = st.getChapterSelectableTiers(Boolean(ch.is_nsfw));
-        allowedTiers.forEach(function (t) {
-          var isCur = (t.id || null) === (ch.required_tier_id || null);
-          tierMenu.appendChild(h('button', {
-            type: 'button',
-            className: isCur ? 'is-active' : '',
-            onClick: function () {
-              UI().closeAllPopovers();
-              applyManualChanges([{ chapter_id: ch.id, required_tier_id: t.id || null }], { toast: 'Audience set to ' + t.name + '.' });
-            }
-          }, t.displayLabel || t.name));
-        });
-        document.body.appendChild(tierMenu);
-        var detachTier = UI().attachPopover(tierBtn, tierMenu, { floating: true, align: 'left' });
-        viewState.rowDetachFns.push(function () { detachTier(); tierMenu.remove(); });
+      var rowStyle = {
+        '--tier-color': tierVis.color,
+        '--tier-rgb': tierVis.rgb
+      };
+      if (hoverMove) {
+        rowStyle['--dest-color'] = hoverMove.toVisual.color;
+        rowStyle['--dest-rgb'] = hoverMove.toVisual.rgb;
       }
 
       var check = h('input', {
@@ -1918,67 +2725,147 @@
         }
       });
 
+      var col2 = viewState.arrangeMode
+        ? h('span', { className: 'drag-handle', title: 'Drag to reorder' }, h('span', { html: svg('grip', 14) }))
+        : h('span', {
+            className: 'lamp-dot ' + (ch.is_published ? 'is-live' : 'is-draft'),
+            title: ch.is_published ? 'Published (illuminated)' : 'Draft (dormant)'
+          });
+
+      var posCell = viewState.arrangeMode
+        ? h('div', { className: 'arrange-pos-cell' },
+            h('span', { className: 'studio-mono' }, dispNum || '—'),
+            h('span', { className: 'ch-pos-chip' }, '#' + (indexInArrange + 1)),
+            origPos !== (indexInArrange + 1) ? h('span', { className: 'pos-delta-chip' }, 'was #' + origPos) : null
+          )
+        : h('div', { className: 'ch-num-inline' },
+            h('span', null, dispNum || '—'),
+            showPos ? h('span', { className: 'ch-pos-chip', title: 'Canonical reading position' }, '#' + origPos) : null
+          );
+
+      var displayTitle = WB().stripRedundantChapterPrefix(ch);
       var titleBtn = h('button', {
         type: 'button',
         className: 'ch-title-link',
+        title: ch.title || 'Untitled chapter',
         onClick: function () {
           if (viewState.arrangeMode) return;
           window.StudioRouter.navigate('#/writer/editor/' + encodeURIComponent(ch.id));
         }
-      }, ch.title || 'Untitled chapter');
-
-      var nsfwBtn = h('button', {
-        type: 'button',
-        className: 'nsfw-toggle-pill',
-        'aria-pressed': String(Boolean(ch.is_nsfw)),
-        disabled: viewState.arrangeMode,
-        title: ch.is_nsfw ? 'Mature (18+) — click to clear' : 'Regular — click to mark Mature (18+)',
-        onClick: function () {
-          var nextFlag = !ch.is_nsfw;
-          applyManualChanges([{ chapter_id: ch.id, is_nsfw: nextFlag }], {
-            toast: nextFlag ? 'Marked Mature (18+).' : 'Cleared Mature flag.'
-          });
-        }
-      }, ch.is_nsfw ? '18+' : 'SFW');
+      }, displayTitle);
 
       var badges = [];
+      if (ch.is_nsfw) badges.push(h('span', { className: 'tag-18' }, '18+'));
       if (ch.release_behavior === 'fixed_audience') {
-        badges.push(h('span', { className: 'ch-meta-badge is-fixed', title: 'Fixed audience (excluded from automatic advancement)' }, 'Fixed'));
+        badges.push(h('span', { className: 'ch-meta-badge is-fixed', title: 'Fixed audience — excluded from automatic advancement' },
+          h('span', { html: svg('pin', 10) }), 'Fixed'
+        ));
       }
-      if (sched) {
-        var schedLabel = sched.status === 'needs_review'
-          ? 'Schedule conflict'
-          : ('Scheduled ' + UI().formatRelativeTime(sched.release_at));
-        badges.push(h('button', {
-          type: 'button',
-          className: 'ch-meta-badge ' + (sched.status === 'needs_review' ? 'is-danger' : 'is-sched'),
-          title: sched.conflict_reason || ('Scheduled for ' + new Date(sched.release_at).toLocaleString()),
-          onClick: function (ev) {
-            ev.stopPropagation();
-            WB().openScheduleModal(story, ch, sched, refreshStoryData);
-          }
-        }, schedLabel));
-      }
-      if (rowIssues.length) {
+      if (isDupe) {
+        badges.push(h('span', { className: 'ch-meta-badge is-danger', title: 'Another chapter shares display number ' + dispNum }, 'Duplicate #'));
+      } else if (rowIssues.length) {
         badges.push(h('span', {
           className: 'ch-meta-badge is-danger',
           title: rowIssues.map(function (r) { return r.message; }).join('\n')
         }, rowIssues.length + ' issue' + (rowIssues.length === 1 ? '' : 's')));
       }
-      if (notesCount > 0) {
-        badges.push(h('span', { className: 'note-indicator', title: notesCount + ' chapter note(s)' }, h('span', { html: svg('note', 11) }), String(notesCount)));
+
+      var subBits = [];
+      if (!ch.is_published) {
+        subBits.push(h('span', { className: 'ch-sub-draft' }, 'Draft · Ready for ' + tierVis.short));
+      }
+      if (hoverMove) {
+        subBits.push(h('span', { className: 'ch-sub-shift' },
+          h('span', { html: svg('arrowRight', 12) }),
+          'Moves to ' + hoverMove.toLabel
+        ));
+      }
+      if (sched) {
+        var schedTarget = sched.target_tier_id ? st.getTier(sched.target_tier_id) : null;
+        var schedLabel = sched.status === 'needs_review'
+          ? 'Schedule needs review'
+          : ((schedTarget ? st.getTierVisual(schedTarget).short : 'Public') + ' ' + UI().formatRelativeTime(sched.release_at));
+        subBits.push(h('button', {
+          type: 'button',
+          className: 'ch-sub-sched',
+          title: sched.conflict_reason || ('Scheduled for ' + new Date(sched.release_at).toLocaleString()),
+          onClick: function (ev) {
+            ev.stopPropagation();
+            WB().openScheduleModal(story, ch, sched, refreshStoryData);
+          }
+        }, h('span', { html: svg('clock', 11) }), schedLabel));
+      }
+      if (noteInfo) {
+        subBits.push(h('span', { className: 'ch-sub-note', title: noteInfo.snippet || (noteInfo.count + ' chapter note(s)') },
+          h('span', { html: svg('note', 11) }),
+          noteInfo.snippet || (noteInfo.count + ' note' + (noteInfo.count === 1 ? '' : 's'))
+        ));
       }
 
-      var posCellContent = viewState.arrangeMode
-        ? h('div', { className: 'arrange-pos-cell' },
-            h('span', { className: 'drag-handle', title: 'Drag to reorder' }, '⠿'),
-            h('span', { className: 'studio-mono' }, '#' + (indexInArrange + 1)),
-            origPos !== (indexInArrange + 1) ? h('span', { className: 'pos-delta-chip' }, 'was #' + origPos) : null
-          )
-        : h('div', { className: 'ch-pos-stack' },
-            h('span', { className: 'studio-mono', style: { color: 'var(--text)' } }, dispNum || '—'),
-            h('span', { className: 'studio-mono studio-muted', style: { fontSize: '10.5px' }, title: 'Canonical reading position' }, '#' + origPos)
-          );
+      // Morphing Hairline-to-Pill Discrete 5-Stop Tier Slider + Classic Tier Picker Fallback
+      var stops = st.getChapterSelectableTiers(Boolean(ch.is_nsfw));
+      var curTierId = effectiveTierIdFor(ch);
+      var stopIdx = stops.findIndex(function (s) { return (s.id || null) === curTierId; });
+      if (stopIdx < 0) stopIdx = 0;
+      var frac = stops.length > 1 ? (stopIdx / (stops.length - 1)) : 0;
+
+      var labelSpan = h('span', null, tierLabel);
+      var tierNameBtn = h('button', {
+        type: 'button',
+        className: 'tier-name-btn',
+        disabled: viewState.arrangeMode,
+        title: viewState.arrangeMode ? 'Exit rearrange mode to edit audience' : 'Click to pick from menu, or hover & drag slider'
+      }, labelSpan);
+
+      var trackEl = h('div', {
+        className: 'tier-track-wrap' + (viewState.arrangeMode ? ' is-disabled' : ''),
+        role: 'slider',
+        tabIndex: viewState.arrangeMode ? -1 : 0,
+        style: { '--slider-frac': String(frac) },
+        'aria-label': 'Minimum access for Chapter ' + (dispNum || origPos),
+        'aria-valuemin': '0',
+        'aria-valuemax': String(Math.max(0, stops.length - 1)),
+        'aria-valuenow': String(stopIdx),
+        'aria-valuetext': tierLabel
+      },
+        h('div', { className: 'tier-track-rail' },
+          h('div', { className: 'tier-track-fill' }),
+          h('div', { className: 'tier-stops' }, stops.map(function (s, idx) {
+            return h('span', { className: 'tier-stop-dot' + (idx <= stopIdx ? ' is-passed' : '') });
+          })),
+          h('div', { className: 'tier-thumb' })
+        )
+      );
+
+      var sliderCell = h('div', { className: 'tier-slider-cell' },
+        h('div', { className: 'tier-slider-head' },
+          tierNameBtn,
+          ch.is_nsfw ? h('span', { className: 'tier-floor-hint' }, 'Pass floor') : null
+        ),
+        trackEl
+      );
+
+      if (!viewState.arrangeMode) {
+        var tierMenu = h('div', { className: 'studio-popover', hidden: true });
+        stops.forEach(function (t) {
+          var isCur = (t.id || null) === (ch.required_tier_id || null);
+          var tVis = st.getTierVisual(t);
+          tierMenu.appendChild(h('button', {
+            type: 'button',
+            className: isCur ? 'is-active' : '',
+            onClick: function () {
+              UI().closeAllPopovers();
+              openSliderConfirmPopover(ch, t, sliderCell);
+            }
+          },
+            h('span', { className: 'dot-inline', style: { background: tVis.color } }),
+            h('span', null, t.displayLabel || t.name)
+          ));
+        });
+        document.body.appendChild(tierMenu);
+        var detachTier = UI().attachPopover(tierNameBtn, tierMenu, { floating: true, align: 'left' });
+        viewState.rowDetachFns.push(function () { detachTier(); tierMenu.remove(); });
+      }
 
       var actionCell;
       if (viewState.arrangeMode) {
@@ -2014,45 +2901,47 @@
             openChapterActionMenu(ch, moreBtn);
           }
         });
-        actionCell = h('div', { className: 'row-hover-actions' },
-          h('button', {
-            type: 'button', className: 'icon-btn', title: 'Open in editor', html: svg('editor', 13),
-            onClick: function () { window.StudioRouter.navigate('#/writer/editor/' + encodeURIComponent(ch.id)); }
-          }),
-          moreBtn
-        );
+        actionCell = h('div', { className: 'row-hover-actions' }, moreBtn);
       }
 
-      var tr = h('tr', {
-        className: (!ch.is_published ? 'is-draft-row ' : '') + (selected ? 'is-selected ' : '') + (viewState.arrangeMode ? 'is-arrange-row' : ''),
+      var rowCls = [
+        'ch-grid-row',
+        'is-illuminated-row',
+        !ch.is_published ? 'is-draft-row' : '',
+        selected ? 'is-selected' : '',
+        viewState.arrangeMode ? 'is-arrange-row' : '',
+        hoverMove ? 'is-advance-preview' : '',
+        isShifted ? 'is-just-shifted' : ''
+      ].filter(Boolean).join(' ');
+
+      var tr = h('div', {
+        className: rowCls,
+        style: rowStyle,
         draggable: viewState.arrangeMode ? 'true' : null,
-        dataset: { chapterId: ch.id }
+        dataset: { chapterId: ch.id, tierKey: tierVis.key }
       },
-        h('td', { style: { width: '36px' } }, check),
-        h('td', { className: 'col-num', style: { width: viewState.arrangeMode ? '106px' : '68px' } }, posCellContent),
-        h('td', null,
-          h('div', { className: 'ch-title-cell' }, titleBtn, badges),
-          h('div', { className: 'mobile-row-meta' },
-            h('span', { className: 'status-pill', dataset: { live: String(Boolean(ch.is_published)), status: ch.is_published ? 'published' : 'draft' } }, ch.is_published ? 'Live' : 'Draft'),
-            h('span', { className: 'col-num' }, Number(ch.word_count || 0).toLocaleString() + 'w')
+        h('div', null, check),
+        h('div', { style: { textAlign: 'center' } }, col2),
+        h('div', null, posCell),
+        h('div', { style: { minWidth: 0 } },
+          h('div', { className: 'ch-title-stack' },
+            h('div', { className: 'ch-title-cell' }, titleBtn, badges),
+            subBits.length ? h('div', { className: 'ch-subline' }, subBits) : null
           )
         ),
-        h('td', null, h('span', { className: 'status-pill', dataset: { live: String(Boolean(ch.is_published)), status: ch.is_published ? 'published' : 'draft' } }, ch.is_published ? 'Live' : 'Draft')),
-        h('td', null, tierBtn),
-        h('td', null, nsfwBtn),
-        h('td', { className: 'col-num col-right' }, Number(ch.word_count || 0).toLocaleString()),
-        h('td', { className: 'col-date col-right' }, UI().formatRelativeTime(ch.updated_at)),
-        h('td', { className: 'col-right', style: { width: viewState.arrangeMode ? '138px' : '84px' } }, actionCell)
+        h('div', { className: 'ch-grid-slider-col' }, sliderCell),
+        h('div', { className: 'ch-grid-cell-num' }, Number(ch.word_count || 0).toLocaleString()),
+        h('div', { className: 'ch-grid-cell-date', title: ch.updated_at ? new Date(ch.updated_at).toLocaleString() : '' }, UI().formatRelativeTime(ch.updated_at)),
+        h('div', { className: 'ch-grid-cell-actions' }, actionCell)
       );
 
-      // Right-click context menu on chapter rows (exact same menu as ⋯!)
       if (!viewState.arrangeMode) {
+        wireDiscreteTierSlider(trackEl, ch, stops, sliderCell, tr, labelSpan);
         tr.addEventListener('contextmenu', function (ev) {
           ev.preventDefault();
           openChapterActionMenu(ch, { x: ev.clientX, y: ev.clientY });
         });
       } else {
-        // Drag-and-drop reordering handlers in Rearrange mode
         tr.addEventListener('dragstart', function (ev) {
           viewState.draggedChapterId = ch.id;
           tr.classList.add('is-dragging');
@@ -2064,7 +2953,7 @@
         tr.addEventListener('dragend', function () {
           viewState.draggedChapterId = '';
           tr.classList.remove('is-dragging');
-          tbody.querySelectorAll('tr.is-drop-before, tr.is-drop-after').forEach(function (r) {
+          tbody.querySelectorAll('.ch-grid-row.is-drop-before, .ch-grid-row.is-drop-after').forEach(function (r) {
             r.classList.remove('is-drop-before', 'is-drop-after');
           });
         });
@@ -2102,48 +2991,58 @@
       clearRowDetachers();
       tbody.innerHTML = '';
       var rows = getFilteredChapters(issueReport.chapterIssueMap, schedMap);
+      var hoverPreview = viewState.hoverAdvancePreview ? computeLocalHoverAdvancePreview() : null;
       if (!rows.length) {
-        tbody.appendChild(h('tr', null, h('td', { colSpan: 9, style: { padding: '32px', textAlign: 'center', color: 'var(--muted)' } },
+        tbody.appendChild(h('div', { style: { padding: '32px', textAlign: 'center', color: 'var(--muted)' } },
           chapters.length ? 'No chapters match this filter.' : 'No chapters yet. Click New chapter to start drafting.'
-        )));
+        ));
         return;
       }
-      rows.forEach(function (ch, idx) { tbody.appendChild(buildRow(ch, idx)); });
+      rows.forEach(function (ch, idx) { tbody.appendChild(buildRow(ch, idx, hoverPreview)); });
     }
 
-    var table = h('div', { className: 'table-shell' },
-      h('table', { className: 'studio-table chapters-table' },
-        h('thead', null, h('tr', null,
-          h('th', { style: { width: '36px' } }, masterCheck),
-          h('th', { style: { width: viewState.arrangeMode ? '106px' : '68px' } }, viewState.arrangeMode ? 'Position' : 'Ch. / Pos'),
-          h('th', null, 'Title'),
-          h('th', null, 'Status'),
-          h('th', null, 'Audience'),
-          h('th', null, 'Rating'),
-          h('th', { className: 'col-right' }, 'Words'),
-          h('th', { className: 'col-right' }, 'Updated'),
-          h('th', { className: 'col-right' }, 'Actions')
-        )),
-        tbody
-      )
+    var listCls = 'ch-grid-list' +
+      (st.chapterDensity === 'compact' ? ' is-compact' : '') +
+      (viewState.arrangeMode ? ' is-arranging' : '');
+    var table = h('div', { className: listCls },
+      h('div', { className: 'ch-grid-head' },
+        h('div', null, masterCheck),
+        h('div', null, ''),
+        h('div', null, viewState.arrangeMode ? 'Ch. / Pos' : 'Ch.'),
+        h('div', null, 'Chapter'),
+        h('div', null, 'Minimum access'),
+        h('div', { className: 'col-right' }, 'Words'),
+        h('div', { className: 'col-right' }, 'Updated'),
+        h('div', null, '')
+      ),
+      tbody
     );
 
     renderTableBodyOnly();
 
-    var mainCol = h('div', null, tallyEl, arrangeBanner, filterBar, issuesPanel, table);
-    var hasDrawer = Boolean(viewState.drawer);
-    var layout = h('div', { className: 'ws-split-inspector' + (hasDrawer ? ' has-inspector' : '') }, mainCol);
-    if (viewState.drawer === 'history') layout.appendChild(buildReleaseHistoryDrawer());
-    else if (viewState.drawer === 'tools') layout.appendChild(buildToolsDrawer());
-    pad.appendChild(layout);
+    pad.appendChild(h('div', null, progSection, arrangeBanner, filterBar, issuesPanel, table));
     root.appendChild(pad);
 
-    // Floating Bulk Selection Pill (.studio-bulk)
+    // Populate dynamic ribbon content now that DOM is mounted
+    if (progSection) renderProgressionDynamicOnly();
+
+    // Overlay drawers (Release history / Pass codes & tools) — NEVER squeeze the workspace
+    if (viewState.drawer === 'history') {
+      buildReleaseHistoryOverlay().forEach(function (node) { root.appendChild(node); });
+    } else if (viewState.drawer === 'tools') {
+      buildToolsOverlay().forEach(function (node) { root.appendChild(node); });
+    }
+
+    // Floating Multi-Select Bulk Action Pill (.studio-bulk)
     var activeSelection = viewState.arrangeMode ? viewState.arrangeSelectedIds : st.accessListChapterIds;
     var selectedIds = Array.from(activeSelection).filter(function (id) { return Boolean(st.getChapter(id)); });
     if (selectedIds.length > 0) {
       var selectedChapters = selectedIds.map(function (id) { return st.getChapter(id); }).filter(Boolean);
       var pubSelected = selectedChapters.filter(function (c) { return c.is_published; });
+      var draftSelected = selectedChapters.filter(function (c) { return !c.is_published; });
+      var hasRegular = selectedChapters.some(function (c) { return !c.is_nsfw; });
+      var hasMature = selectedChapters.some(function (c) { return c.is_nsfw; });
+      var hasUnfixed = selectedChapters.some(function (c) { return c.release_behavior !== 'fixed_audience'; });
 
       var bulkPill;
       if (viewState.arrangeMode) {
@@ -2177,9 +3076,108 @@
           }, 'Clear')
         );
       } else {
+        var bulkAccessBtn = h('button', { type: 'button', className: 'btn ghost sm' },
+          'Access', h('span', { html: svg('chevronDown', 12) })
+        );
+        var bulkTierMenu = h('div', { className: 'studio-popover', hidden: true });
+        var passTierObj = WB().getWebnovelPassTier(st.tiers);
+        var bulkChoices = st.getPaidTiers().slice().reverse()
+          .concat(passTierObj ? [passTierObj] : [])
+          .concat([{ id: null, slug: 'public', name: 'Public (Free)' }]);
+        bulkChoices.forEach(function (t) {
+          var tVis = st.getTierVisual(t);
+          bulkTierMenu.appendChild(h('button', {
+            type: 'button',
+            onClick: function () {
+              UI().closeAllPopovers();
+              var clamped = 0;
+              var changes = selectedChapters.map(function (c) {
+                var targetId = t.id || null;
+                if (!targetId && c.is_nsfw && passTierObj) {
+                  targetId = passTierObj.id;
+                  clamped++;
+                } else if (passTierObj && targetId === passTierObj.id && !c.is_nsfw) {
+                  targetId = null;
+                }
+                return { chapter_id: c.id, required_tier_id: targetId };
+              });
+              applyManualChanges(changes, {
+                toast: clamped > 0
+                  ? ('Updated ' + changes.length + ' chapters (' + clamped + ' mature kept on Mature Pass floor).')
+                  : ('Updated ' + changes.length + ' chapters to ' + t.name + '.')
+              });
+            }
+          },
+            h('span', { className: 'dot-inline', style: { background: tVis.color } }),
+            h('span', null, t.name)
+          ));
+        });
+        document.body.appendChild(bulkTierMenu);
+        var detachBulkTier = UI().attachPopover(bulkAccessBtn, bulkTierMenu, { floating: true, align: 'left' });
+        viewState.detachFns.push(function () { detachBulkTier(); bulkTierMenu.remove(); });
+
         bulkPill = h('div', { className: 'studio-bulk is-visible', role: 'region', 'aria-label': 'Bulk chapter actions' },
           h('span', { className: 'bulk-count' }, selectedIds.length + ' selected'),
           h('span', { className: 'bulk-sep' }),
+          hasRegular ? h('button', {
+            type: 'button', className: 'btn ghost sm',
+            onClick: function () {
+              var passT = WB().getWebnovelPassTier(st.tiers);
+              var promoted = 0;
+              var changes = selectedChapters.map(function (c) {
+                var item = { chapter_id: c.id, is_nsfw: true };
+                if (!c.required_tier_id && passT) { item.required_tier_id = passT.id; promoted++; }
+                return item;
+              });
+              applyManualChanges(changes, {
+                toast: promoted > 0
+                  ? ('Marked ' + changes.length + ' chapters 18+ Mature (' + promoted + ' moved onto Mature Pass floor).')
+                  : ('Marked ' + changes.length + ' chapters 18+ Mature.')
+              });
+            }
+          }, 'Set 18+ Mature') : null,
+          hasMature ? h('button', {
+            type: 'button', className: 'btn ghost sm',
+            onClick: function () {
+              var passT = WB().getWebnovelPassTier(st.tiers);
+              var changes = selectedChapters.map(function (c) {
+                var item = { chapter_id: c.id, is_nsfw: false };
+                if (passT && c.required_tier_id === passT.id) item.required_tier_id = null;
+                return item;
+              });
+              applyManualChanges(changes, {
+                toast: 'Marked ' + changes.length + ' chapters Regular.'
+              });
+            }
+          }, 'Set Regular') : null,
+          bulkAccessBtn,
+          draftSelected.length ? h('button', {
+            type: 'button', className: 'btn ghost sm',
+            onClick: function () {
+              var changes = draftSelected.map(function (c) {
+                return { chapter_id: c.id, is_published: true };
+              });
+              applyManualChanges(changes, {
+                toast: 'Published ' + changes.length + ' chapter(s).'
+              });
+            }
+          }, 'Publish') : null,
+          pubSelected.length ? h('button', {
+            type: 'button', className: 'btn danger-ghost sm',
+            onClick: function () { unpublishChapterIds(pubSelected.map(function (c) { return c.id; })); }
+          }, 'Unpublish') : null,
+          h('button', {
+            type: 'button', className: 'btn ghost sm',
+            onClick: function () {
+              var nextBeh = hasUnfixed ? 'fixed_audience' : 'standard';
+              var changes = selectedChapters.map(function (c) {
+                return { chapter_id: c.id, release_behavior: nextBeh };
+              });
+              applyManualChanges(changes, {
+                toast: hasUnfixed ? ('Pinned ' + changes.length + ' chapters as fixed audience.') : ('Returned ' + changes.length + ' chapters to normal progression.')
+              });
+            }
+          }, hasUnfixed ? 'Pin fixed' : 'Unpin fixed'),
           h('button', {
             type: 'button', className: 'btn ghost sm',
             onClick: function () {
@@ -2187,37 +3185,12 @@
                 await commitReorderIds(nextIds, 'preserve', {});
               });
             }
-          }, 'Move together…'),
-          h('button', {
+          }, 'Move together'),
+          pubSelected.length ? h('button', {
             type: 'button', className: 'btn story sm',
-            disabled: !pubSelected.length,
             onClick: function () { WB().copyChapterAccessList(pubSelected, st.tiers); }
-          }, h('span', { html: svg('copy', 13) }), 'Copy access list'),
-          h('button', {
-            type: 'button', className: 'btn ghost sm',
-            onClick: function () {
-              applyManualChanges(selectedIds.map(function (id) { return { chapter_id: id, is_nsfw: true }; }), {
-                toast: 'Marked ' + selectedIds.length + ' chapter(s) Mature (18+).'
-              });
-            }
-          }, 'Mark NSFW'),
-          h('button', {
-            type: 'button', className: 'btn ghost sm',
-            onClick: function () {
-              applyManualChanges(selectedIds.map(function (id) { return { chapter_id: id, is_nsfw: false }; }), {
-                toast: 'Cleared Mature flag on ' + selectedIds.length + ' chapter(s).'
-              });
-            }
-          }, 'Clear NSFW'),
-          h('button', {
-            type: 'button', className: 'btn ghost sm',
-            onClick: function () { openChangeAudienceModal(selectedChapters); }
-          }, 'Change audience'),
-          h('button', {
-            type: 'button', className: 'btn danger-ghost sm',
-            disabled: !pubSelected.length,
-            onClick: function () { unpublishChapterIds(pubSelected.map(function (c) { return c.id; })); }
-          }, 'Unpublish'),
+          }, h('span', { html: svg('copy', 13) }), 'Copy list') : null,
+          h('span', { className: 'bulk-sep' }),
           h('button', {
             type: 'button', className: 'btn ghost sm',
             onClick: function () { st.accessListChapterIds.clear(); render(); }

@@ -58,6 +58,45 @@
     return rawTitle || ('Chapter ' + (positionOf(chapter) || '?'));
   }
 
+  // Display-only suppression of redundant "Chapter N:" prefix when it matches display_number.
+  // Never mutates authored chapter titles in the database.
+  function stripRedundantChapterPrefix(chapter) {
+    var raw = String((chapter && chapter.title) || '').trim();
+    var disp = displayNumberOf(chapter);
+    if (!disp || !raw) return raw || 'Untitled chapter';
+    var escaped = disp.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    var rx = new RegExp('^Chapter\\s+' + escaped + '\\s*[:\\-–—]\\s*', 'i');
+    var stripped = raw.replace(rx, '').trim();
+    return stripped || raw;
+  }
+
+  async function copyChapterContentAs(chapter, format) {
+    if (!chapter) return false;
+    var UI = window.StudioUI;
+    var rawHtml = String(chapter.content || '');
+    var editorApi = window.StudioWriterEditor;
+    var disp = displayNumberOf(chapter) || String(positionOf(chapter) || '?');
+    if (format === 'rich' || format === 'markdown' || format === 'text') {
+      if (editorApi && typeof editorApi.copyExport === 'function') {
+        await editorApi.copyExport(format, rawHtml);
+        return true;
+      }
+      var fallbackPlain = plainFromHtml(rawHtml);
+      var okFb = await UI.copyToClipboard(fallbackPlain);
+      UI.toast(okFb ? ('Copied Chapter ' + disp + '.') : 'Clipboard access denied.', okFb ? 'success' : 'error');
+      return okFb;
+    }
+    if (format === 'context') {
+      var mdBody = htmlToMarkdownCached(chapter);
+      var titleLine = formatChapterDisplayTitle(chapter);
+      var ctxBlock = '# ' + titleLine + (chapter.is_nsfw ? ' [18+]' : '') + '\n\n' + mdBody;
+      var okCtx = await UI.copyToClipboard(ctxBlock);
+      UI.toast(okCtx ? ('Copied Chapter ' + disp + ' context export.') : 'Clipboard access denied.', okCtx ? 'success' : 'error');
+      return okCtx;
+    }
+    return false;
+  }
+
   function writerAudience(chapter, tiers) {
     if (!chapter) return { blocked: true, audience: 'Unavailable' };
     if (!chapter.is_nsfw && !chapter.required_tier_id) {
@@ -1470,99 +1509,255 @@
     if (!story) return;
 
     var allChapters = (st.chapters || []).slice().sort(function (a, b) { return positionOf(a) - positionOf(b); });
-    var chosenChapterId = (existingSchedule && existingSchedule.chapter_id)
-      || (initialChapter && initialChapter.id)
-      || (allChapters.find(function (c) { return c.is_published && c.required_tier_id; }) || allChapters[0] || {}).id
-      || '';
+    function canDropChapter(c) {
+      if (!c || !c.is_published) return false;
+      var curTier = c.required_tier_id ? st.getTier(c.required_tier_id) : null;
+      var curRank = curTier ? rankOf(curTier) : 0;
+      var minRank = c.is_nsfw ? 5 : 0;
+      return curRank > minRank;
+    }
 
-    var chSelect = h('select', { className: 'studio-select' }, allChapters.map(function (c) {
-      var label = '#' + positionOf(c) + ' · ' + formatChapterDisplayTitle(c) + (c.is_published ? ' (Live)' : ' (Draft)');
-      return h('option', { value: c.id, selected: c.id === chosenChapterId }, label);
-    }));
-    if (existingSchedule) chSelect.disabled = true;
+    // Prioritize highest-tier (Evil surplus) eligible chapters first when opening globally
+    var unlockableChapters = allChapters
+      .filter(canDropChapter)
+      .sort(function (a, b) {
+        var rA = a.required_tier_id ? rankOf(st.getTier(a.required_tier_id)) : 0;
+        var rB = b.required_tier_id ? rankOf(st.getTier(b.required_tier_id)) : 0;
+        if (rB !== rA) return rB - rA;
+        return positionOf(a) - positionOf(b);
+      });
+    var draftChapters = allChapters.filter(function (c) { return !c.is_published; });
 
-    var kindLabel = h('div', { className: 'status-pill', dataset: { status: 'active' } });
-    var targetTierSelect = h('select', { className: 'studio-select' });
-    var advanceSelect = h('select', { className: 'studio-select' },
-      h('option', { value: 'none', selected: !existingSchedule || existingSchedule.advance_mode === 'none' }, 'Target chapter only (no cascade)'),
-      h('option', { value: 'paid_only', selected: existingSchedule && existingSchedule.advance_mode === 'paid_only' }, 'Drop + advance paid subscribers (+1)'),
-      h('option', { value: 'all', selected: existingSchedule && existingSchedule.advance_mode === 'all' }, 'Drop + advance all audiences (+1)')
-    );
-    var releaseAtInput = h('input', {
-      type: 'datetime-local',
-      className: 'studio-input',
-      value: existingSchedule && existingSchedule.release_at
-        ? toDatetimeLocal(existingSchedule.release_at)
-        : defaultScheduleLocalValue()
-    });
-    var timerCheck = h('input', { type: 'checkbox', checked: !existingSchedule || existingSchedule.show_reader_timer !== false });
-    var discordCheck = h('input', { type: 'checkbox', checked: !existingSchedule || existingSchedule.announce_discord !== false });
-    var conflictNote = existingSchedule && existingSchedule.conflict_reason
-      ? h('div', { className: 'warn-banner' }, 'Conflict reason: ' + existingSchedule.conflict_reason)
-      : null;
-    var helperNote = h('p', { className: 'studio-muted', style: { margin: 0, fontSize: '11.5px' } });
+    var startMode = 'tier_drop';
+    var startChapterId = '';
+    if (existingSchedule && existingSchedule.chapter_id) {
+      var exCh = allChapters.find(function (c) { return c.id === existingSchedule.chapter_id; });
+      startMode = (existingSchedule.schedule_kind === 'publish_draft' || (exCh && !exCh.is_published)) ? 'publish_draft' : 'tier_drop';
+      startChapterId = existingSchedule.chapter_id;
+    } else if (initialChapter) {
+      startMode = initialChapter.is_published ? 'tier_drop' : 'publish_draft';
+      startChapterId = initialChapter.id;
+    } else if (unlockableChapters.length) {
+      startMode = 'tier_drop';
+      startChapterId = unlockableChapters[0].id;
+    } else if (draftChapters.length) {
+      startMode = 'publish_draft';
+      startChapterId = draftChapters[0].id;
+    }
 
-    function refreshTargetOptions() {
-      var ch = allChapters.find(function (c) { return c.id === chSelect.value; });
-      targetTierSelect.innerHTML = '';
-      if (!ch) return;
-      var kind = ch.is_published ? 'tier_drop' : 'publish_draft';
-      kindLabel.textContent = kind === 'tier_drop' ? 'Scheduled Tier Drop' : 'Scheduled Draft Publish';
-      timerCheck.disabled = kind !== 'tier_drop';
-      if (kind !== 'tier_drop') timerCheck.checked = false;
+    var schedMode = startMode;
+    var selectedChapterId = startChapterId;
+    var selectedTargetId = existingSchedule ? (existingSchedule.target_tier_id || '') : null;
+    var advanceMode = existingSchedule ? (existingSchedule.advance_mode || 'none') : (startMode === 'tier_drop' ? 'paid_only' : 'none');
+    var releaseLocalVal = existingSchedule && existingSchedule.release_at
+      ? toDatetimeLocal(existingSchedule.release_at)
+      : defaultScheduleLocalValue();
+    var showTimer = !existingSchedule || existingSchedule.show_reader_timer !== false;
+    var announceDiscord = !existingSchedule || existingSchedule.announce_discord !== false;
+    var activePreset = existingSchedule ? '' : 'tomorrow';
+
+    var tzName = '';
+    try { tzName = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local time'; } catch (_) { tzName = 'Local time'; }
+
+    var bodyWrap = h('div', { style: { display: 'grid', gap: '11px' } });
+    var saveBtn = h('button', { type: 'button', className: 'btn story sm' }, existingSchedule ? 'Update schedule' : 'Schedule release');
+
+    function setPresetDays(days, key) {
+      var d = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+      d.setHours(20, 0, 0, 0);
+      releaseLocalVal = toDatetimeLocal(d.toISOString());
+      activePreset = key;
+      renderBody();
+    }
+
+    function renderBody() {
+      bodyWrap.innerHTML = '';
+      var pool = schedMode === 'tier_drop' ? unlockableChapters : draftChapters;
+      if (existingSchedule && selectedChapterId && !pool.some(function (c) { return c.id === selectedChapterId; })) {
+        var forced = allChapters.find(function (c) { return c.id === selectedChapterId; });
+        if (forced) pool = [forced].concat(pool);
+      }
+      var ch = pool.find(function (c) { return c.id === selectedChapterId; }) || pool[0] || null;
+      selectedChapterId = ch ? ch.id : '';
+
+      var modeSeg = !existingSchedule
+        ? h('div', { className: 'studio-seg compact', role: 'group', 'aria-label': 'Release type' },
+            h('button', {
+              type: 'button',
+              className: schedMode === 'tier_drop' ? 'is-active' : '',
+              onClick: function () { schedMode = 'tier_drop'; selectedChapterId = ''; selectedTargetId = null; renderBody(); }
+            }, 'Unlock an existing chapter'),
+            h('button', {
+              type: 'button',
+              className: schedMode === 'publish_draft' ? 'is-active' : '',
+              onClick: function () { schedMode = 'publish_draft'; selectedChapterId = ''; selectedTargetId = null; advanceMode = 'none'; renderBody(); }
+            }, 'Publish a draft (' + draftChapters.length + ')')
+          )
+        : null;
+
+      if (existingSchedule && existingSchedule.conflict_reason) {
+        bodyWrap.appendChild(h('div', { className: 'warn-banner' }, 'Schedule needs review: ' + existingSchedule.conflict_reason));
+      }
+      if (modeSeg) bodyWrap.appendChild(modeSeg);
+
+      if (!ch) {
+        saveBtn.disabled = true;
+        bodyWrap.appendChild(h('div', { className: 'studio-empty', style: { padding: '20px' } },
+          schedMode === 'tier_drop'
+            ? 'No published chapters have a lower audience left to unlock.'
+            : 'No unpublished drafts are ready to schedule.'
+        ));
+        return;
+      }
 
       var curTier = ch.required_tier_id ? st.getTier(ch.required_tier_id) : null;
       var curRank = curTier ? rankOf(curTier) : 0;
+      var curVis = st.getTierVisual(curTier || 'public');
       var choices = st.getChapterSelectableTiers(Boolean(ch.is_nsfw));
-      if (kind === 'tier_drop') {
+      if (schedMode === 'tier_drop') {
         choices = choices.filter(function (t) { return rankOf(t) < curRank; });
       }
+      choices = choices.slice().reverse();
+
       if (!choices.length) {
-        targetTierSelect.appendChild(h('option', { value: '__none__' }, 'No lower audience available'));
-        helperNote.textContent = kind === 'tier_drop'
-          ? 'This chapter is already at its minimum audience (' + (ch.is_nsfw ? 'Mature Access Pass' : 'Public') + ').'
-          : 'No selectable audience found.';
+        saveBtn.disabled = true;
+        bodyWrap.appendChild(h('div', { className: 'studio-empty', style: { padding: '20px' } },
+          'This chapter is already at its lowest allowed audience (' + (ch.is_nsfw ? 'Mature Access Pass' : 'Public') + ').'
+        ));
         return;
       }
-      // Default to next tier down for tier_drop (e.g. Evil -> Nemesis), or Evil surplus for publish_draft
-      var defaultTargetId = existingSchedule ? (existingSchedule.target_tier_id || '') : (
-        kind === 'tier_drop'
-          ? (choices[choices.length - 1].id || '')
-          : (choices[choices.length - 1].id || '')
-      );
-      choices.slice().reverse().forEach(function (t) {
+
+      if (selectedTargetId === null || !choices.some(function (t) { return (t.id || '') === selectedTargetId; })) {
+        selectedTargetId = choices[0].id || '';
+      }
+      saveBtn.disabled = false;
+
+      var targetObj = choices.find(function (t) { return (t.id || '') === selectedTargetId; }) || choices[0];
+      var targetVis = st.getTierVisual(targetObj);
+
+      var chSelect = h('select', {
+        className: 'studio-select',
+        disabled: Boolean(existingSchedule),
+        onChange: function (ev) {
+          selectedChapterId = ev.target.value;
+          selectedTargetId = null;
+          renderBody();
+        }
+      }, pool.map(function (c) {
+        var cTier = c.required_tier_id ? st.getTier(c.required_tier_id) : null;
+        var disp = displayNumberOf(c) || String(positionOf(c));
+        var label = 'Ch. ' + disp + ' · ' + stripRedundantChapterPrefix(c) + ' (' + (cTier ? st.getTierVisual(cTier).short : 'Public') + ')';
+        return h('option', { value: c.id, selected: c.id === ch.id }, label);
+      }));
+
+      var targetSelect = h('select', {
+        className: 'studio-select',
+        style: { color: targetVis.color, fontWeight: '700' },
+        onChange: function (ev) {
+          selectedTargetId = ev.target.value;
+          renderBody();
+        }
+      }, choices.map(function (t) {
         var val = t.id || '';
-        targetTierSelect.appendChild(h('option', { value: val, selected: val === defaultTargetId }, t.displayLabel || t.name));
+        return h('option', { value: val, selected: val === selectedTargetId }, t.displayLabel || t.name);
+      }));
+
+      var flowCard = h('div', { className: 'sched-flow-box' },
+        h('div', { className: 'sched-flow-col' },
+          h('span', { className: 'studio-muted', style: { fontSize: '11px' } }, schedMode === 'publish_draft' ? 'Current state' : 'Current access'),
+          h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', fontWeight: '700', color: curVis.color } },
+            h('span', { className: 'dot-inline', style: { background: curVis.color } }),
+            schedMode === 'publish_draft' ? ('Draft (' + (curTier ? curTier.name : 'Public') + ')') : (curTier ? curTier.name : 'Public')
+          )
+        ),
+        h('span', { className: 'studio-muted', html: window.StudioIcons ? window.StudioIcons.svg('arrowRight', 15) : '→' }),
+        h('div', { className: 'sched-flow-col' },
+          h('span', { className: 'studio-muted', style: { fontSize: '11px' } }, 'Make available to'),
+          targetSelect
+        )
+      );
+
+      var dtInput = h('input', {
+        type: 'datetime-local',
+        className: 'studio-input',
+        value: releaseLocalVal,
+        onChange: function (ev) { releaseLocalVal = ev.target.value; activePreset = ''; }
       });
-      helperNote.textContent = kind === 'tier_drop'
-        ? 'Bound strictly to this chapter ID (never substitutes another chapter if rearranged). Shows personalized countdown timers to readers when checked.'
-        : 'Draft stays hidden from readers until the scheduled release time.';
+
+      var presets = h('div', { className: 'sched-preset-row' },
+        [
+          ['tomorrow', 'Tomorrow', 1],
+          ['plus2', '+2 days', 2],
+          ['plus3', '+3 days', 3],
+          ['nextweek', 'Next week', 7]
+        ].map(function (p) {
+          return h('button', {
+            type: 'button',
+            className: 'sched-preset-chip' + (activePreset === p[0] ? ' is-active' : ''),
+            onClick: function () { setPresetDays(p[2], p[0]); }
+          }, p[1]);
+        })
+      );
+
+      var cascadeBlock = null;
+      if (schedMode === 'tier_drop') {
+        var cascadeOpts = [
+          ['none', 'This chapter only', 'Only unlocks this specific chapter ID.'],
+          ['paid_only', 'All lower paid tiers', 'Keeps Tyrant and Licker advancing in step (+1).'],
+          ['all', 'Everyone, including free readers', 'Advances all audiences down to Public / Mature Pass (+1).']
+        ];
+        cascadeBlock = h('div', { style: { display: 'grid', gap: '6px' } },
+          h('span', { className: 'field-label', style: { margin: 0 } }, 'Also advance'),
+          h('div', { className: 'sched-radio-stack' }, cascadeOpts.map(function (opt) {
+            var active = advanceMode === opt[0];
+            return h('label', { className: 'sched-radio-row' + (active ? ' is-selected' : '') },
+              h('input', {
+                type: 'radio', name: 'sched-cascade', value: opt[0], checked: active,
+                onChange: function () { advanceMode = opt[0]; renderBody(); }
+              }),
+              h('span', null,
+                h('strong', { style: { display: 'block', fontSize: '12.5px', color: 'var(--text)' } }, opt[1]),
+                h('span', { className: 'studio-muted', style: { fontSize: '11px' } }, opt[2])
+              )
+            );
+          }))
+        );
+      }
+
+      var checksBlock = h('div', { style: { display: 'grid', gap: '7px' } },
+        schedMode === 'tier_drop'
+          ? h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', cursor: 'pointer' } },
+              h('input', {
+                type: 'checkbox', checked: showTimer,
+                onChange: function (ev) { showTimer = ev.target.checked; }
+              }),
+              'Show readers an unlock countdown'
+            )
+          : null,
+        h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', cursor: 'pointer' } },
+          h('input', {
+            type: 'checkbox', checked: announceDiscord,
+            onChange: function (ev) { announceDiscord = ev.target.checked; }
+          }),
+          'Announce on Discord when released'
+        )
+      );
+
+      bodyWrap.appendChild(h('label', { className: 'field-label' }, 'Chapter', chSelect));
+      bodyWrap.appendChild(flowCard);
+      bodyWrap.appendChild(h('div', { style: { display: 'grid', gap: '7px' } },
+        h('label', { className: 'field-label' }, 'Release date & time', dtInput),
+        presets,
+        h('span', { className: 'studio-muted', style: { fontSize: '11.5px' } }, tzName + ' · Bound strictly to this chapter ID')
+      ));
+      if (cascadeBlock) bodyWrap.appendChild(cascadeBlock);
+      bodyWrap.appendChild(checksBlock);
     }
 
-    chSelect.addEventListener('change', refreshTargetOptions);
-    refreshTargetOptions();
-
-    var body = h('div', { style: { display: 'grid', gap: '12px' } },
-      conflictNote,
-      h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' } },
-        h('span', { className: 'studio-muted', style: { fontSize: '12px' } }, 'Schedule type'),
-        kindLabel
-      ),
-      h('label', { className: 'field-label' }, 'Chapter', chSelect),
-      h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' } },
-        h('label', { className: 'field-label' }, 'Target audience', targetTierSelect),
-        h('label', { className: 'field-label' }, 'Release time (local)', releaseAtInput)
-      ),
-      h('label', { className: 'field-label' }, 'Cascade behavior', advanceSelect),
-      h('div', { style: { display: 'grid', gap: '6px' } },
-        h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: '7px', fontSize: '12.5px', cursor: 'pointer' } }, timerCheck, 'Show personalized countdown timer to readers'),
-        h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: '7px', fontSize: '12.5px', cursor: 'pointer' } }, discordCheck, 'Queue Discord announcement on release')
-      ),
-      helperNote
-    );
+    renderBody();
 
     var buttons = [
-      function (finish) { return h('button', { type: 'button', className: 'btn ghost sm', onClick: function () { finish(false); } }, 'Close'); }
+      function (finish) { return h('button', { type: 'button', className: 'btn ghost sm', onClick: function () { finish(false); } }, 'Cancel'); }
     ];
 
     if (existingSchedule && existingSchedule.id && ['pending', 'needs_review', 'failed'].includes(existingSchedule.status)) {
@@ -1573,59 +1768,53 @@
           onClick: async function () {
             try {
               await DB.cancelChapterReleaseSchedule(existingSchedule.id);
-              UI.toast('Schedule canceled.', 'info');
+              UI.toast('Schedule removed.', 'info');
               finish(true);
               if (typeof onSaved === 'function') await onSaved();
             } catch (err) {
-              UI.toast((err && err.message) || 'Could not cancel schedule.', 'error');
+              UI.toast((err && err.message) || 'Could not remove schedule.', 'error');
             }
           }
-        }, 'Cancel schedule');
+        }, 'Remove schedule');
       });
     }
 
     buttons.push(function (finish) {
-      return h('button', {
-        type: 'button',
-        className: 'btn story sm',
-        onClick: async function () {
-          if (st.saveOutcomeUncertain) return UI.toast('Save unconfirmed — reload Studio first.', 'error');
-          var ch = allChapters.find(function (c) { return c.id === chSelect.value; });
-          if (!ch) return UI.toast('Select a chapter.', 'warn');
-          if (targetTierSelect.value === '__none__') return UI.toast('No valid lower target tier for this chapter.', 'warn');
-          if (!releaseAtInput.value) return UI.toast('Choose a release date and time.', 'warn');
-          var iso = new Date(releaseAtInput.value).toISOString();
-          var kind = ch.is_published ? 'tier_drop' : 'publish_draft';
-          var btn = this;
-          btn.disabled = true;
-          btn.textContent = 'Saving…';
-          try {
-            await DB.upsertChapterReleaseSchedule({
-              story_id: story.id,
-              chapter_id: ch.id,
-              schedule_kind: kind,
-              target_tier_id: targetTierSelect.value || null,
-              release_at: iso,
-              advance_mode: advanceSelect.value,
-              show_reader_timer: kind === 'tier_drop' ? timerCheck.checked : false,
-              announce_discord: discordCheck.checked,
-              schedule_id: existingSchedule ? existingSchedule.id : null
-            });
-            UI.toast('Schedule saved.', 'success');
-            finish(true);
-            if (typeof onSaved === 'function') await onSaved();
-          } catch (err) {
-            btn.disabled = false;
-            btn.textContent = 'Save schedule';
-            UI.toast((err && err.message) || 'Could not save schedule.', 'error', 4800);
-          }
+      saveBtn.addEventListener('click', async function () {
+        if (st.saveOutcomeUncertain) return UI.toast('Save unconfirmed — reload Studio first.', 'error');
+        if (!selectedChapterId) return UI.toast('Select a chapter.', 'warn');
+        if (!releaseLocalVal) return UI.toast('Choose a release date and time.', 'warn');
+        var iso = new Date(releaseLocalVal).toISOString();
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Saving…';
+        try {
+          await DB.upsertChapterReleaseSchedule({
+            story_id: story.id,
+            chapter_id: selectedChapterId,
+            schedule_kind: schedMode,
+            target_tier_id: selectedTargetId || null,
+            release_at: iso,
+            advance_mode: schedMode === 'tier_drop' ? advanceMode : 'none',
+            show_reader_timer: schedMode === 'tier_drop' ? showTimer : false,
+            announce_discord: announceDiscord,
+            schedule_id: existingSchedule ? existingSchedule.id : null
+          });
+          UI.toast('Release scheduled.', 'success');
+          finish(true);
+          if (typeof onSaved === 'function') await onSaved();
+        } catch (err) {
+          saveBtn.disabled = false;
+          saveBtn.textContent = existingSchedule ? 'Update schedule' : 'Schedule release';
+          UI.toast((err && err.message) || 'Could not save schedule.', 'error', 4800);
         }
-      }, existingSchedule ? 'Update schedule' : 'Save schedule');
+      });
+      return saveBtn;
     });
 
     UI.openModal({
-      title: existingSchedule ? 'Edit scheduled release' : 'Schedule chapter release',
-      bodyNode: body,
+      title: existingSchedule ? 'Edit scheduled release' : 'Schedule a release',
+      wide: true,
+      bodyNode: bodyWrap,
       buttons: buttons
     });
   }
@@ -1686,6 +1875,8 @@
     positionOf: positionOf,
     displayNumberOf: displayNumberOf,
     formatChapterDisplayTitle: formatChapterDisplayTitle,
+    stripRedundantChapterPrefix: stripRedundantChapterPrefix,
+    copyChapterContentAs: copyChapterContentAs,
     readerBaseUrl: readerBaseUrl,
     buildReaderChapterUrl: buildReaderChapterUrl,
     writerAudience: writerAudience,

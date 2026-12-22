@@ -57,6 +57,20 @@
   --bad: #f07178;
   --bad-soft: rgba(240, 113, 120, 0.14);
 
+  /* Permanent Stable Tier Palette (assigned strictly by tier slug, never array index) */
+  --tier-public: #22c55e;
+  --tier-public-rgb: 34, 197, 94;
+  --tier-pass: #fb6eb8;
+  --tier-pass-rgb: 251, 110, 184;
+  --tier-licker: #facc15;
+  --tier-licker-rgb: 250, 204, 21;
+  --tier-tyrant: #ef4444;
+  --tier-tyrant-rgb: 239, 68, 68;
+  --tier-nemesis: #3b82f6;
+  --tier-nemesis-rgb: 59, 130, 246;
+  --tier-evil: #a855f7;
+  --tier-evil-rgb: 168, 85, 247;
+
   /* Diegetic Story-World System Box Tokens */
   --sys-blue: #3b82f6;
   --sys-blue-bg: rgba(30, 58, 138, 0.24);
@@ -591,34 +605,35 @@
 .tier-dot { width: 7px; height: 7px; border-radius: 999px; background: currentColor; flex: none; }
 
 .tier-badge-btn[data-tier="resident-evil"] {
-  color: #f28b94;
-  background: rgba(242, 139, 148, 0.10);
-  border-color: rgba(242, 139, 148, 0.30);
+  color: var(--tier-evil);
+  background: rgba(var(--tier-evil-rgb), 0.13);
+  border-color: rgba(var(--tier-evil-rgb), 0.34);
 }
 .tier-badge-btn[data-tier="resident-nemesis"] {
-  color: #d98a5f;
-  background: rgba(217, 138, 95, 0.12);
-  border-color: rgba(217, 138, 95, 0.32);
+  color: var(--tier-nemesis);
+  background: rgba(var(--tier-nemesis-rgb), 0.13);
+  border-color: rgba(var(--tier-nemesis-rgb), 0.34);
 }
 .tier-badge-btn[data-tier="resident-tyrant"] {
-  color: #e9c66c;
-  background: rgba(233, 198, 108, 0.13);
-  border-color: rgba(233, 198, 108, 0.34);
+  color: var(--tier-tyrant);
+  background: rgba(var(--tier-tyrant-rgb), 0.13);
+  border-color: rgba(var(--tier-tyrant-rgb), 0.34);
 }
 .tier-badge-btn[data-tier="resident-licker"] {
-  color: #75e7c7;
-  background: rgba(117, 231, 199, 0.11);
-  border-color: rgba(117, 231, 199, 0.28);
+  color: var(--tier-licker);
+  background: rgba(var(--tier-licker-rgb), 0.13);
+  border-color: rgba(var(--tier-licker-rgb), 0.34);
 }
 .tier-badge-btn[data-tier="webnovel-pass"] {
-  color: #d4a373;
-  background: rgba(212, 163, 115, 0.12);
-  border-color: rgba(212, 163, 115, 0.30);
+  color: var(--tier-pass);
+  background: rgba(var(--tier-pass-rgb), 0.13);
+  border-color: rgba(var(--tier-pass-rgb), 0.34);
 }
-.tier-badge-btn[data-tier="free"] {
-  color: #9cb898;
-  background: rgba(156, 184, 152, 0.10);
-  border-color: rgba(156, 184, 152, 0.26);
+.tier-badge-btn[data-tier="free"],
+.tier-badge-btn[data-tier="public"] {
+  color: var(--tier-public);
+  background: rgba(var(--tier-public-rgb), 0.13);
+  border-color: rgba(var(--tier-public-rgb), 0.34);
 }
 
 .provider-pill {
@@ -1498,15 +1513,18 @@
   z-index: 70;
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   align-items: center;
-  gap: 8px;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  gap: 6px;
   padding: 8px 12px;
-  border-radius: 16px;
-  background: rgba(24, 24, 29, 0.90);
-  backdrop-filter: blur(22px) saturate(140%);
-  -webkit-backdrop-filter: blur(22px) saturate(140%);
-  border: 1px solid rgba(246, 241, 232, 0.16);
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65), var(--inset-hi);
+  border-radius: 14px;
+  background: rgba(24, 24, 29, 0.94);
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  border: 1px solid var(--brand-border);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.72), var(--inset-hi);
   font-size: 12.5px;
   transition: transform 320ms var(--ease-spring), opacity 220ms ease;
 }

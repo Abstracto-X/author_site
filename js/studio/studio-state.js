@@ -18,6 +18,7 @@
     lastStoryId: 'ea-admin-last-story-id',
     currentView: 'ea-writer-current-view',
     chapterSort: 'ea-writer-chapter-sort',
+    chapterDensity: 'ea-writer-chapter-density',
     railCollapsed: 'ea-writer-primary-sidebar-collapsed',
     editorSettingsCollapsed: 'ea-writer-editor-settings-collapsed',
     systemMessageRendering: 'ea-writer-system-message-rendering',
@@ -98,7 +99,8 @@
 
     // Preferences hydrated from SiteStorage.author on initFromStorage()
     systemMessageRenderingEnabled: true,
-    dashboardSort: 'chapter-asc',
+    dashboardSort: 'chapter-desc',
+    chapterDensity: 'comfortable',
     primarySidebarCollapsed: false,
     editorSettingsCollapsed: false,
     focusMode: false,
@@ -184,7 +186,8 @@
     var compact = false;
     try { compact = window.matchMedia && window.matchMedia('(max-width: 900px)').matches; } catch (_) {}
     state.activeStoryId = storageGet(KEYS.lastStoryId, '') || '';
-    state.dashboardSort = storageGet(KEYS.chapterSort, 'chapter-asc') || 'chapter-asc';
+    state.dashboardSort = storageGet(KEYS.chapterSort, 'chapter-desc') || 'chapter-desc';
+    state.chapterDensity = storageGet(KEYS.chapterDensity, 'comfortable') === 'compact' ? 'compact' : 'comfortable';
     state.primarySidebarCollapsed = compact || storageGet(KEYS.railCollapsed, 'false') === 'true';
     state.editorSettingsCollapsed = compact || storageGet(KEYS.editorSettingsCollapsed, 'false') === 'true';
     state.systemMessageRenderingEnabled = storageGet(KEYS.systemMessageRendering, 'true') !== 'false';
@@ -245,6 +248,32 @@
     );
   }
 
+  // Permanent slug-based tier color identity (never assigned by array index)
+  var TIER_VISUAL_MAP = {
+    'public':           { key: 'public',  short: 'Public',  color: '#22c55e', rgb: '34, 197, 94' },
+    'free':             { key: 'public',  short: 'Public',  color: '#22c55e', rgb: '34, 197, 94' },
+    'webnovel-pass':    { key: 'pass',    short: 'Pass',    color: '#fb6eb8', rgb: '251, 110, 184' },
+    'resident-licker':  { key: 'licker',  short: 'Licker',  color: '#facc15', rgb: '250, 204, 21' },
+    'resident-tyrant':  { key: 'tyrant',  short: 'Tyrant',  color: '#ef4444', rgb: '239, 68, 68' },
+    'resident-nemesis': { key: 'nemesis', short: 'Nemesis', color: '#3b82f6', rgb: '59, 130, 246' },
+    'resident-evil':    { key: 'evil',    short: 'Evil',    color: '#a855f7', rgb: '168, 85, 247' }
+  };
+
+  function getTierVisual(tierOrSlug) {
+    if (!tierOrSlug) return TIER_VISUAL_MAP.public;
+    var slug = typeof tierOrSlug === 'string'
+      ? tierOrSlug.trim().toLowerCase()
+      : String(tierOrSlug.slug || '').trim().toLowerCase();
+    if (TIER_VISUAL_MAP[slug]) return TIER_VISUAL_MAP[slug];
+    var rank = typeof tierOrSlug === 'object' ? Number(tierOrSlug.tier_rank || tierOrSlug.rank || 0) : 0;
+    if (rank === 5) return TIER_VISUAL_MAP['webnovel-pass'];
+    if (rank >= 40) return TIER_VISUAL_MAP['resident-evil'];
+    if (rank >= 30) return TIER_VISUAL_MAP['resident-nemesis'];
+    if (rank >= 20) return TIER_VISUAL_MAP['resident-tyrant'];
+    if (rank >= 10) return TIER_VISUAL_MAP['resident-licker'];
+    return TIER_VISUAL_MAP.public;
+  }
+
   function set(patch) {
     if (!patch || typeof patch !== 'object') return;
     Object.keys(patch).forEach(function (k) {
@@ -295,6 +324,7 @@
     getSelectableTiers: getSelectableTiers,
     getPaidTiers: getPaidTiers,
     getChapterSelectableTiers: getChapterSelectableTiers,
+    getTierVisual: getTierVisual,
     set: set,
     on: on,
     off: off,
