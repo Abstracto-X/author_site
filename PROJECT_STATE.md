@@ -1,8 +1,28 @@
 # Project State
 
-## 2026-12-22 14:53 Asia/Kolkata — Illuminated Editorial Workspace Ported to Live Staging Studio (READY FOR OWNER ACCEPTANCE & PROD PROMOTION)
+## 2026-12-22 21:32 Asia/Kolkata — Chapter Release & Arrangement System + Illuminated Studio LIVE on Production (Gates 1–3 COMPLETE; Gate 4 Discord & Cron Optional Follow-Up)
 
-Status: NEEDS REVIEW (Owner-approved Illuminated Editorial Workspace redesign ported into live `studio.html` on branch `feat/chapter-release-system`, wired to real staging Supabase RPCs, and independently verified PASS across 88/88 Node unit/contract tests + 9 live signed-in Staging Studio Playwright states at 1440×900 and 390×844; production `cqgrulawpwkrdvxagzez` and `main` remain completely untouched)
+Status: IN PROGRESS (Gates 1–3 COMPLETE on production `cqgrulawpwkrdvxagzez` and `main`; only Gate 4 external Discord webhook & Cloudflare Cron Worker arming remains when owner supplies production secrets)
+
+Area:
+- database | studio | reader | automation | docs
+
+Files touched:
+- Production SQL migrations applied & hardened (`7ebb354`): `supabase/migrations/20261221230000_chapter_access_canonical_ordering.sql`, `supabase/migrations/20261221231000_chapter_release_engine_and_arrangement.sql`, `scripts/database/rollback-chapter-release-phase1.sql`
+- Frontend & tests merged to `main` (preserving `d64ce1c` email sign-up pause): `studio.html`, `js/studio/*`, `styles/studio*.css`, `index.html`, `js/subscription/*`, `styles/reader-foundation.css`, `admin.html`, `supabase/functions/chapter-release-dispatcher/*`, `workers/chapter-release-cron/*`, `tests/*`
+- Docs updated: `CHANGELOG.md`, `docs/CODEBASE_OVERVIEW.md`, `docs/DATABASE_CONTEXT.md`, `PROJECT_STATE.md`
+
+Summary:
+- **Gate 1 & Gate 2 PASS:** Owner backup confirmed (`22 Dec 2026 02:20:13 +0000`), both hardened atomic migrations executed cleanly on `cqgrulawpwkrdvxagzez`, and `snapshot-chapter-access.mjs --target prod-readonly --phase after` exited **`0`** (`0` unintended access diffs across all 95 chapters × 8 personas [`59/59/82/88/91/94/95/95`], `0` notification/email mutations across `34,621` notifications & `34,570` queued emails; `stories.mature_code_max_chapter = 0`; `member` deactivated; Ch 74 fixed Mature Pass & Ch 93 Mature Pass verified; `patreon_reconciler_control` untouched with `fence_enabled=true`, `is_paused=false`; `95` backup rows in `chapter_access_migration_backup`).
+- **Gate 3 COMPLETE:** Committed pre-Gate-2 SQL hardening fixes (`7ebb354`), re-verified `44/44` core unit/isolation/contract tests, updated `CHANGELOG.md` and `docs/`, fast-forward merged `feat/chapter-release-system` into `main` (preserving `d64ce1c`), and pushed `origin main` for static deployment.
+
+Remaining work (Gate 4 — when ready to arm live Discord & automated scheduling):
+- Owner smoke test on live Production Studio (`studio.html` — confirm `Pause automatic announcements` is ON initially, verify live progression ribbon `Licker 6/6`, `Tyrant 3/3`, `Nemesis 3/3`, `Evil 1 surplus`, `Issues` duplicate `#31`) and Production Reader (`index.html` Test Account tier switcher).
+- Gate 4 (requires owner credentials): configure `DISCORD_RELEASE_WEBHOOK_URL`, `CHAPTER_RELEASE_DISPATCHER_SECRET`, `RELEASE_ENV=production`, `PUBLIC_SITE_URL` on `cqgrulawpwkrdvxagzez`, deploy `chapter-release-dispatcher`, run **Test webhook**, unpause automatic announcements, and arm/deploy `workers/chapter-release-cron/` (`crons = ["*/1 * * * *"]`). See [2026-12-21-chapter-release-production-promotion-runbook.md](docs/audits/2026-12-21-chapter-release-production-promotion-runbook.md).
+
+## 2026-12-22 14:53 Asia/Kolkata — Illuminated Editorial Workspace Ported to Live Staging Studio
+
+Status: DONE (Merged to `main` in Gate 3 above)
 
 Area:
 - studio | docs
