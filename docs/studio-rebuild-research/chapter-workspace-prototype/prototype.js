@@ -986,8 +986,6 @@
       const stops = stopsForChapter(ch);
       const stopIdx = Math.max(0, stops.indexOf(slug));
       const frac = stopIdx / (stops.length - 1);
-      const thumbLeft = `calc(11px + ${frac} * (100% - 22px))`;
-      const fillWidth = `calc(22px + ${frac} * (100% - 22px))`;
       const isDupe = dupes.has(String(ch.displayNum || "").trim());
       const isGap = gaps.has(ch.id);
       const showPos = state.arranging || state.filter === "issues" || isDupe;
@@ -1073,6 +1071,7 @@
             <div class="tier-track-wrap"
                  role="slider"
                  tabindex="0"
+                 style="--slider-frac:${frac};"
                  aria-label="Minimum access for Chapter ${esc(ch.displayNum)}"
                  aria-valuemin="0"
                  aria-valuemax="${stops.length - 1}"
@@ -1080,9 +1079,9 @@
                  aria-valuetext="${esc(t.label)}"
                  data-slider-track="${esc(ch.id)}">
               <div class="tier-track-rail">
-                <div class="tier-track-fill" style="width:${fillWidth};"></div>
+                <div class="tier-track-fill"></div>
                 <div class="tier-stops">${stopDots}</div>
-                <div class="tier-thumb" style="left:${thumbLeft};"></div>
+                <div class="tier-thumb"></div>
               </div>
             </div>
           </div>
@@ -1195,7 +1194,6 @@
       const stops = stopsForChapter(ch);
       const frac = stopIdx / (stops.length - 1);
       const thumbLeft = `calc(11px + ${frac} * (100% - 22px))`;
-      const fillWidth = `calc(22px + ${frac} * (100% - 22px))`;
       const t = tierBySlug(targetSlug);
       const row = track.closest(".ch-row");
       const cell = track.closest(".tier-slider-cell");
@@ -1208,10 +1206,8 @@
       const labelSpan = cell.querySelector(".tier-name-btn span");
       if (labelSpan) labelSpan.textContent = t.label;
 
-      const fill = track.querySelector(".tier-track-fill");
-      const thumb = track.querySelector(".tier-thumb");
-      if (fill) fill.style.width = fillWidth;
-      if (thumb) thumb.style.left = thumbLeft;
+      // Single custom property drives both resting & expanded CSS transitions smoothly
+      track.style.setProperty("--slider-frac", String(frac));
 
       track.querySelectorAll(".tier-stop-dot").forEach((dot, idx) => {
         dot.classList.toggle("is-passed", idx <= stopIdx);

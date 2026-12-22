@@ -904,57 +904,44 @@ button:disabled {
   padding: 11px 14px;
   border-bottom: 1px solid var(--line);
   position: relative;
-  /* Full-row ambient tier tint: richer near chapter # & title, smoothly fading right */
-  background: linear-gradient(
-    90deg,
-    rgba(var(--tier-rgb), 0.145) 0%,
-    rgba(var(--tier-rgb), 0.068) 46%,
-    rgba(var(--tier-rgb), 0.018) 82%,
-    transparent 100%
-  );
-  transition: background 240ms var(--ease), box-shadow 180ms var(--ease);
+  isolation: isolate;
+  background: transparent;
+  transition: box-shadow 200ms var(--ease), background-color 200ms var(--ease);
+}
+
+/* Full-row ambient tier glow using masked background-color so hue morphs smoothly when dragging */
+.ch-row::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-color: var(--tier-color);
+  opacity: 0.145;
+  -webkit-mask-image: linear-gradient(90deg, #000 0%, rgba(0, 0, 0, 0.46) 46%, rgba(0, 0, 0, 0.12) 82%, transparent 100%);
+  mask-image: linear-gradient(90deg, #000 0%, rgba(0, 0, 0, 0.46) 46%, rgba(0, 0, 0, 0.12) 82%, transparent 100%);
+  transition: background-color 260ms var(--ease), opacity 200ms var(--ease);
 }
 
 .ch-row:last-child { border-bottom: 0; }
 
-.ch-row:hover {
-  background: linear-gradient(
-    90deg,
-    rgba(var(--tier-rgb), 0.21) 0%,
-    rgba(var(--tier-rgb), 0.105) 48%,
-    rgba(var(--tier-rgb), 0.032) 86%,
-    rgba(255, 255, 255, 0.015) 100%
-  );
+.ch-row:hover::before {
+  opacity: 0.21;
 }
 
 /* Dormant Draft State (desaturated, switched-off luminosity — text stays 100% crisp) */
-.ch-row.is-draft {
-  background: linear-gradient(
-    90deg,
-    rgba(var(--tier-rgb), 0.055) 0%,
-    rgba(var(--tier-rgb), 0.022) 44%,
-    transparent 85%
-  );
+.ch-row.is-draft::before {
+  opacity: 0.055;
 }
 
-.ch-row.is-draft:hover {
-  background: linear-gradient(
-    90deg,
-    rgba(var(--tier-rgb), 0.095) 0%,
-    rgba(var(--tier-rgb), 0.04) 48%,
-    rgba(255, 255, 255, 0.015) 100%
-  );
+.ch-row.is-draft:hover::before {
+  opacity: 0.095;
 }
 
 /* Selected Row (Gold independent of tier color) */
 .ch-row.is-selected {
   box-shadow: inset 0 0 0 1px var(--gold-border);
-  background: linear-gradient(
-    90deg,
-    rgba(233, 198, 108, 0.14) 0%,
-    rgba(var(--tier-rgb), 0.09) 48%,
-    rgba(233, 198, 108, 0.04) 100%
-  );
+  background: rgba(233, 198, 108, 0.08);
 }
 
 /* Live Flash Animation when Advance +N commits */
@@ -1187,7 +1174,7 @@ button:disabled {
 }
 
 /* ==========================================================================
-   DISCRETE SNAPPING PILL TIER SLIDER (Chunky Pill Track + Tactile Thumb)
+   MORPHING DISCRETE TIER SLIDER (Quiet Hairline at Rest -> Chunky Pill on Hover/Drag)
    ========================================================================== */
 .tier-slider-cell {
   display: grid;
@@ -1215,7 +1202,7 @@ button:disabled {
   color: var(--tier-color);
   cursor: pointer;
   letter-spacing: -0.005em;
-  transition: color 180ms var(--ease);
+  transition: color 200ms var(--ease);
 }
 
 .ch-row.is-draft .tier-name-btn {
@@ -1231,7 +1218,9 @@ button:disabled {
   opacity: 0.85;
 }
 
+/* Constant 24px height prevents any vertical row shift during hairline -> pill morph */
 .tier-track-wrap {
+  --slider-frac: 0;
   position: relative;
   height: 24px;
   display: flex;
@@ -1241,15 +1230,19 @@ button:disabled {
   user-select: none;
 }
 
+/* Resting state: quiet hairline track */
 .tier-track-rail {
   position: relative;
   width: 100%;
-  height: 18px;
+  height: 4px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.085);
-  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: rgba(255, 255, 255, 0.13);
+  border: 1px solid transparent;
   overflow: visible;
-  transition: background 150ms var(--ease), border-color 150ms var(--ease);
+  transition:
+    height 220ms var(--ease),
+    background 220ms var(--ease),
+    border-color 220ms var(--ease);
 }
 
 .tier-track-fill {
@@ -1259,12 +1252,16 @@ button:disabled {
   bottom: -1px;
   border-radius: 999px;
   background: var(--tier-color);
-  min-width: 18px;
-  transition: width 220ms var(--ease), background 220ms var(--ease), opacity 200ms var(--ease);
+  width: calc(11px + var(--slider-frac) * (100% - 22px));
+  min-width: 11px;
+  transition:
+    width 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    background 220ms var(--ease),
+    opacity 200ms var(--ease);
 }
 
 .ch-row.is-draft .tier-track-fill {
-  opacity: 0.36;
+  opacity: 0.38;
 }
 
 .tier-stops {
@@ -1285,55 +1282,101 @@ button:disabled {
   height: 5px;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.28);
-  transition: background 180ms var(--ease), transform 150ms var(--ease), opacity 150ms var(--ease);
+  opacity: 0;
+  transform: scale(0.45);
+  transition:
+    opacity 180ms var(--ease),
+    transform 220ms var(--ease),
+    background 180ms var(--ease);
 }
 
 .tier-stop-dot.is-passed {
-  background: rgba(255, 255, 255, 0.56);
+  background: rgba(255, 255, 255, 0.58);
 }
 
 /* Dark-ink dots on bright yellow Licker fill for crisp legibility */
 .ch-row[data-tier="licker"]:not(.is-draft) .tier-stop-dot.is-passed {
-  background: rgba(23, 19, 10, 0.34);
+  background: rgba(23, 19, 10, 0.36);
 }
 
+/* Resting thumb: sleek 10px tier-colored marker */
 .tier-thumb {
   position: absolute;
   top: 50%;
-  width: 22px;
-  height: 22px;
+  left: calc(11px + var(--slider-frac) * (100% - 22px));
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
   transform: translate(-50%, -50%);
-  background: #f8f6f2;
-  border: 2px solid rgba(9, 9, 11, 0.35);
-  box-shadow: 0 2px 7px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.25);
+  background: var(--tier-color);
+  border: 2px solid var(--bg);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
   pointer-events: none;
   z-index: 3;
-  transition: left 220ms var(--ease), background 220ms var(--ease), transform 150ms var(--ease), box-shadow 150ms var(--ease);
+  transition:
+    left 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 220ms var(--ease),
+    height 220ms var(--ease),
+    background 220ms var(--ease),
+    border-color 220ms var(--ease),
+    box-shadow 220ms var(--ease),
+    transform 180ms var(--ease);
 }
 
 .ch-row.is-draft .tier-thumb {
   background: var(--elev-1);
-  border: 2.5px solid rgba(var(--tier-rgb), 0.85);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+  border: 2px solid rgba(var(--tier-rgb), 0.8);
 }
 
-/* Hover / Focus / Dragging Feedback */
+/* Expanded State (Slider Hover / Keyboard Focus / Active Drag / Pending Confirm):
+   Smoothly morphs into the chunky pill track with tactile bright thumb & interior stop dots */
 .tier-track-wrap:hover .tier-track-rail,
-.tier-slider-cell.is-dragging .tier-track-rail {
-  background: rgba(255, 255, 255, 0.13);
-  border-color: rgba(255, 255, 255, 0.2);
+.tier-track-wrap:focus-visible .tier-track-rail,
+.tier-slider-cell.is-dragging .tier-track-rail,
+.tier-slider-cell.is-pending-confirm .tier-track-rail {
+  height: 18px;
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.tier-track-wrap:hover .tier-track-fill,
+.tier-track-wrap:focus-visible .tier-track-fill,
+.tier-slider-cell.is-dragging .tier-track-fill,
+.tier-slider-cell.is-pending-confirm .tier-track-fill {
+  width: calc(22px + var(--slider-frac) * (100% - 22px));
+}
+
+.tier-track-wrap:hover .tier-stop-dot,
+.tier-track-wrap:focus-visible .tier-stop-dot,
+.tier-slider-cell.is-dragging .tier-stop-dot,
+.tier-slider-cell.is-pending-confirm .tier-stop-dot {
+  opacity: 1;
+  transform: scale(1);
 }
 
 .tier-track-wrap:hover .tier-thumb,
-.tier-slider-cell.is-dragging .tier-thumb {
-  transform: translate(-50%, -50%) scale(1.09);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.65), 0 0 0 2px rgba(var(--tier-rgb), 0.45);
+.tier-track-wrap:focus-visible .tier-thumb,
+.tier-slider-cell.is-dragging .tier-thumb,
+.tier-slider-cell.is-pending-confirm .tier-thumb {
+  width: 22px;
+  height: 22px;
+  background: #f8f6f2;
+  border: 2px solid rgba(9, 9, 11, 0.35);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.25);
 }
 
-.tier-slider-cell.is-dragging .tier-track-fill,
+.ch-row.is-draft .tier-track-wrap:hover .tier-thumb,
+.ch-row.is-draft .tier-track-wrap:focus-visible .tier-thumb,
+.ch-row.is-draft .tier-slider-cell.is-dragging .tier-thumb,
+.ch-row.is-draft .tier-slider-cell.is-pending-confirm .tier-thumb {
+  background: var(--elev-1);
+  border: 2.5px solid rgba(var(--tier-rgb), 0.9);
+  box-shadow: 0 2px 7px rgba(0, 0, 0, 0.55);
+}
+
 .tier-slider-cell.is-dragging .tier-thumb {
-  transition: background 140ms var(--ease);
+  transform: translate(-50%, -50%) scale(1.06);
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.68), 0 0 0 2px rgba(var(--tier-rgb), 0.45);
 }
 
 /* Drag Tooltip */
