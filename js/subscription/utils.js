@@ -413,6 +413,158 @@ function renderUnlockCountdownPill(ch, opts){
   const text = compact && cd.personal ? `Unlocks in ${cd.durationText}` : cd.label;
   return `<span class="unlock-countdown-pill ${modeClass}${extraClass}" data-unlock-countdown="1" data-unlock-at="${esc(cd.targetIso)}" data-unlock-tier-name="${esc(cd.targetTierName)}" data-unlock-tier-rank="${esc(String(cd.targetTierRank))}" data-unlock-nsfw="${ch.is_nsfw ? "1" : "0"}" data-unlock-chapter-id="${esc(ch.id || "")}" data-unlock-personal="${cd.personal ? "1" : "0"}" data-unlock-compact="${compact ? "1" : "0"}" title="${esc(cd.localDateTime)}">${I.clock}<span data-unlock-label>${esc(text)}</span></span>`;
 }
+function relativeReleaseTime(iso){
+  if (!iso) return "";
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return "";
+  const diffMs = Date.now() - ts;
+  if (diffMs < 0) return fmtDate(iso);
+  const days = Math.floor(diffMs / 86400000);
+  if (days <= 0) return "Today";
+  if (days === 1) return "Yesterday";
+  if (days < 7) return `${days} days ago`;
+  const weeks = Math.floor(days / 7);
+  if (weeks === 1) return "1 week ago";
+  if (days < 30) return `${weeks} weeks ago`;
+  const months = Math.floor(days / 30);
+  if (months === 1) return "1 month ago";
+  if (months < 12) return `${months} months ago`;
+  const years = Math.floor(days / 365);
+  if (years === 1) return "1 year ago";
+  if (years > 1 && years < 5) return `${years} years ago`;
+  return fmtDate(iso);
+}
+function formatTocChapterParts(ch){
+  const rawTitle = String(ch?.title || "").trim();
+  const prefixRe = /^chapter\s+(\d+(?:\.\d+)?(?:\s*\+\s*\d+)?)\s*[:.\-–—]?\s*/i;
+  const numbered = rawTitle.match(prefixRe);
+  const hasExplicitDisp = ch && ch.display_number != null && String(ch.display_number).trim() !== "";
+  const explicitNullDisp = !!(ch && Object.prototype.hasOwnProperty.call(ch, "display_number") && ch.display_number === null);
+  let num = "";
+  if (hasExplicitDisp) {
+    num = String(ch.display_number).trim();
+  } else if (numbered) {
+    num = numbered[1].replace(/\s/g, "");
+  } else if (explicitNullDisp) {
+    num = "";
+  } else if (ch && ch.n != null && ch.n !== "") {
+    num = String(ch.n);
+  }
+  let rest = rawTitle;
+  let guard = 0;
+  while (prefixRe.test(rest) && guard < 4) {
+    rest = rest.replace(prefixRe, "").trim();
+    guard++;
+  }
+  const cleanSubtitle = rest || rawTitle;
+  const badgeNum = num || (explicitNullDisp ? "★" : "—");
+  let fullHeading = rawTitle;
+  if (num) {
+    if (rest && rest !== rawTitle) fullHeading = `Chapter ${num}: ${rest}`;
+    else if (numbered && !rest) fullHeading = `Chapter ${num}`;
+    else if (!numbered && rawTitle) fullHeading = `Chapter ${num}: ${rawTitle}`;
+  } else if (rest) {
+    fullHeading = rest;
+  }
+  return {
+    num: badgeNum,
+    rawNum: num,
+    cleanSubtitle,
+    fullHeading
+  };
+}
+function formatStorySynopsis(raw, opts = {}){
+  const cleaned = String(raw == null ? "" : raw)
+    .replace(/\r\n?/g, "\n")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/p>\s*<p[^>]*>/gi, "\n\n")
+    .replace(/<\/?[a-z!][^>]*>/gi, "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/\s*_{3,}\s*$/g, "")
+    .trim();
+  if (!cleaned) return "";
+  const paras = cleaned
+    .split(/\n{2,}/)
+    .map(p => p.trim())
+    .filter(Boolean);
+  if (!paras.length) return "";
+
+  const renderParas = list => list.map(para => {
+    const lines = para.split("\n").map(l => l.trim()).filter(Boolean);
+    const parts = lines.map(line => {
+      const escaped = esc(line);
+      if (/^\[.+\]$/.test(line)) {
+        return { isSystem: true, html: `<span class="synopsis-system-line">${escaped}</span>` };
+      }
+      return { isSystem: false, html: escaped };
+    });
+    let inner = "";
+    for (let i = 0; i < parts.length; i++) {
+      if (i > 0 && !parts[i - 1].isSystem && !parts[i].isSystem) inner += "<br>";
+      inner += parts[i].html;
+    }
+    return `<p class="synopsis-para">${inner}</p>`;
+  }).join("");
+
+  const fullHtml = renderParas(paras);
+  const collapsible = !!opts.collapsible;
+  if (!collapsible) {
+    return `<div class="story-tagline story-synopsis-prose" data-synopsis-box>${fullHtml}</div>`;
+  }
+
+  const maxParas = Math.max(1, Number(opts.maxParas) || 2);
+  const previewChars = Math.max(60, Number(opts.previewChars) || 380);
+  const totalChars = paras.reduce((sum, p) => sum + p.length, 0);
+  let hasMore = paras.length > maxParas || totalChars > previewChars;
+  let previewHtml = fullHtml;
+
+  if (hasMore) {
+    const previewParas = [];
+    let usedChars = 0;
+    let truncated = false;
+    for (let i = 0; i < paras.length && i < maxParas; i++) {
+      const p = paras[i];
+      if (usedChars + p.length <= previewChars) {
+        previewParas.push(p);
+        usedChars += p.length;
+      } else {
+        const remaining = previewChars - usedChars;
+        if (previewParas.length === 0 || remaining >= 60) {
+          const budget = Math.max(80, remaining);
+          const slice = p.slice(0, budget + 1);
+          const minCut = Math.floor(budget * 0.5);
+          let cutIdx = -1;
+          const sentenceRe = /[.!?…](?:\s|$)|\n/g;
+          let m;
+          while ((m = sentenceRe.exec(slice)) !== null) {
+            const end = m[0] === "\n" ? m.index : m.index + 1;
+            if (end >= minCut && end <= budget) cutIdx = end;
+          }
+          let excerpt;
+          if (cutIdx > 0) {
+            excerpt = p.slice(0, cutIdx).trim();
+            if (!/[.!?…]$/.test(excerpt)) excerpt += "…";
+          } else {
+            const spaceIdx = slice.lastIndexOf(" ", budget);
+            excerpt = (spaceIdx >= minCut ? p.slice(0, spaceIdx) : p.slice(0, budget)).trim().replace(/[,;:\-–—]+$/, "") + "…";
+          }
+          previewParas.push(excerpt);
+          truncated = true;
+        } else {
+          truncated = true;
+        }
+        break;
+      }
+    }
+    hasMore = truncated || previewParas.length < paras.length;
+    if (hasMore && previewParas.length) previewHtml = renderParas(previewParas);
+  }
+
+  if (!hasMore) {
+    return `<div class="story-tagline story-synopsis-prose" data-synopsis-box>${fullHtml}</div>`;
+  }
+  return `<div class="story-tagline story-synopsis-prose is-collapsible" data-synopsis-box><div class="synopsis-preview">${previewHtml}</div><div class="synopsis-full" hidden>${fullHtml}</div><button type="button" class="synopsis-toggle" data-act="toggle-synopsis" aria-expanded="false">Read full synopsis</button></div>`;
+}
 function setStoryAccent(s){ document.documentElement.style.setProperty("--s", s.accent); document.documentElement.style.setProperty("--s2", s.accent2); document.documentElement.style.setProperty("--s-soft", hexA(s.accent,0.14)); }
 function getActiveStory() {
   if (typeof route === "undefined" || !route) return D.STORIES && D.STORIES[0];

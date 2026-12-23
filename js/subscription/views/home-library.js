@@ -1,87 +1,7 @@
 /* Extracted from js/subscription/aether-app.js. Classic browser script; keep script order in index.html. */
 "use strict";
 
-/* ============ HOME ============ */
-VIEWS.home = function(){
-  const P = persona();
-  const reads = activeReads();
-  const tonights = reads.find(r=>r.prog.pct>0 && r.prog.pct<100) || reads[0];
-  const hour = new Date().getHours();
-  const greet = hour<12?"Good morning":hour<18?"Good afternoon":"Good evening";
-  const name = P.signedIn? "reader" : "traveller";
-
-  // access banner
-  let banner = "";
-  if (P.expired) banner = accessBanner("expired","Your member access has expired","Some chapters are now locked. Renew to continue reading — a short grace window may still apply.","/vault","Renew access");
-  else if (P.pending) banner = accessBanner("pending","We're verifying your access","Your Provider connection is syncing. This usually takes a moment — we'll update automatically.","/support/check-access","Check status");
-  else if (P.noTier) banner = accessBanner("none","Your provider tier doesn't include access","You're connected, but your current tier doesn't unlock this library.","/benefits","See what unlocks");
-  else if (!P.signedIn) banner = accessBanner("anon","Browsing as a guest","Read free chapters and previews freely. Sign in or redeem a key to unlock the rest.","/vault","Activate access");
-
-  return `
-  ${announcement()}
-  ${banner}
-  <div class="between" style="margin-bottom:6px">
-    <div><h1 class="page-title">${greet}, ${name}.</h1><p class="page-sub">The archive is quiet tonight. ${countReadable()} chapters await you.</p></div>
-  </div>
-
-  <div class="home-cols">
-   <div>
-    ${tonights?`<div class="section">
-      <div class="section-head"><div><div class="eyebrow">Tonight's Reading</div></div></div>
-      <div class="card tinted" style="${storyAccentVars(tonights.story)};display:flex;gap:14px;align-items:center">
-        <div style="width:62px;height:84px;border-radius:9px;overflow:hidden;flex:0 0 auto;border:1px solid var(--border)">${coverArt(tonights.story)}</div>
-        <div style="flex:1;min-width:0">
-          <div class="faint" style="font-size:.7rem;letter-spacing:.1em;text-transform:uppercase">Continue · ${tonights.story.title}</div>
-          <div style="font-family:var(--serif);font-weight:600;font-size:1.05rem;margin:2px 0">${tonights.ch.title}</div>
-          <div class="faint" style="font-size:.78rem;margin-bottom:8px">${tonights.ch.wordCount || (tonights.ch.readTime * 220)} words &middot; you stopped near &ldquo;${tonights.prog.scene}&rdquo;</div>
-          ${progressBar(tonights.prog.pct)}
-        </div>
-        <button class="btn story sm" data-read="${tonights.ch.id}">${I.play}Resume</button>
-      </div>
-    </div>`:""}
-
-    <div class="section">
-      <div class="section-head"><h2>Continue your threads</h2><a class="section-link" data-nav="/my-shelf">My shelf ${I.chevR}</a></div>
-      <div class="lane stagger">
-        ${reads.slice(0,6).map(({ch,story,prog})=>{
-          const r=chapterResolved(ch); const next = story.chapters[story.chapters.indexOf(ch)+1]; const nr = next?chapterResolved(next):null;
-          return `<button class="card" style="width:230px;text-align:left;${storyAccentVars(story)}" data-read="${ch.id}">
-            <div class="faint" style="font-size:.68rem;text-transform:uppercase;letter-spacing:.08em">${story.title}</div>
-            <div style="font-family:var(--serif);font-weight:600;margin:2px 0 6px">${ch.title}</div>
-            ${progressBar(prog.pct)}
-            <div class="between" style="margin-top:8px"><span class="faint" style="font-size:.72rem">${prog.pct<100?prog.pct+'%':'Completed'}</span>${nr?`<span class="faint" style="font-size:.68rem">Next: ${accessTag(nr)[1]}</span>`:""}</div>
-          </button>`;
-        }).join("")}
-      </div>
-    </div>
-
-    <div class="section">
-      <div class="section-head"><h2>Latest in the archive</h2><a class="section-link" data-nav="/updates">All updates ${I.chevR}</a></div>
-      <div class="col-flex">
-        ${D.UPDATES.slice(0,4).map(u=>updateRow(u)).join("")}
-      </div>
-    </div>
-   </div>
-
-   <div>
-    <div class="section">
-      <div class="section-head"><h2>Newly available to you</h2></div>
-      <div class="card" style="padding:14px">
-        ${D.UPDATES.filter(u=>u.kind==="newly-available"||u.kind==="public-unlock").map(u=>`<div class="between" style="padding:6px 0"><div><div style="font-size:.86rem;font-weight:600">${u.title}</div><div class="faint" style="font-size:.72rem">${u.note}</div></div>${u.chapter?`<button class="btn sm story" data-read="${u.chapter}">Read</button>`:""}</div>`).join("")}
-      </div>
-    </div>
-    <div class="section">
-      <div class="section-head"><h2>Because you read…</h2></div>
-      <div class="col-flex">
-        ${D.STORIES.slice(1, 3).map(storyCardWide).join("") || `<p class="faint" style="font-size:.8rem">More recommendations will appear as the library grows.</p>`}
-      </div>
-
-    </div>
-   </div>
-  </div>
-
-  `;
-};
+/* ============ HOME SHARED HELPERS ============ */
 function accessBanner(kind,title,sub,link,label){
   const col = {expired:"bad",pending:"warn",none:"muted",anon:"info"}[kind];
   return `<div class="card" style="margin-bottom:14px;display:flex;gap:13px;align-items:center;border-color:color-mix(in srgb,var(--${col==='bad'?'bad':col==='warn'?'warn':col==='info'?'info':'text-faint'}) 30%,var(--border));background:linear-gradient(160deg,color-mix(in srgb,var(--${col==='bad'?'bad':col==='warn'?'warn':col==='info'?'info':'text-faint'}) 8%,var(--surface)),var(--surface))">
@@ -107,27 +27,6 @@ function updateRow(u){
   </div>`;
 }
 
-function homeChapterAccessRow(ch, story){
-  const r=chapterResolved(ch);
-  const readable=isReadable(r);
-  const progress = Number(store.progress[ch.id]?.pct || 0);
-  const isRead = store.readMarked[ch.id] || progress >= 100;
-  const readClass = isRead ? "is-read" : "is-unread";
-  const tierName=chapterTierVisual(ch).label;
-  const accessLabel=isRead ? "Read ✓" : readable ? "Available" : r.state==="preview" ? "Preview" : r.state==="unavailable" ? "Unavailable" : "Locked";
-  const accessIcon=isRead ? I.check : readable ? I.checkCirc : r.state==="preview" ? I.eye : I.lock;
-  const action=readable || r.state==="preview" ? `data-read="${ch.id}"` : `data-lock="${ch.id}"`;
-  const tierStyle=typeof chapterTierStyle==="function" ? chapterTierStyle(ch) : "";
-  const displayTitle=/^chapter\b/i.test(ch.title || "") ? ch.title : `Chapter ${ch.n}: ${ch.title}`;
-  return `<div class="home-chapter-row chapter-access-coded ${readClass}" style="${tierStyle}">
-    <button class="home-chapter-title" ${action} aria-label="Open ${esc(displayTitle)}">
-      <span class="chapter-tier-dot"></span><span class="home-chapter-copy"><b>${esc(displayTitle)}</b><small>${ch.wordCount || (ch.readTime * 220) || 0} words</small></span>
-    </button>
-    <span class="badge chapter-tier-badge home-tier-pill" title="Required access: ${esc(tierName)}">${esc(tierName)}</span>
-    <button class="home-access-state ${readable?'is-readable':r.state==='preview'?'is-preview':'is-locked'}" ${action} title="${esc(accessLabel)}">${accessIcon}<span>${accessLabel}</span></button>
-  </div>`;
-}
-
 /* ============ LIBRARY ============ */
 function libraryStoryCard(s){
   const chapters = s.chapters || [];
@@ -135,14 +34,15 @@ function libraryStoryCard(s){
   const readCount = chapters.filter(c=>store.readMarked[c.id] || Number(store.progress[c.id]?.pct || 0) >= 100).length;
   const pct = chapters.length ? Math.round(readCount / chapters.length * 100) : 0;
   const followed = store.followed.includes(s.id) || store.followed.includes(s.slug);
-  const summary = String(s.premise || s.tagline || "").replace(/<[^>]*>/g," ").replace(/\s+/g," ").trim();
+  const rawSynopsis = String(s.premise || s.tagline || "").trim();
+  const synopsisHtml = rawSynopsis ? formatStorySynopsis(rawSynopsis, { collapsible: true, maxParas: 1, previewChars: 240 }) : "";
   return `<article class="reader-panel library-story-card" style="${storyAccentVars(s)}">
     <a class="library-story-cover" href="#/story/${esc(s.slug)}" data-nav="/story/${esc(s.slug)}">${coverArt(s)}</a>
     <div class="library-story-body">
       <div class="rh-kicker">${esc([s.genre,s.status].filter(Boolean).join(" · "))}</div>
       <h3><a href="#/story/${esc(s.slug)}" data-nav="/story/${esc(s.slug)}">${esc(s.title)}</a></h3>
       <div class="library-story-author">by ${esc(s.author)}</div>
-      ${summary?`<p class="reader-note">${esc(summary.slice(0,260))}${summary.length>260?"…":""}</p>`:""}
+      ${synopsisHtml}
       <div class="library-story-stats">
         <span><b>${chapters.length}</b> chapter${chapters.length===1?"":"s"}</span>
         <span><b>${readableCount}</b> available to read</span>
@@ -183,222 +83,6 @@ VIEWS.library = function(){
       ${pinned.length?`<div class="grid-stories library-pinned-grid">${pinned.map(storyCard).join("")}</div>`:`<p class="reader-note">Follow a story to pin it to your shelf for quick access.</p>`}
     </section>
   </div>`;
-};
-
-/* ============ HOME (override: book-centered living feed) ============ */
-VIEWS.home = function(){
-  const P = persona();
-  const reads = activeReads();
-  const primary = bySlug(D.PRIMARY_SLUG) || D.STORIES[0];
-  if (!primary) return backendSetupView();
-  const secondary = D.FEATURED_SLUGS.map(bySlug).filter(s=>s && s.slug!==primary.slug)[0];
-  const shorter = D.STORIES.filter(s=>!D.FEATURED_SLUGS.includes(s.slug));
-  
-  let banner = "";
-  if (P.expired) banner = accessBanner("expired","Your member access has expired","Some chapters are now locked. Renew to continue reading.","/vault","Renew access");
-  else if (P.pending) banner = accessBanner("pending","We're verifying your access","Your Provider connection is syncing — we'll update automatically.","/support/check-access","Check status");
-  else if (P.noTier) banner = accessBanner("none","Your provider tier doesn't include access","You're connected, but your tier doesn't unlock this library.","/benefits","See what unlocks");
-  else if (!P.signedIn) banner = accessBanner("anon","Browsing as a guest","Read free chapters and previews. Sign in or redeem a key to unlock more.","/vault","Activate access");
-
-  // Continue Reading fallback logic:
-  // 1. Use active/last-read chapter if one exists.
-  // 2. Else use first readable chapter.
-  // 3. Else use first previewable/locked chapter and open lock sheet.
-  // 4. Else link to story page.
-  let resolvedChapterId = null;
-  let continueLabel = "Start reading";
-  const lastRead = activeReads().find(x=>x.story.id===primary.id);
-  if (lastRead && lastRead.ch) {
-    resolvedChapterId = lastRead.ch.id;
-    continueLabel = `Resume — ${lastRead.ch.title}`;
-  } else if (primary.chapters && primary.chapters.length > 0) {
-    const firstReadable = primary.chapters.find(c => isReadable(chapterResolved(c)));
-    if (firstReadable) {
-      resolvedChapterId = firstReadable.id;
-      continueLabel = "Start reading";
-    } else {
-      const firstLocked = primary.chapters[0];
-      if (firstLocked) {
-        resolvedChapterId = firstLocked.id;
-        continueLabel = "Unlock chapters";
-      }
-    }
-  }
-
-  // Resolve chapter counts
-  const unlockedCount = primary.chapters.filter(c => isReadable(chapterResolved(c))).length;
-  const lockedCount = primary.chapters.filter(c => !isReadable(chapterResolved(c)) && c.state !== "unavailable").length;
-
-  // Resolve reading progress/status
-  const pRead = primary.chapters.filter(c => store.readMarked[c.id] || (store.progress[c.id] && store.progress[c.id].pct >= 100)).length;
-  const pPct = primary.chapters.length ? Math.round(pRead / primary.chapters.length * 100) : 0;
-
-  // Resolve current tier details
-  const tierName = P.admin ? "Admin reader override" : (P.tier || "Guest (No active tier)");
-  let expirationInfo = "Sign in or connect to unlock access";
-  if (P.signedIn) {
-    if (P.validUntil) {
-      expirationInfo = `Expires on ${fmtDate(P.validUntil)}`;
-    } else if (P.provider === "patreon" || P.provider === "Patreon") {
-      expirationInfo = "Auto-renewed via Patreon";
-    } else if (P.hasKey) {
-      expirationInfo = "Access via key grant";
-    } else if (P.admin) {
-      expirationInfo = "Full published-reader access";
-    } else if (P.level > 0) {
-      expirationInfo = "Active member access";
-    } else {
-      expirationInfo = "No active entitlements";
-    }
-  }
-
-  const updatesHtml = D.UPDATES.length
-    ? D.UPDATES.slice(0, 10).map(updateRow).join("")
-    : `<div class="empty-state-card" style="text-align:center;padding:32px 16px"><span style="font-size:2rem;display:block;margin-bottom:8px">🔔</span><p class="faint" style="margin:0">No updates in the archive yet.</p></div>`;
-  const latestChapters = [...primary.chapters].sort((a,b)=>{
-    const dateDelta=new Date(b.updated_at || b.created_at || 0)-new Date(a.updated_at || a.created_at || 0);
-    return dateDelta || (Number(b.n)||0)-(Number(a.n)||0);
-  }).slice(0,10);
-
-  return `
-  ${announcement()}
-  ${banner}
-  <div class="area-switch" style="margin:0 0 14px"><button class="active">${I.book}Reader</button>${isAdmin()?`<a class="btn sm ghost" href="writer.html">${I.book}Writer</a><a class="btn sm ghost" href="admin.html">${I.shield}Admin CMS</a>`:""}</div>
-  
-  <div class="home-grid" style="${storyAccentVars(primary)}">
-    <!-- Left Column: Book & Tier Status -->
-    <div class="home-sidebar-col">
-      <!-- Book Cover Card (Full Card Cover) -->
-      <div class="card book-cover-card" style="padding: 0; overflow: hidden; position: relative; aspect-ratio: 2 / 3; width: 100%; max-width: 220px; margin: 0 auto 16px; border-radius: 12px; border: 1px solid var(--border-2); box-shadow: 0 10px 25px rgba(0,0,0,0.45), 0 0 15px var(--s-soft);">
-        ${coverArt(primary)}
-      </div>
-
-      <!-- Book Info and Reading Status Under Card -->
-      <div class="book-info-under" style="margin-bottom: 16px;">
-        <h3 style="font-family: var(--serif); font-size: 1.22rem; font-weight: 700; margin: 0 0 4px; color: var(--text); text-align: center; line-height: 1.25;">${primary.title}</h3>
-        <div class="author-label" style="font-size: 0.8rem; color: var(--text-dim); text-align: center; margin-bottom: 12px;">by ${primary.author}</div>
-        
-        <!-- Reading Status / Progress Bar -->
-        <div class="reading-status" style="margin-bottom: 14px; background: var(--surface); padding: 12px; border-radius: var(--radius-sm); border: 1px solid var(--border); box-shadow: var(--shadow-sm);">
-          <div class="between" style="margin-bottom:6px; font-size:.74rem;">
-            <span class="faint">Reading Status</span>
-            <span class="faint" style="font-weight: 600; color: var(--accent);">${pPct}% read (${pRead}/${primary.chapters.length} ch)</span>
-          </div>
-          ${progressBar(pPct)}
-        </div>
-        
-        <div class="faint" style="font-size:0.74rem; text-align: center; margin-bottom: 12px;">${primary.genre} &middot; ${primary.status}</div>
-      </div>
-
-      <!-- Book Actions -->
-      <div class="book-actions" style="margin-bottom: 18px;">
-        <a class="btn ghost sm" href="#/story/${primary.slug}">${I.book}Book Page</a>
-        ${resolvedChapterId 
-          ? `<button class="btn primary sm" data-read="${resolvedChapterId}">${I.play}${continueLabel}</button>`
-          : `<button class="btn sm" disabled>${I.lock}No chapters</button>`
-        }
-      </div>
-
-      <!-- Current Tier Panel -->
-      <div class="card tier-status-card">
-        <div class="between" style="align-items: center; margin-bottom: 8px;">
-          <div class="eyebrow" style="margin:0">Current Tier</div>
-          <button class="btn sm ghost" data-sheet="connect-provider" style="padding: 0 10px; height: 26px; font-size: 0.72rem;">
-            ${P.admin ? "Admin" : P.level > 0 ? "Upgrade" : "Get Access"}
-          </button>
-        </div>
-        <div class="tier-name">${tierName}</div>
-        <div class="faint" style="font-size:0.76rem;margin-top:4px">${expirationInfo}</div>
-      </div>
-
-      <!-- Benefits / Access Stats Card -->
-      <div class="card benefits-list-card">
-        <div class="eyebrow" style="margin-bottom: 12px">Access Statistics</div>
-        <div style="display:flex;flex-direction:column;gap:10px">
-          <div class="stat-row">
-            <span class="stat-badge green">${I.checkCirc}</span>
-            <div class="stat-detail">
-              <div class="stat-title">Chapters Available</div>
-              <div class="stat-value">${unlockedCount} unlocked</div>
-            </div>
-          </div>
-          <div class="stat-row">
-            <span class="stat-badge orange">${I.lock}</span>
-            <div class="stat-detail">
-              <div class="stat-title">Chapters Locked</div>
-              <div class="stat-value">${lockedCount} remaining</div>
-            </div>
-          </div>
-        </div>
-        <div class="provider-status-bar" style="margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 0.74rem; display: flex; align-items: center; justify-content: space-between;">
-          <span class="faint">Provider connection:</span>
-          <span class="status-val" style="font-weight: 600; color: ${P.provider ? 'var(--good)' : 'var(--text-faint)'}">
-            ${P.provider ? P.provider : 'None linked'}
-          </span>
-        </div>
-      </div>
-    </div>
-
-    <!-- Right Column: Latest Updates -->
-    <div class="home-main-col">
-      <div class="card home-chapter-access-card">
-        <div class="section-head">
-          <div><h2>Chapter Access</h2><p class="faint home-section-note">Tier colors and availability for your current access.</p></div>
-          <button class="btn ghost sm" data-nav="/story/${primary.slug}/chapters">All chapters ${I.chevR}</button>
-        </div>
-        <div class="home-chapter-list">
-          ${latestChapters.length ? latestChapters.map(ch=>homeChapterAccessRow(ch,primary)).join("") : `<div class="empty"><p>No published chapters yet.</p></div>`}
-        </div>
-      </div>
-      <div class="card updates-list-card">
-        <div class="section-head">
-          <h2>Latest Updates</h2>
-          <button class="btn ghost sm" data-nav="/updates" style="height: 28px; padding: 0 10px; font-size: 0.72rem; border-radius: 99px;">All updates ${I.chevR}</button>
-        </div>
-        <div class="updates-scroller col-flex" style="gap:10px">
-          ${updatesHtml}
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Bottom Row: Announcement & Access Tools -->
-  <div class="home-bottom-row" style="${storyAccentVars(primary)}">
-    <!-- Latest Announcement Card -->
-    <div class="card announcement-card">
-      <div class="eyebrow" style="margin-bottom:12px">Latest Announcement</div>
-      <div class="empty-announcement">
-        <span class="empty-icon">${I.msg}</span>
-        <p>No author announcements yet.</p>
-      </div>
-    </div>
-
-    <!-- Access & Account Tools -->
-    <div class="card access-account-card">
-      <div class="eyebrow" style="margin-bottom:12px">Access & Account</div>
-      <div class="account-summary" style="display:flex;align-items:center;gap:12px;margin-bottom:16px">
-        <span class="user-avatar" style="width:40px;height:40px;border-radius:50%;background:var(--surface-2);display:grid;place-items:center;font-weight:700;color:var(--accent);border:1px solid var(--border)">
-          ${accountLabel().slice(0,2).toUpperCase()}
-        </span>
-        <div style="min-width:0;flex:1">
-          <div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:0.92rem">${accountLabel()}</div>
-          <div class="faint" style="font-size:.76rem">${P.signedIn ? 'Signed in' : 'Guest reader'}</div>
-        </div>
-      </div>
-      <div class="quicklinks" style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-        <a data-sheet="redeem" style="padding:10px;font-size:0.8rem;cursor:pointer">${I.key}<span style="margin-top:4px">Redeem Key</span></a>
-        ${patreonEnabled()?`<a data-act="resync" style="padding:10px;font-size:0.8rem;cursor:pointer">${I.sync}<span style="margin-top:4px">Sync Patreon</span></a>`:""}
-        ${boostyDiscordEnabled()?`<a data-act="resync-boosty" style="padding:10px;font-size:0.8rem;cursor:pointer">${I.sync}<span style="margin-top:4px">Sync Boosty</span></a>`:""}
-        <a data-sheet="settings" style="padding:10px;font-size:0.8rem;cursor:pointer">${I.cog}<span style="margin-top:4px">Settings</span></a>
-        ${P.signedIn
-          ? `<a data-act="reader-signout" style="padding:10px;font-size:0.8rem;cursor:pointer;color:var(--bad)">${I.x}<span style="margin-top:4px">Sign Out</span></a>`
-          : `<a data-sheet="persona" style="padding:10px;font-size:0.8rem;cursor:pointer;color:var(--accent)">${I.user}<span style="margin-top:4px">Sign In</span></a>`
-        }
-      </div>
-    </div>
-  </div>
-
-  ${mainArchiveEnabled()?`<p class="faint center" style="font-size:.74rem;margin-top:18px">Deep lore, maps &amp; galleries live in the main author archive. <button class="btn sm ghost" data-act="main-archive" style="margin-left:6px">${I.external}Open archive</button></p>`:""}`;
 };
 
 /* ============ HOME (story masthead + mixed archive feed) ============ */
@@ -521,7 +205,7 @@ function homeGalleryItems(story){
   const positions = new Map(State.homeGalleryShuffleIds.map((id, i) => [id, i]));
   return [...allItems].sort((a, b) => (positions.get(a.id) ?? Infinity) - (positions.get(b.id) ?? Infinity));
 }
-function homeFeedItems(story){
+function homeFeedItems(story, precomputedGallery){
   // 1. All published chapters for this story, sorted strictly by canonical reading_position descending
   const chapterItems = (story.chapters || [])
     .slice()
@@ -536,7 +220,7 @@ function homeFeedItems(story){
 
   // Combine gallery items up to max 6 images
   const maxImages = 6;
-  const galleryPool = homeGalleryItems(story).slice(0, maxImages);
+  const galleryPool = (Array.isArray(precomputedGallery) ? precomputedGallery : homeGalleryItems(story)).slice(0, maxImages);
 
   // Intersperse gallery artwork items cleanly between chapter cards
   // Chapters ALWAYS remain in strict descending index order (46, 45, 44, 43, 42...)
@@ -559,15 +243,6 @@ function homeFeedItems(story){
   }
 
   return result;
-}
-function homeFeedFilterLabel(value){
-  if (value === "chapters") return "Chapters";
-  if (value === "gallery") return "Gallery";
-  if (value.startsWith("character:")) {
-    const id = value.slice("character:".length);
-    return (D.CHARACTERS || []).find(character => character.id === id)?.name || "Character";
-  }
-  return "All";
 }
 function homeFeedLayoutClass(index, type, hasArtwork){
   const slot = Math.max(0, Math.min(Number(index) || 0, 9));
@@ -651,40 +326,6 @@ function homeFeedGalleryCard(item, index){
     </button>
   </article>`;
 }
-function homeTraditionalChapterRow(item){
-  const ch = item.chapter;
-  const resolved = chapterResolved(ch);
-  const readable = isReadable(resolved);
-  const action = readable || resolved.state === "preview" ? `data-read="${ch.id}"` : `data-lock="${ch.id}"`;
-  const tierName = chapterTierVisual(ch).label;
-  const accessLabel = readable ? "Read" : resolved.state === "preview" ? "Preview" : "Locked";
-  const rawTitle = String(ch.title || "").trim();
-  const dispNum = typeof chapterDisplayNumber === "function" ? chapterDisplayNumber(ch) : (ch.n ? String(ch.n) : "");
-  const displayTitle = /^chapter\b/i.test(rawTitle) ? rawTitle : (dispNum ? `Chapter ${dispNum}: ${rawTitle}` : rawTitle);
-  const wordCount = Number(ch.wordCount || (ch.readTime * 220) || 0);
-  const progress = Number(store.progress[ch.id]?.pct || 0);
-  const isRead = store.readMarked[ch.id] || progress >= 100;
-  const releaseDate = ch.publicDate || ch.updated_at || ch.created_at;
-  const countdownHtml = !readable && typeof renderUnlockCountdownPill === "function" ? renderUnlockCountdownPill(ch, { compact: true }) : "";
-  return `<article class="traditional-chapter-row chapter-access-coded ${isRead?"is-read":"is-unread"}" style="${chapterTierStyle(ch)}">
-    <button class="traditional-chapter-open" ${action} aria-label="${esc(accessLabel)}: ${esc(displayTitle)}">
-      <span class="traditional-chapter-index">${dispNum ? esc(/^\d+$/.test(dispNum) ? dispNum.padStart(2,"0") : dispNum) : I.book}</span>
-      <span class="traditional-chapter-main">
-        <span class="traditional-chapter-title">${esc(displayTitle)}</span>
-        <span class="traditional-chapter-meta">
-          ${releaseDate?`<span>${I.clock}${esc(fmtDate(releaseDate))}</span>`:""}
-          <span>${I.feed}${wordCount.toLocaleString()} words</span>
-          ${ch.readTime?`<span>${I.book}${esc(ch.readTime)} min</span>`:""}
-          ${countdownHtml}
-        </span>
-      </span>
-      <span class="traditional-chapter-access">
-        <span class="traditional-tier-pill">${esc(tierName)}</span>
-        <span class="traditional-access-state">${readable?I.play:resolved.state==="preview"?I.eye:I.lock}${isRead?"Read":accessLabel}</span>
-      </span>
-    </button>
-  </article>`;
-}
 function homeTraditionalGalleryCard(item){
   const image = item.image;
   const url = homeSafeMediaUrl(image.image_url);
@@ -699,6 +340,13 @@ function homeTraditionalGalleryCard(item){
   </article>`;
 }
 let homeMasonryObserver = null;
+let homeMasonryRaf = 0;
+let homeArchiveRaf = 0;
+function scheduleHomeRaf(fn){
+  if (typeof requestAnimationFrame === "function") return requestAnimationFrame(fn);
+  fn();
+  return 0;
+}
 function homeMasonrySpan(tileWidth, imageWidth, imageHeight, rowHeight = 8, rowGap = 8){
   if (!(tileWidth > 0 && imageWidth > 0 && imageHeight > 0)) return 1;
   const track = Math.max(1, Number(rowHeight) || 8);
@@ -707,41 +355,80 @@ function homeMasonrySpan(tileWidth, imageWidth, imageHeight, rowHeight = 8, rowG
 }
 function sizeHomeGalleryTiles(){
   if (homeMasonryObserver) { homeMasonryObserver.disconnect(); homeMasonryObserver = null; }
-  document.querySelectorAll(".archive-gallery-card").forEach(card => {
-    const image = card.querySelector(".archive-gallery-image");
-    if (!image) return;
-    const applySize = () => {
-      if (!image.naturalWidth || !image.naturalHeight || !card.clientWidth) return;
-      const rowHeight = window.innerWidth <= 760 ? 270 : 245;
-      const desiredHeight = card.clientWidth * (image.naturalHeight / image.naturalWidth);
-      const span = Math.max(1, Math.min(5, Math.ceil((desiredHeight + 10) / (rowHeight + 10))));
-      card.style.gridRowEnd = `span ${span}`;
+  if (homeMasonryRaf && typeof cancelAnimationFrame === "function") { cancelAnimationFrame(homeMasonryRaf); homeMasonryRaf = 0; }
+
+  const archiveCards = [...document.querySelectorAll(".archive-gallery-card")];
+  if (archiveCards.length) {
+    let archiveRaf = 0;
+    const batchArchiveCards = () => {
+      archiveRaf = 0;
+      const rowHeight = (typeof window !== "undefined" && window.innerWidth <= 760) ? 270 : 245;
+      const measurements = [];
+      archiveCards.forEach(card => {
+        const image = card.querySelector(".archive-gallery-image");
+        if (!image || !image.naturalWidth || !image.naturalHeight) return;
+        const w = card.clientWidth;
+        if (!w) return;
+        const desiredHeight = w * (image.naturalHeight / image.naturalWidth);
+        const span = Math.max(1, Math.min(5, Math.ceil((desiredHeight + 10) / (rowHeight + 10))));
+        measurements.push([card, span]);
+      });
+      measurements.forEach(([card, span]) => {
+        card.style.gridRowEnd = `span ${span}`;
+      });
     };
-    if (image.complete) applySize();
-    else image.addEventListener("load", applySize, { once:true });
-  });
+    const scheduleArchiveBatch = () => {
+      if (archiveRaf) return;
+      archiveRaf = scheduleHomeRaf(batchArchiveCards);
+    };
+    let hasCompleteArchive = false;
+    archiveCards.forEach(card => {
+      const image = card.querySelector(".archive-gallery-image");
+      if (!image) return;
+      if (image.complete) hasCompleteArchive = true;
+      else image.addEventListener("load", scheduleArchiveBatch, { once: true });
+    });
+    if (hasCompleteArchive) scheduleArchiveBatch();
+  }
+
   const masonry = document.querySelector(".rh-masonry");
   if (!masonry) return;
   const cards = [...masonry.querySelectorAll(".traditional-gallery-card")];
   const sizeCards = () => {
+    homeMasonryRaf = 0;
     const computed = typeof window !== "undefined" && typeof window.getComputedStyle === "function" ? window.getComputedStyle(masonry) : null;
     const rowHeight = parseFloat(computed?.gridAutoRows) || 8;
     const rowGap = parseFloat(computed?.rowGap ?? computed?.gap) || 8;
+    const spans = [];
     cards.forEach(card => {
       const image = card.querySelector("img");
-      if (image?.naturalWidth && image.naturalHeight && card.clientWidth > 0)
-        card.style.gridRowEnd = `span ${homeMasonrySpan(card.clientWidth, image.naturalWidth, image.naturalHeight, rowHeight, rowGap)}`;
+      if (image?.naturalWidth && image.naturalHeight && card.clientWidth > 0) {
+        spans.push([card, homeMasonrySpan(card.clientWidth, image.naturalWidth, image.naturalHeight, rowHeight, rowGap)]);
+      }
+    });
+    spans.forEach(([card, span]) => {
+      card.style.gridRowEnd = `span ${span}`;
     });
   };
+  const scheduleMasonry = () => {
+    if (homeMasonryRaf) return;
+    homeMasonryRaf = scheduleHomeRaf(sizeCards);
+  };
+  let hasCompleteMasonry = false;
   cards.forEach(card => {
     const image = card.querySelector("img");
-    if (image?.complete) sizeCards();
-    else image?.addEventListener("load", sizeCards, {once:true});
+    if (image?.complete) hasCompleteMasonry = true;
+    else image?.addEventListener("load", scheduleMasonry, { once: true });
   });
+  if (hasCompleteMasonry) scheduleMasonry();
   if (typeof ResizeObserver !== "undefined") {
-    let width = masonry.clientWidth;
-    homeMasonryObserver = new ResizeObserver(() => {
-      if (masonry.clientWidth !== width) { width = masonry.clientWidth; sizeCards(); }
+    let lastWidth = masonry.clientWidth;
+    homeMasonryObserver = new ResizeObserver(entries => {
+      const nextWidth = entries?.[0]?.contentRect?.width ?? masonry.clientWidth;
+      if (Math.abs(nextWidth - lastWidth) >= 1) {
+        lastWidth = nextWidth;
+        scheduleMasonry();
+      }
     });
     homeMasonryObserver.observe(masonry);
   }
@@ -772,12 +459,14 @@ VIEWS.home = function(){
   const readPercent = primary.chapters.length ? Math.round(readCount / primary.chapters.length * 100) : 0;
   const words = primary.chapters.reduce((sum,ch) => sum + Number(ch.wordCount || ch.readTime * 220 || 0),0);
   const adultCount = primary.chapters.filter(ch => ch.is_nsfw).length;
-  const summary = String(primary.premise || primary.tagline || "").replace(/<[^>]*>/g," ").replace(/\s+/g," ").trim();
+  const rawSynopsis = String(primary.premise || primary.tagline || "").trim();
+  const synopsisHtml = rawSynopsis ? formatStorySynopsis(rawSynopsis, { collapsible: true, maxParas: 2, previewChars: 380 }) : "";
   const gallery = homeGalleryItems(primary);
   const mediaPosts = typeof buildHomeMediaPosts === "function" ? buildHomeMediaPosts(primary) : [];
   const canViewMatureMedia = typeof window.mediaPostCanViewMature === "function" && window.mediaPostCanViewMature();
   const mediaPostLimit = Math.max(4, Number(State.homeMediaPostLimit || 4));
-  const chapterItems = homeFeedItems(primary).filter(item => item.type === "chapter");
+  const mixed = homeFeedItems(primary, gallery);
+  const chapterItems = mixed.filter(item => item.type === "chapter");
   const tierMap = new Map();
   const tierKey = ch => ch.maturePassWindow || ch.required_tier_slug === "webnovel-pass" || (ch.is_nsfw && !ch.required_tier_id) ? (ch.access_state_backend === "locked_tier" ? "unavailable" : "mature") : ch.required_tier_id || "free";
   chapterItems.forEach(({chapter:ch}) => tierMap.set(tierKey(ch), chapterTierVisual(ch).label));
@@ -786,13 +475,11 @@ VIEWS.home = function(){
   const layout = store.homeLayout === "multigrid" ? "multigrid" : "traditional";
   const mobileTab = State.homeMobileTab === "gallery" ? "gallery" : "chapters";
   const limit = Math.max(8,Number(store.homeFeedLimit || 8));
-  const galleryLimit = Math.max(18,Number(State.homeGalleryLimit || 18));
-  const mixed = homeFeedItems(primary);
   const filter = store.filters.homeFeed || "all";
   const mixedFiltered = mixed.filter(item => filter === "chapters" ? item.type === "chapter" : filter === "gallery" ? item.type === "gallery" : filter.startsWith("character:") ? item.type === "gallery" && item.image.character_id === filter.slice(10) : true);
   const characters = (D.CHARACTERS || []).filter(c => c.story_id === primary.id);
   const mixedFilters = [["all","All"],["chapters","Chapters"],["gallery","Gallery"],...characters.map(c => [`character:${c.id}`,c.name])];
-  const followed = store.followed.includes(primary.id);
+  const followed = store.followed.includes(primary.id) || store.followed.includes(primary.slug);
   return `${banner}<section class="rh-home" data-home-mobile="${mobileTab}">
     <section class="rh-hero">
       <div class="rh-cover">${coverArt(primary)}</div>
@@ -800,7 +487,7 @@ VIEWS.home = function(){
         <div class="rh-kicker">${esc([primary.genre,primary.status].filter(Boolean).join(" · "))}</div>
         <h1>${esc(primary.title)}</h1>
         <div class="rh-author">by <strong>${esc(primary.author)}</strong></div>
-        ${summary ? `<p>${esc(summary.slice(0,360))}${summary.length>360?"…":""}</p>` : ""}
+        ${synopsisHtml}
         <div class="rh-actions">
           <button class="btn primary" ${nextAction}>${I.play}${lastRead?"Continue Reading":firstReadable?"Start Reading":nextChapter?"Unlock Chapters":"Browse Chapters"}</button>
           <button class="btn ghost" data-nav="/story/${esc(primary.slug)}/chapters">Browse Chapters</button>
@@ -856,42 +543,48 @@ function homeReferenceChapterCard(item,index,context){
   const read = !!store.readMarked[ch.id] || pct>=100;
   const status = read ? "Read" : pct>0 ? `Continue · ${Math.round(pct)}%` : "Unread";
   const tier = chapterTierVisual(ch).label;
-  const numbered = String(ch.title || "").match(/^chapter\s+(\d+(?:\.\d+)?(?:\s*\+\s*\d+)?)\s*[:.\-–—]?\s*/i);
-  const title = numbered ? String(ch.title).slice(numbered[0].length) || ch.title : ch.title;
-  const explicitDisp = typeof chapterDisplayNumber === "function" ? chapterDisplayNumber(ch) : "";
-  const displayNumber = explicitDisp || (numbered ? numbered[1].replace(/\s/g,"") : (ch.display_number === null ? "★" : (ch.n || "—")));
+  const showTierPill = !!(ch.required_tier_id || ch.is_nsfw || ch.maturePassWindow || ch.required_tier_slug === "webnovel-pass" || !readable);
+  const parts = typeof formatTocChapterParts === "function"
+    ? formatTocChapterParts(ch)
+    : { num: String(ch.n || "—"), cleanSubtitle: ch.title, fullHeading: ch.title };
   const action = readable || access.state==="preview" ? `data-read="${esc(ch.id)}"` : `data-lock="${esc(ch.id)}"`;
   const date = ch.publicDate || ch.updated_at || ch.created_at;
+  const relTime = typeof relativeReleaseTime === "function" ? relativeReleaseTime(date) : fmtDate(date);
   const countdownHtml = !readable && typeof renderUnlockCountdownPill === "function" ? renderUnlockCountdownPill(ch, { compact: true }) : "";
-  return `<button class="rh-chapter ${read?"is-read":pct>0?"in-progress":"is-unread"} ${index===0?"is-featured":""}" style="${chapterTierStyle(ch)}" ${action} aria-label="${esc(ch.title)} — ${esc(readable?"Available":access.state==="preview"?"Preview":"Locked")}">
-    <span class="rh-chapter-top"><span class="rh-chapter-num">${esc(displayNumber)}</span><span class="rh-chapter-labels"><span class="rh-tier">${esc(tier)}</span><span class="rh-read-state">${read?I.check:""}${esc(status)}</span></span></span>
+  return `<button class="rh-chapter ${read?"is-read":pct>0?"in-progress":"is-unread"} ${index===0?"is-featured":""}" style="${chapterTierStyle(ch)}" ${action} aria-label="${esc(parts.fullHeading)} — ${esc(readable?"Available":access.state==="preview"?"Preview":"Locked")}">
+    <span class="rh-chapter-top"><span class="rh-chapter-num">${esc(parts.num)}</span><span class="rh-chapter-labels">${showTierPill?`<span class="rh-tier">${esc(tier)}</span>`:""}<span class="rh-read-state">${read?I.check:""}${esc(status)}</span></span></span>
     ${context?`<span class="rh-update-context">${esc(context.storyTitle)}</span>`:""}
-    <h3>${esc(title)}</h3>${context?.note?`<span class="rh-update-note">${esc(context.note)}</span>`:""}${countdownHtml ? `<span class="rh-chapter-countdown">${countdownHtml}</span>` : ""}<span class="rh-chapter-meta">${date?`<span>${I.clock}${esc(fmtDate(date))}</span>`:""}<span>${Number(ch.wordCount || ch.readTime*220 || 0).toLocaleString()} words</span>${ch.readTime?`<span>${ch.readTime} min</span>`:""}<span>${readable?I.play:access.state==="preview"?I.eye:I.lock}${readable?"Available":access.state==="preview"?"Preview":"Locked"}</span></span>
+    <h3>${esc(parts.cleanSubtitle)}</h3>${context?.note?`<span class="rh-update-note">${esc(context.note)}</span>`:""}${countdownHtml ? `<span class="rh-chapter-countdown">${countdownHtml}</span>` : ""}<span class="rh-chapter-meta">${relTime?`<span>${I.clock}${esc(relTime)}</span>`:""}<span>${Number(ch.wordCount || ch.readTime*220 || 0).toLocaleString()} words</span>${ch.readTime?`<span>${ch.readTime} min</span>`:""}<span>${readable?I.play:access.state==="preview"?I.eye:I.lock}${readable?"Available":access.state==="preview"?"Preview":"Locked"}</span></span>
     <span class="rh-chapter-progress"><i style="width:${read?100:pct}%"></i></span></button>`;
 }
 let homePanelObserver = null;
 function setupHomeArchive(){
   if (homePanelObserver) { homePanelObserver.disconnect(); homePanelObserver = null; }
+  if (homeArchiveRaf && typeof cancelAnimationFrame === "function") { cancelAnimationFrame(homeArchiveRaf); homeArchiveRaf = 0; }
   const chapters = document.getElementById("home-chapters-panel");
   const gallery = document.getElementById("home-gallery-panel");
   if (!chapters || !gallery) return;
-  const sync = () => { gallery.style.height = window.innerWidth>920 ? chapters.getBoundingClientRect().height+"px" : ""; };
-  sync();
-  if (typeof ResizeObserver !== "undefined") { homePanelObserver = new ResizeObserver(sync); homePanelObserver.observe(chapters); }
+  let pendingHeight = null;
+  const applyHeight = () => {
+    homeArchiveRaf = 0;
+    if (typeof window !== "undefined" && window.innerWidth <= 920) {
+      gallery.style.height = "";
+      return;
+    }
+    const h = pendingHeight != null ? pendingHeight : chapters.getBoundingClientRect().height;
+    pendingHeight = null;
+    if (h > 0) gallery.style.height = Math.round(h) + "px";
+  };
+  const scheduleSync = (entries) => {
+    const boxSize = entries?.[0]?.borderBoxSize?.[0]?.blockSize;
+    pendingHeight = Number.isFinite(boxSize) && boxSize > 0 ? boxSize : null;
+    if (homeArchiveRaf) return;
+    homeArchiveRaf = scheduleHomeRaf(applyHeight);
+  };
+  scheduleSync();
+  if (typeof ResizeObserver !== "undefined") {
+    homePanelObserver = new ResizeObserver(scheduleSync);
+    homePanelObserver.observe(chapters);
+  }
   if (typeof applyHomeReturnAnim === "function") applyHomeReturnAnim();
-}
-
-function bookHero(s, o){
-  const hasChapters = !!o.latestCh;
-  const r = hasChapters ? chapterResolved(o.latestCh) : null;
-  return `<div class="book-hero" style="${storyAccentVars(s)}"><div class="bg">${coverArt(s)}</div><div class="grad"></div><div class="inner"><div class="top"><div class="cover">${coverArt(s)}</div><div class="htxt"><div class="eyebrow">${s.genre} &middot; ${s.status} &middot; ${s.arc}</div><h1>${s.title}</h1><div class="author">by ${s.author}</div></div></div><div class="progress-line"><div class="between" style="margin-bottom:6px"><span class="faint" style="font-size:.76rem">${o.pRead} / ${s.chapters.length} chapters read</span><span class="faint" style="font-size:.76rem">${o.pPct}%</span></div>${progressBar(o.pPct)}</div><div class="cta-row">${hasChapters?`<button class="btn primary" data-read="${o.startCh}">${o.lastRead?I.play+"Continue &mdash; "+o.lastRead.ch.title:I.play+"Start reading"}</button>`:`<button class="btn primary" data-nav="/story/${s.slug}/chapters">${I.book}Chapters coming soon</button>`}<a class="btn ghost sm" data-nav="/story/${s.slug}/chapters">${I.list}Shelf</a><a class="btn ghost sm" data-nav="/story/${s.slug}/recap">${I.info}Recap</a><a class="btn ghost sm" data-nav="/story/${s.slug}/extras">${I.spark}Extras</a></div>${hasChapters?`<div class="between" style="margin-top:12px"><span class="faint" style="font-size:.74rem">Latest: <b style="color:var(--text)">${o.latestCh.title}</b> &middot; ${axInline(r)}</span>${o.latestCh.publicDate?`<span class="badge early">${I.hourglass}Public ${fmtDate(o.latestCh.publicDate)}</span>`:""}</div>`:`<div class="faint" style="font-size:.78rem;margin-top:12px">This story is published. No chapters are published yet.</div>`}</div></div>`;
-}
-function buildBookFeed(s){
-  const items = [];
-  s.chapters.slice(-3).reverse().forEach(c=>{const r=chapterResolved(c);items.push({icon:I.play,color:"var(--accent)",tone:"accent",title:`New chapter — ${c.title}`,desc:`Chapter ${c.n} · ${c.wordCount || (c.readTime * 220)} words${c.state==='early'?' · early access for members':''}`,meta:[c.arc,isReadable(r)?"Readable now":accessTag(r)[1]],act:`data-read="${c.id}"`,cta:isReadable(r)?"Read":accessTag(r)[3]});});
-  return items.map(it=>`<button class="feed-item" ${it.act||""}>${it.thumb?`<span class="fthumb">${D.FIG[it.thumb]||""}</span>`:`<span class="fico" style="background:color-mix(in srgb,${it.color} 16%, transparent);color:${it.color}">${it.icon}</span>`}<span class="fbody"><span class="ftop"><span class="ft">${it.title}</span></span><span class="fd">${it.desc}</span><span class="fmeta">${(it.meta||[]).map(m=>`<span>${m}</span>`).join("")}</span></span><span class="btn sm ${it.tone==='accent'?'story':''}" style="flex:0 0 auto">${it.cta}</span></button>`).join("");
-}
-
-function themeSwatches(){
-  return `<div class="theme-swatches">${THEMES.map(t=>`<button class="swatch ${store.theme===t.id?'active':''}" data-site-theme="${t.id}"><span class="dot" style="background:${t.dot}"></span><span class="nm">${t.name}</span><span class="ck">${I.check}</span></button>`).join("")}</div>`;
 }

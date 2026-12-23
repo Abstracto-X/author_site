@@ -44,7 +44,7 @@ VIEWS.story = function(){
           </div>
         </aside>
         <div class="story-main">
-          ${synopsis?`<section class="reader-panel story-synopsis-panel"><div class="rh-kicker">Synopsis</div><p class="story-tagline">${esc(synopsis)}</p></section>`:""}
+          ${synopsis?`<section class="reader-panel story-synopsis-panel"><div class="rh-kicker">Synopsis</div>${formatStorySynopsis(synopsis)}</section>`:""}
           ${readerEmptyState("book","No chapters published yet","This story is live in the archive, but no chapters have been published yet.")}
         </div>
       </div>
@@ -78,7 +78,7 @@ VIEWS.story = function(){
         <div class="story-sidebar-progress">
           <div class="between" style="align-items:center;margin-bottom:8px">
             <span class="faint" style="font-size:.74rem;font-weight:600;text-transform:uppercase;letter-spacing:.05em">Reading progress</span>
-            <span style="font-family:var(--serif);font-size:.86rem;font-weight:600">${readCount}/${total} (${pct}%)</span>
+            <span style="font-family:var(--serif);font-size:.86rem;font-weight:600;white-space:nowrap">${readCount}/${total} (${pct}%)</span>
           </div>
           ${progressBar(pct)}
           <div class="story-progress-meta">
@@ -97,7 +97,7 @@ VIEWS.story = function(){
         <section class="reader-panel story-synopsis-panel">
           <div class="rh-kicker">About this story</div>
           <h2 class="story-main-heading">${esc(s.title)}</h2>
-          <p class="story-tagline">${esc(synopsis || "Explore the published chapters and artwork in this archive.")}</p>
+          ${formatStorySynopsis(synopsis || "Explore the published chapters and artwork in this archive.")}
           <div class="story-cta-bar">
             <button class="btn primary" ${startAttr}>
               ${lastRead ? `${I.play}Continue — ${esc(lastRead.ch.title)}` : startReadable ? `${I.play}Start reading` : `${I.lock}Unlock chapters`}
@@ -141,6 +141,26 @@ VIEWS.story = function(){
 };
 
 /* ============ CHAPTER CATALOG ============ */
+function getFilteredTocChapters(s){
+  const sortOrder = store.filters.chapterSort || "asc";
+  const base = sortOrder === "desc" ? [...s.chapters].reverse() : [...s.chapters];
+  const q = String((typeof State !== "undefined" && State.tocSearch) || "").trim().toLowerCase();
+  if (!q) return base;
+  return base.filter(ch => {
+    const parts = typeof formatTocChapterParts === "function" ? formatTocChapterParts(ch) : { num: String(ch.n || ""), fullHeading: String(ch.title || "") };
+    const hay = `${parts.num} ${parts.fullHeading} ${ch.title || ""} ${ch.arc || ""}`.toLowerCase();
+    return hay.includes(q);
+  });
+}
+function renderTocGridMarkup(story){
+  const s = story || (typeof getActiveStory === "function" ? getActiveStory() : null);
+  if (!s) return "";
+  const filtered = getFilteredTocChapters(s);
+  if (!filtered.length) {
+    return `<div class="toc-empty" data-toc-count="0">${readerEmptyState("search", "No chapters match", "Try a different chapter number or title keyword.")}</div>`;
+  }
+  return `<div class="toc-grid" data-toc-count="${filtered.length}">${filtered.map(c => chapterTocRow(c, s)).join("")}</div>`;
+}
 VIEWS.chapters = function(){
   const s=bySlug(route.params.slug); if(!s) return notFound("Story");
   setStoryAccent(s);
@@ -152,19 +172,41 @@ VIEWS.chapters = function(){
   </div>`;
 
   const sortOrder = store.filters.chapterSort || "asc";
-  const chapters = sortOrder === "desc" ? [...s.chapters].reverse() : [...s.chapters];
+  const filtered = getFilteredTocChapters(s);
   const readableCount = s.chapters.filter(c=>isReadable(chapterResolved(c))).length;
   const sortControls = `<div class="reader-segmented" role="group" aria-label="Chapter order">
     <button type="button" class="btn sm ${sortOrder === 'asc' ? 'story' : 'ghost'}" data-chapter-sort="asc" aria-pressed="${sortOrder === 'asc'}">Chapter 1 → ${s.chapters.length}</button>
     <button type="button" class="btn sm ${sortOrder === 'desc' ? 'story' : 'ghost'}" data-chapter-sort="desc" aria-pressed="${sortOrder === 'desc'}">Newest first</button>
   </div>`;
 
+  const latestCh = s.chapters.reduce((best, ch) => {
+    if (!best) return ch;
+    const bp = Number(best.reading_position ?? best.n ?? 0);
+    const cp = Number(ch.reading_position ?? ch.n ?? 0);
+    return cp >= bp ? ch : best;
+  }, null) || s.chapters[s.chapters.length - 1];
+  const latestR = chapterResolved(latestCh);
+  const latestAct = isReadable(latestR)
+    ? `data-read="${esc(latestCh.id)}"`
+    : (latestR.state === "preview" ? `data-preview="${esc(latestCh.id)}"` : `data-lock="${esc(latestCh.id)}"`);
+  const latestParts = typeof formatTocChapterParts === "function" ? formatTocChapterParts(latestCh) : { fullHeading: latestCh.title };
+  const latestRelTime = typeof relativeReleaseTime === "function"
+    ? relativeReleaseTime(latestCh.updated_at || latestCh.created_at || latestCh.publicDate)
+    : fmtDate(latestCh.updated_at || latestCh.created_at || latestCh.publicDate);
+
   return `<div class="reader-workspace chapters-workspace" style="${storyAccentVars(s)}">
     ${storySubnav(s, "chapters")}
     ${readerPageHeading("Chapter Catalog", `${s.chapters.length} chapters · ${readableCount} readable for you now`, sortControls)}
-    <div class="chapter-catalog-grid">
-      ${chapters.map(c => chapterGridCard(c, s)).join("")}
+    <div class="toc-latest-bar">
+      <span class="toc-latest-label">Latest Release :</span>
+      <button type="button" class="toc-latest-link" ${latestAct}>${esc(latestParts.fullHeading)}</button>
+      ${latestRelTime ? `<span class="toc-latest-time">${esc(latestRelTime)}</span>` : ""}
     </div>
+    <div class="toc-toolbar">
+      <input type="search" id="toc-search-input" class="pill-input toc-search" placeholder="Filter chapters by number or title…" value="${esc((typeof State !== "undefined" && State.tocSearch) || "")}" aria-label="Filter chapters">
+      <div class="toc-volume-head"><span>${esc(s.arc || "Volume 1")}</span><span class="toc-count-label">${filtered.length} chapters</span></div>
+    </div>
+    <div id="toc-grid-host">${renderTocGridMarkup(s)}</div>
   </div>`;
 };
 
@@ -192,50 +234,50 @@ function chapterTierStyle(ch) {
   return `--chapter-tier-rgb:${visual.rgb};--chapter-tier-accent:${visual.accent};`;
 }
 
-function chapterGridCard(ch, story) {
+function chapterTocRow(ch, story) {
   const r = chapterResolved(ch);
   const prog = store.progress[ch.id];
   const read = store.readMarked[ch.id] || (prog && prog.pct >= 100);
-  const now_ = prog && prog.pct > 0 && prog.pct < 100;
+  const now_ = !read && prog && prog.pct > 0 && prog.pct < 100;
   const illus = hasImages(ch);
   const locked = !isReadable(r);
-  const act = isReadable(r) ? `data-read="${ch.id}"` : (r.state === 'preview' ? `data-preview="${ch.id}"` : `data-lock="${ch.id}"`);
-  
-  const statusIcon = read
-    ? `<span style="color:var(--good); display:inline-flex;">${I.check}</span>`
-    : (locked
-      ? `<span style="color:${getLockColor(ch)}; display:inline-flex;">${I.lock}</span>`
-      : `<span style="opacity:0.35; display:inline-flex;">${I.book}</span>`);
-  
-  const tierClass = locked ? getLockTierClass(ch) : "";
+  const act = isReadable(r) ? `data-read="${esc(ch.id)}"` : (r.state === "preview" ? `data-preview="${esc(ch.id)}"` : `data-lock="${esc(ch.id)}"`);
+  const parts = typeof formatTocChapterParts === "function"
+    ? formatTocChapterParts(ch)
+    : { num: String(ch.n || "—"), fullHeading: typeof formatChapterHeading === "function" ? formatChapterHeading(ch) : ch.title };
   const tierVisual = chapterTierVisual(ch);
-  const heading = typeof formatChapterHeading === "function" ? formatChapterHeading(ch) : ch.title;
   const countdownHtml = locked && typeof renderUnlockCountdownPill === "function" ? renderUnlockCountdownPill(ch, { compact: true }) : "";
-  
-  return `
-  <div class="chapter-card chapter-access-coded ${read?'read':''} ${locked?'locked':''} ${tierClass} ${now_?'now':''}" style="${story?storyAccentVars(story):''}${chapterTierStyle(ch)}" ${act}>
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; width:100%;">
-      <div style="display:flex; align-items:center; justify-content:center; width:28px; height:28px; border-radius:50%; background:var(--surface-2); border:1px solid var(--border-2); color:var(--text-dim);">
-        ${statusIcon}
-      </div>
-      <div style="display:flex; gap:6px; align-items:center;">
-        <span class="badge chapter-tier-badge" style="font-size:0.68rem; padding:2px 8px; border-radius:12px;">${esc(tierVisual.label)}</span>
-        ${ch.is_nsfw ? `<span class="badge mature" style="background:rgba(251,110,184,0.14); color:#fb6eb8; border:1px solid rgba(251,110,184,0.32); font-size:0.68rem; padding:2px 8px; border-radius:12px;">18+</span>` : ''}
-        ${r.isEarly ? `<span class="badge early" style="background:rgba(224,138,74,0.12); color:var(--early); border:1px solid rgba(224,138,74,0.2); font-size:0.68rem; padding:2px 8px; border-radius:12px;">Early</span>` : ''}
-        ${illus ? `<span class="badge illus" style="background:rgba(111,182,201,0.12); color:var(--frost, #6fb6c9); border:1px solid rgba(111,182,201,0.2); font-size:0.68rem; padding:2px 8px; border-radius:12px;">Illus</span>` : ''}
-        <button class="chapter-share" type="button" data-act="share-chapter" data-chapter-id="${ch.id}" aria-label="Share direct link to ${esc(heading)}" title="Share chapter link">${I.share}</button>
-      </div>
-    </div>
-    <div class="chapter-card-body" style="display:flex; flex-direction:column; flex-grow:1;">
-      <div class="chapter-card-title">${esc(heading)}</div>
-      <div class="chapter-card-meta">
-        <span style="display:inline-flex; align-items:center; gap:4px;">${icon('clock')}${ch.wordCount || (ch.readTime * 220)} words</span>
-        ${ch.state === 'key' ? `<span style="color:var(--key); display:inline-flex; align-items:center; gap:4px;">${icon('key')}Key</span>` : ''}
-      </div>
-      ${countdownHtml ? `<div class="chapter-card-countdown">${countdownHtml}</div>` : ''}
-      ${locked && reasonFor(ch, r) ? `<div class="chapter-card-reason">${esc(reasonFor(ch, r))}</div>` : ''}
-    </div>
-  </div>`;
+
+  const relTime = typeof relativeReleaseTime === "function"
+    ? relativeReleaseTime(ch.publicDate || ch.updated_at || ch.created_at)
+    : fmtDate(ch.publicDate || ch.updated_at || ch.created_at);
+  const words = Number(ch.wordCount || (ch.readTime * 220) || 0);
+  const metaItems = [];
+  if (relTime) metaItems.push(`<span>${esc(relTime)}</span>`);
+  if (words > 0) metaItems.push(`<span>${words.toLocaleString()} words</span>`);
+  if (illus) metaItems.push(`<span>Illustrated</span>`);
+  const metaParts = metaItems.join(`<span aria-hidden="true">·</span>`);
+
+  const isPublicSfw = !ch.required_tier_id && !ch.is_nsfw && !ch.maturePassWindow && ch.required_tier_slug !== "webnovel-pass" && !locked;
+  const badges = [];
+  if (!isPublicSfw) {
+    const lockIc = locked ? `<span class="toc-lock-ic" aria-hidden="true">${I.lock}</span>` : "";
+    badges.push(`<span class="toc-tier-pill">${lockIc}${esc(tierVisual.label)}</span>`);
+    if (ch.is_nsfw && !/mature/i.test(tierVisual.label)) {
+      badges.push(`<span class="toc-nsfw-pill">18+</span>`);
+    }
+  }
+  if (read) {
+    badges.push(`<span class="toc-read-mark" aria-label="Read" title="Read">✓</span>`);
+  } else if (now_) {
+    badges.push(`<span class="toc-progress-pill">${Math.round(prog.pct)}%</span>`);
+  }
+  const badgesHtml = badges.join("");
+
+  return `<div class="toc-row chapter-access-coded ${read?'is-read':now_?'in-progress':'is-unread'} ${locked?'is-locked':''}" style="${story?storyAccentVars(story):''}${chapterTierStyle(ch)}"><button type="button" class="toc-row-main" ${act}><span class="toc-num">${esc(parts.num)}</span><span class="toc-body"><span class="toc-title">${esc(parts.fullHeading)}</span><span class="toc-meta">${metaParts}</span>${countdownHtml ? `<span class="toc-countdown">${countdownHtml}</span>` : ''}</span><span class="toc-badges">${badgesHtml}</span></button><button class="chapter-share toc-share" type="button" data-act="share-chapter" data-chapter-id="${esc(ch.id)}" aria-label="Share direct link to ${esc(parts.fullHeading)}" title="Share chapter link">${I.share}</button></div>`;
+}
+function chapterGridCard(ch, story) {
+  return chapterTocRow(ch, story);
 }
 
 function chapterRow(ch, story){
@@ -446,12 +488,12 @@ function readerFull(ch, story, index, r){
   const blocks = ch.content || ch.preview || (ch.excerpt ? [{t:"p",v:ch.excerpt}] : [{t:"p",v:"The full text of this chapter will appear here once it is published."}]);
   const next = story.chapters[index+1];
   const nr = next?chapterResolved(next):null;
-  const statsSpan = isAdmin() ? ` &middot; <span class="admin-stats" style="color:var(--accent); font-weight:bold;"><i class="fa-solid fa-eye"></i> ${ch.views || 0} views</span>` : '';
+  const statsSpan = isAdmin() ? ` &middot; <span class="admin-stats" style="color:var(--accent); font-weight:bold; display:inline-flex; align-items:center; gap:4px;"><span style="display:inline-flex; width:14px; height:14px;">${I.eye}</span> ${ch.views || 0} views</span>` : '';
   const matureBadge = ch.is_nsfw ? ` <span class="badge mature" style="background:color-mix(in srgb, var(--read-mature, #fb7185) 12%, transparent); color:var(--read-mature, #fb7185); border:1px solid color-mix(in srgb, var(--read-mature, #fb7185) 30%, transparent); font-size:0.68rem; padding:2px 8px; border-radius:12px; vertical-align:middle; margin-left:6px;">18+ Mature</span>` : '';
   return readerShell(themeClass, `
-    <h1 class="ch-title">${ch.title}${matureBadge}</h1>
-    <div class="ch-by">${story.title} &middot; ${ch.wordCount || (ch.readTime * 220)} words &middot; ${r.isEarly?'Early access until '+fmtDate(ch.publicDate):'Unlocked'}${statsSpan}</div>
-    ${ch.arc?`<div class="faint" style="font-size:.72rem;text-transform:uppercase;letter-spacing:.12em;margin-bottom:24px">${ch.arc}</div>`:""}
+    <h1 class="ch-title">${esc(ch.title)}${matureBadge}</h1>
+    <div class="ch-by">${esc(story.title)} &middot; ${ch.wordCount || (ch.readTime * 220)} words &middot; ${r.isEarly?'Early access until '+fmtDate(ch.publicDate):'Unlocked'}${statsSpan}</div>
+    ${ch.arc?`<div class="faint" style="font-size:.72rem;text-transform:uppercase;letter-spacing:.12em;margin-bottom:24px">${esc(ch.arc)}</div>`:""}
     
     ${readerNavButtons(ch, story, index)}
     
@@ -590,7 +632,7 @@ function endOfChapter(ch, story, next, nr){
       <button class="btn sm ghost" data-act="reader-markread">${store.readMarked[ch.id]?I.check:'✓'}Mark read</button>
     </div>
     <div class="card tinted" style="max-width:440px;margin:0 auto">
-      ${next?`<div class="between"><div style="min-width:0"><div class="faint" style="font-size:.7rem;text-transform:uppercase;letter-spacing:.1em">Next chapter</div><div style="font-family:var(--serif);font-weight:600;margin-top:2px">${next.title}</div><div class="faint" style="font-size:.74rem;margin-top:2px">${axInline(nr)} &middot; ${next.wordCount || (next.readTime * 220)} words</div></div>${isReadable(nr)?`<button class="btn sm story" data-read="${next.id}">${I.play}Read</button>`:`<button class="btn sm" data-lock="${next.id}">${accessTag(nr)[3]}</button>`}</div>`
+      ${next?`<div class="between"><div style="min-width:0"><div class="faint" style="font-size:.7rem;text-transform:uppercase;letter-spacing:.1em">Next chapter</div><div style="font-family:var(--serif);font-weight:600;margin-top:2px">${esc(next.title)}</div><div class="faint" style="font-size:.74rem;margin-top:2px">${axInline(nr)} &middot; ${next.wordCount || (next.readTime * 220)} words</div></div>${isReadable(nr)?`<button class="btn sm story" data-read="${next.id}">${I.play}Read</button>`:`<button class="btn sm" data-lock="${next.id}">${accessTag(nr)[3]}</button>`}</div>`
       :`<div class="center"><div class="faint" style="font-size:.74rem">You've reached the latest chapter.</div><button class="btn sm" data-nav="/story/${story.slug}" style="margin-top:8px">${I.book}Back to book</button></div>`}
     </div>
   </div>`;
@@ -631,7 +673,7 @@ VIEWS.recap = function(){
       <section class="reader-panel">
         <div class="rh-kicker">Spoiler-free premise</div>
         <h2>${esc(s.title)}</h2>
-        <p class="story-tagline">${esc(s.recapSafe || s.premise || "No public recap has been written yet.")}</p>
+        ${formatStorySynopsis(s.recapSafe || s.premise || "No public recap has been written yet.")}
       </section>
       <section class="reader-panel">
         <div class="rh-kicker">Archive status</div>
