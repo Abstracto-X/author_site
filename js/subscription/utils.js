@@ -436,39 +436,45 @@ function relativeReleaseTime(iso){
 }
 function formatTocChapterParts(ch){
   const rawTitle = String(ch?.title || "").trim();
-  const prefixRe = /^chapter\s+(\d+(?:\.\d+)?(?:\s*\+\s*\d+)?)\s*[:.\-–—]?\s*/i;
-  const numbered = rawTitle.match(prefixRe);
-  const hasExplicitDisp = ch && ch.display_number != null && String(ch.display_number).trim() !== "";
   const explicitNullDisp = !!(ch && Object.prototype.hasOwnProperty.call(ch, "display_number") && ch.display_number === null);
-  let num = "";
-  if (hasExplicitDisp) {
-    num = String(ch.display_number).trim();
-  } else if (numbered) {
-    num = numbered[1].replace(/\s/g, "");
-  } else if (explicitNullDisp) {
-    num = "";
-  } else if (ch && ch.n != null && ch.n !== "") {
-    num = String(ch.n);
-  }
-  let rest = rawTitle;
+  const rawTocIndex = [ch?.display_number, ch?.reading_position, ch?.n]
+    .find(v => v != null && String(v).trim() !== "");
+  const tocIndex = rawTocIndex != null ? String(rawTocIndex).trim() : (explicitNullDisp ? "★" : "—");
+  const hasRealTocIndex = tocIndex !== "—" && tocIndex !== "★";
+
+  const stutterRe = /^chapter\s+\d+(?:\.\d+)?(?:\s*\+\s*\d+)?\s*[:.\-–—]\s*(?=chapter\s+\d)/i;
+  let deduped = rawTitle;
   let guard = 0;
-  while (prefixRe.test(rest) && guard < 4) {
-    rest = rest.replace(prefixRe, "").trim();
+  while (stutterRe.test(deduped) && guard < 4) {
+    deduped = deduped.replace(stutterRe, "").trim();
     guard++;
   }
-  const cleanSubtitle = rest || rawTitle;
-  const badgeNum = num || (explicitNullDisp ? "★" : "—");
-  let fullHeading = rawTitle;
-  if (num) {
-    if (rest && rest !== rawTitle) fullHeading = `Chapter ${num}: ${rest}`;
-    else if (numbered && !rest) fullHeading = `Chapter ${num}`;
-    else if (!numbered && rawTitle) fullHeading = `Chapter ${num}: ${rawTitle}`;
-  } else if (rest) {
-    fullHeading = rest;
+
+  const chapterPrefixMatch = deduped.match(/^chapter\s+(\d+(?:\.\d+)?(?:\s*\+\s*\d+)?)\b/i);
+  let num;
+  let fullHeading;
+  let cleanSubtitle;
+  if (chapterPrefixMatch) {
+    num = chapterPrefixMatch[1].replace(/\s+/g, "");
+    fullHeading = deduped;
+    const subMatch = deduped.match(/^chapter\s+\d+(?:\.\d+)?(?:\s*\+\s*\d+)?\s*[:.\-–—]\s*(.+)$/i);
+    cleanSubtitle = subMatch && subMatch[1].trim() ? subMatch[1].trim() : deduped;
+  } else {
+    num = tocIndex;
+    cleanSubtitle = deduped;
+    if (!deduped) {
+      fullHeading = hasRealTocIndex ? `Chapter ${tocIndex}` : "";
+    } else if (/^(\[|prologue|epilogue|interlude|side\s+story|bonus)/i.test(deduped) || !hasRealTocIndex) {
+      fullHeading = deduped;
+    } else {
+      fullHeading = `Chapter ${tocIndex}: ${deduped}`;
+    }
   }
+
   return {
-    num: badgeNum,
-    rawNum: num,
+    tocIndex,
+    num,
+    rawNum: num !== "—" && num !== "★" ? num : "",
     cleanSubtitle,
     fullHeading
   };

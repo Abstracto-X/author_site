@@ -344,20 +344,57 @@ test('formatStorySynopsis renders paragraphs, system lines, safe escaping, and c
   assert.match(collapsible, /aria-expanded="false"/);
 });
 
-test('formatTocChapterParts deduplicates repeated chapter prefixes and preserves combined numbers', () => {
+test('formatTocChapterParts deduplicates repeated chapter prefixes and preserves offset/combined numbers', () => {
   const h = harness();
   const stutter = h.run(`formatTocChapterParts({ title: "Chapter 91: Chapter 94: What Is It?", n: 91 })`);
-  assert.equal(stutter.num, '91');
+  assert.equal(stutter.tocIndex, '91');
+  assert.equal(stutter.num, '94');
   assert.equal(stutter.cleanSubtitle, 'What Is It?');
-  assert.equal(stutter.fullHeading, 'Chapter 91: What Is It?');
+  assert.equal(stutter.fullHeading, 'Chapter 94: What Is It?');
 
   const combined = h.run(`formatTocChapterParts({ title: "Chapter 78+79: Combined", n: 80 })`);
+  assert.equal(combined.tocIndex, '80');
   assert.equal(combined.num, '78+79');
   assert.equal(combined.cleanSubtitle, 'Combined');
   assert.equal(combined.fullHeading, 'Chapter 78+79: Combined');
+
+  const combinedRow = h.run(`formatTocChapterParts({ n: 11, display_number: "11", title: "Chapter 11+12" })`);
+  assert.equal(combinedRow.tocIndex, '11');
+  assert.equal(combinedRow.num, '11+12');
+  assert.equal(combinedRow.cleanSubtitle, 'Chapter 11+12');
+  assert.equal(combinedRow.fullHeading, 'Chapter 11+12');
+
+  const offsetRow = h.run(`formatTocChapterParts({ n: 12, display_number: "12", title: "Chapter 13" })`);
+  assert.equal(offsetRow.tocIndex, '12');
+  assert.equal(offsetRow.num, '13');
+  assert.equal(offsetRow.cleanSubtitle, 'Chapter 13');
+  assert.equal(offsetRow.fullHeading, 'Chapter 13');
+
+  const bonusParen = h.run(`formatTocChapterParts({ n: 9, display_number: "9", title: "Chapter 9 (Bonus Extra Long Chapter)" })`);
+  assert.equal(bonusParen.tocIndex, '9');
+  assert.equal(bonusParen.num, '9');
+  assert.equal(bonusParen.cleanSubtitle, 'Chapter 9 (Bonus Extra Long Chapter)');
+  assert.equal(bonusParen.fullHeading, 'Chapter 9 (Bonus Extra Long Chapter)');
+
+  const offsetNamed = h.run(`formatTocChapterParts({ n: 95, display_number: "95", title: "Chapter 107: Five Guns and No Kevlar" })`);
+  assert.equal(offsetNamed.tocIndex, '95');
+  assert.equal(offsetNamed.num, '107');
+  assert.equal(offsetNamed.cleanSubtitle, 'Five Guns and No Kevlar');
+  assert.equal(offsetNamed.fullHeading, 'Chapter 107: Five Guns and No Kevlar');
+
+  const prologue = h.run(`formatTocChapterParts({ n: 1, display_number: "1", title: "Prologue: Outbreak" })`);
+  assert.equal(prologue.tocIndex, '1');
+  assert.equal(prologue.num, '1');
+  assert.equal(prologue.fullHeading, 'Prologue: Outbreak');
+
+  const unprefixed = h.run(`formatTocChapterParts({ n: 2, display_number: "2", title: "Into the Mansion" })`);
+  assert.equal(unprefixed.tocIndex, '2');
+  assert.equal(unprefixed.num, '2');
+  assert.equal(unprefixed.cleanSubtitle, 'Into the Mansion');
+  assert.equal(unprefixed.fullHeading, 'Chapter 2: Into the Mansion');
 });
 
-test('VIEWS.chapters renders Webnovel TOC chrome and hides noisy Public pills on free SFW rows', () => {
+test('VIEWS.chapters renders Webnovel TOC chrome, preserves tocIndex/fullHeading, syncs count label, and hides Public pills on free SFW rows', () => {
   const h = harness();
   h.run('route.params.slug="story"');
   const html = h.run('VIEWS.chapters()');
@@ -365,6 +402,11 @@ test('VIEWS.chapters renders Webnovel TOC chrome and hides noisy Public pills on
   assert.match(html, /id="toc-search-input"/);
   assert.match(html, /class="toc-grid"/);
   assert.match(html, /class="toc-row /);
+  assert.match(html, /class="toc-count-label">32 chapters</);
+
+  const singleHtml = h.run('State.tocSearch="Chapter 32:";VIEWS.chapters()');
+  assert.match(singleHtml, /class="toc-count-label">1 chapter</);
+  h.run('State.tocSearch=""');
 
   const freeRow = h.run('chapterTocRow(D.STORIES[0].chapters[0], D.STORIES[0])');
   assert.doesNotMatch(freeRow, /toc-tier-pill/);
@@ -373,4 +415,16 @@ test('VIEWS.chapters renders Webnovel TOC chrome and hides noisy Public pills on
   const lockedRow = h.run('chapterTocRow(D.STORIES[0].chapters[1], D.STORIES[0])');
   assert.match(lockedRow, /class="toc-tier-pill"/);
   assert.match(lockedRow, /Resident Tyrant/);
+
+  const combinedTocRow = h.run('chapterTocRow({ id:"ch11", n:11, display_number:"11", title:"Chapter 11+12", state:"free", wordCount:3469 }, D.STORIES[0])');
+  assert.match(combinedTocRow, /<span class="toc-num">11<\/span>/);
+  assert.match(combinedTocRow, /<span class="toc-title">Chapter 11\+12<\/span>/);
+
+  const offsetTocRow = h.run('chapterTocRow({ id:"ch12", n:12, display_number:"12", title:"Chapter 13", state:"free", wordCount:2796 }, D.STORIES[0])');
+  assert.match(offsetTocRow, /<span class="toc-num">12<\/span>/);
+  assert.match(offsetTocRow, /<span class="toc-title">Chapter 13<\/span>/);
+
+  const eventsSrc = read('js/subscription/events.js');
+  assert.match(eventsSrc, /data-toc-count/);
+  assert.match(eventsSrc, /toc-count-label/);
 });

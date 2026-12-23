@@ -446,6 +446,17 @@ html[data-theme="evil"] body:not(.in-reader):not(.in-studio) :is(.btn.ghost,.btn
   border-color: #e5192b;
   color: #fff;
 }
+html[data-theme="evil"] body:not(.in-reader):not(.in-studio) .rh-actions {
+  gap: 8px;
+}
+html[data-theme="evil"] body:not(.in-reader):not(.in-studio) .rh-actions .btn {
+  padding-inline: 12px;
+}
+html[data-theme="evil"] body:not(.in-reader):not(.in-studio) .rh-actions :is(.btn.story,.btn.primary) {
+  border-width: 0 18px;
+  border-image-width: 0 18px;
+  padding-inline: 8px;
+}
 /* Loading / Progress Bars & Section Dividers with Gothic Filigree */
 html[data-theme="evil"] body:not(.in-reader):not(.in-studio) .bar {
   position: relative;

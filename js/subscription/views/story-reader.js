@@ -147,8 +147,8 @@ function getFilteredTocChapters(s){
   const q = String((typeof State !== "undefined" && State.tocSearch) || "").trim().toLowerCase();
   if (!q) return base;
   return base.filter(ch => {
-    const parts = typeof formatTocChapterParts === "function" ? formatTocChapterParts(ch) : { num: String(ch.n || ""), fullHeading: String(ch.title || "") };
-    const hay = `${parts.num} ${parts.fullHeading} ${ch.title || ""} ${ch.arc || ""}`.toLowerCase();
+    const parts = typeof formatTocChapterParts === "function" ? formatTocChapterParts(ch) : { tocIndex: String(ch.display_number ?? ch.reading_position ?? ch.n ?? ""), num: String(ch.n || ""), fullHeading: String(ch.title || "") };
+    const hay = `${parts.tocIndex || ""} ${parts.num} ${parts.fullHeading} ${ch.title || ""} ${ch.arc || ""}`.toLowerCase();
     return hay.includes(q);
   });
 }
@@ -204,7 +204,7 @@ VIEWS.chapters = function(){
     </div>
     <div class="toc-toolbar">
       <input type="search" id="toc-search-input" class="pill-input toc-search" placeholder="Filter chapters by number or title…" value="${esc((typeof State !== "undefined" && State.tocSearch) || "")}" aria-label="Filter chapters">
-      <div class="toc-volume-head"><span>${esc(s.arc || "Volume 1")}</span><span class="toc-count-label">${filtered.length} chapters</span></div>
+      <div class="toc-volume-head"><span>${esc(s.arc || "Volume 1")}</span><span class="toc-count-label">${filtered.length} chapter${filtered.length === 1 ? "" : "s"}</span></div>
     </div>
     <div id="toc-grid-host">${renderTocGridMarkup(s)}</div>
   </div>`;
@@ -244,7 +244,7 @@ function chapterTocRow(ch, story) {
   const act = isReadable(r) ? `data-read="${esc(ch.id)}"` : (r.state === "preview" ? `data-preview="${esc(ch.id)}"` : `data-lock="${esc(ch.id)}"`);
   const parts = typeof formatTocChapterParts === "function"
     ? formatTocChapterParts(ch)
-    : { num: String(ch.n || "—"), fullHeading: typeof formatChapterHeading === "function" ? formatChapterHeading(ch) : ch.title };
+    : { tocIndex: String(ch.display_number ?? ch.reading_position ?? ch.n ?? "—"), num: String(ch.n || "—"), fullHeading: typeof formatChapterHeading === "function" ? formatChapterHeading(ch) : ch.title };
   const tierVisual = chapterTierVisual(ch);
   const countdownHtml = locked && typeof renderUnlockCountdownPill === "function" ? renderUnlockCountdownPill(ch, { compact: true }) : "";
 
@@ -274,7 +274,7 @@ function chapterTocRow(ch, story) {
   }
   const badgesHtml = badges.join("");
 
-  return `<div class="toc-row chapter-access-coded ${read?'is-read':now_?'in-progress':'is-unread'} ${locked?'is-locked':''}" style="${story?storyAccentVars(story):''}${chapterTierStyle(ch)}"><button type="button" class="toc-row-main" ${act}><span class="toc-num">${esc(parts.num)}</span><span class="toc-body"><span class="toc-title">${esc(parts.fullHeading)}</span><span class="toc-meta">${metaParts}</span>${countdownHtml ? `<span class="toc-countdown">${countdownHtml}</span>` : ''}</span><span class="toc-badges">${badgesHtml}</span></button><button class="chapter-share toc-share" type="button" data-act="share-chapter" data-chapter-id="${esc(ch.id)}" aria-label="Share direct link to ${esc(parts.fullHeading)}" title="Share chapter link">${I.share}</button></div>`;
+  return `<div class="toc-row chapter-access-coded ${read?'is-read':now_?'in-progress':'is-unread'} ${locked?'is-locked':''}" style="${story?storyAccentVars(story):''}${chapterTierStyle(ch)}"><button type="button" class="toc-row-main" ${act}><span class="toc-num">${esc(parts.tocIndex || parts.num)}</span><span class="toc-body"><span class="toc-title">${esc(parts.fullHeading)}</span><span class="toc-meta">${metaParts}</span>${countdownHtml ? `<span class="toc-countdown">${countdownHtml}</span>` : ''}</span><span class="toc-badges">${badgesHtml}</span></button><button class="chapter-share toc-share" type="button" data-act="share-chapter" data-chapter-id="${esc(ch.id)}" aria-label="Share direct link to ${esc(parts.fullHeading)}" title="Share chapter link">${I.share}</button></div>`;
 }
 function chapterGridCard(ch, story) {
   return chapterTocRow(ch, story);

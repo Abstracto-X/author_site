@@ -537,12 +537,22 @@ function delegate(){
           const result = renderTocGridMarkup(story);
           if (typeof result === "string") {
             host.innerHTML = result;
+            const countEl = document.querySelector(".toc-count-label");
+            if (countEl) {
+              const countAttr = host.firstElementChild?.getAttribute?.("data-toc-count");
+              const count = countAttr != null
+                ? Number(countAttr)
+                : (typeof getFilteredTocChapters === "function" && story ? getFilteredTocChapters(story).length : host.querySelectorAll(".toc-row").length);
+              if (Number.isFinite(count)) {
+                countEl.textContent = `${count} chapter${count === 1 ? "" : "s"}`;
+              }
+            }
           } else if (result && typeof result === "object") {
             if (typeof result.html === "string") host.innerHTML = result.html;
             const countEl = document.querySelector(".toc-count-label");
             if (countEl) {
               if (result.countLabel != null) countEl.textContent = result.countLabel;
-              else if (result.count != null) countEl.textContent = result.total != null ? `${result.count} of ${result.total} chapters` : `${result.count} chapter${result.count === 1 ? "" : "s"}`;
+              else if (result.count != null) countEl.textContent = `${result.count} chapter${result.count === 1 ? "" : "s"}`;
             }
           }
           if (typeof setupUnlockCountdowns === "function") setupUnlockCountdowns();
