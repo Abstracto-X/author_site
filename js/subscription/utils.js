@@ -495,7 +495,7 @@ function formatStorySynopsis(raw, opts = {}){
     .filter(Boolean);
   if (!paras.length) return "";
 
-  const renderParas = list => list.map(para => {
+  const fullHtml = paras.map(para => {
     const lines = para.split("\n").map(l => l.trim()).filter(Boolean);
     const parts = lines.map(line => {
       const escaped = esc(line);
@@ -512,64 +512,7 @@ function formatStorySynopsis(raw, opts = {}){
     return `<p class="synopsis-para">${inner}</p>`;
   }).join("");
 
-  const fullHtml = renderParas(paras);
-  const collapsible = !!opts.collapsible;
-  if (!collapsible) {
-    return `<div class="story-tagline story-synopsis-prose" data-synopsis-box>${fullHtml}</div>`;
-  }
-
-  const maxParas = Math.max(1, Number(opts.maxParas) || 2);
-  const previewChars = Math.max(60, Number(opts.previewChars) || 380);
-  const totalChars = paras.reduce((sum, p) => sum + p.length, 0);
-  let hasMore = paras.length > maxParas || totalChars > previewChars;
-  let previewHtml = fullHtml;
-
-  if (hasMore) {
-    const previewParas = [];
-    let usedChars = 0;
-    let truncated = false;
-    for (let i = 0; i < paras.length && i < maxParas; i++) {
-      const p = paras[i];
-      if (usedChars + p.length <= previewChars) {
-        previewParas.push(p);
-        usedChars += p.length;
-      } else {
-        const remaining = previewChars - usedChars;
-        if (previewParas.length === 0 || remaining >= 60) {
-          const budget = Math.max(80, remaining);
-          const slice = p.slice(0, budget + 1);
-          const minCut = Math.floor(budget * 0.5);
-          let cutIdx = -1;
-          const sentenceRe = /[.!?…](?:\s|$)|\n/g;
-          let m;
-          while ((m = sentenceRe.exec(slice)) !== null) {
-            const end = m[0] === "\n" ? m.index : m.index + 1;
-            if (end >= minCut && end <= budget) cutIdx = end;
-          }
-          let excerpt;
-          if (cutIdx > 0) {
-            excerpt = p.slice(0, cutIdx).trim();
-            if (!/[.!?…]$/.test(excerpt)) excerpt += "…";
-          } else {
-            const spaceIdx = slice.lastIndexOf(" ", budget);
-            excerpt = (spaceIdx >= minCut ? p.slice(0, spaceIdx) : p.slice(0, budget)).trim().replace(/[,;:\-–—]+$/, "") + "…";
-          }
-          previewParas.push(excerpt);
-          truncated = true;
-        } else {
-          truncated = true;
-        }
-        break;
-      }
-    }
-    hasMore = truncated || previewParas.length < paras.length;
-    if (hasMore && previewParas.length) previewHtml = renderParas(previewParas);
-  }
-
-  if (!hasMore) {
-    return `<div class="story-tagline story-synopsis-prose" data-synopsis-box>${fullHtml}</div>`;
-  }
-  return `<div class="story-tagline story-synopsis-prose is-collapsible" data-synopsis-box><div class="synopsis-preview">${previewHtml}</div><div class="synopsis-full" hidden>${fullHtml}</div><button type="button" class="synopsis-toggle" data-act="toggle-synopsis" aria-expanded="false">Read full synopsis</button></div>`;
+  return `<div class="story-tagline story-synopsis-prose" tabindex="0" aria-label="Story synopsis">${fullHtml}</div>`;
 }
 function setStoryAccent(s){ document.documentElement.style.setProperty("--s", s.accent); document.documentElement.style.setProperty("--s2", s.accent2); document.documentElement.style.setProperty("--s-soft", hexA(s.accent,0.14)); }
 function getActiveStory() {

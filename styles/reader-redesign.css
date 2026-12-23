@@ -117,8 +117,9 @@ body:not(.in-reader):not(.in-studio) .story-tabs a.active { background: var(--ac
 body:not(.in-reader) .rh-home { min-width: 0; }
 body:not(.in-reader) .rh-kicker { font: 700 10px/1.5 var(--ui); letter-spacing: .18em; text-transform: uppercase; color: var(--good); margin-bottom: 7px; }
 body:not(.in-reader) .rh-hero { display: grid; grid-template-columns: 190px minmax(0,1.1fr) minmax(260px,.9fr); gap: 24px; align-items: center; padding: 28px; min-height: 390px; border: 1px solid var(--border); border-radius: 26px; background: linear-gradient(110deg,var(--surface-solid),var(--surface)),radial-gradient(circle at 85% 85%,var(--key),transparent 60%); box-shadow: var(--shadow); }
-body:not(.in-reader) .rh-cover { width: 100%; padding: 8px; border: 1px solid var(--border-2); border-radius: 18px; background: #060b0e; box-shadow: 0 20px 40px rgb(0 0 0 / .25); overflow: hidden; }
-body:not(.in-reader) .rh-cover :is(img,svg) { position: static; inset: auto; display: block; width: 100%; height: auto; aspect-ratio: 2/3; object-fit: contain; background: #060b0e; border-radius: 12px; }
+body:not(.in-reader) .rh-cover { width: 100%; align-self: start; aspect-ratio: auto; height: auto; padding: 0; border: 1px solid var(--border-2); border-radius: 18px; background: transparent; box-shadow: 0 20px 40px rgb(0 0 0 / .25); overflow: hidden; }
+body:not(.in-reader) .rh-cover img.cover-art { position: static; inset: auto; display: block; width: 100%; height: auto; object-fit: contain; background: transparent; border-radius: 0; }
+body:not(.in-reader) .rh-cover .cover-art:not(img) { position: static; inset: auto; display: block; width: 100%; height: auto; aspect-ratio: 2/3; object-fit: cover; border-radius: 0; }
 body:not(.in-reader) .rh-hero-copy { min-width: 0; }
 body:not(.in-reader) .rh-hero h1 { font: 600 clamp(30px,3.5vw,52px)/1.06 var(--serif); letter-spacing: -.025em; margin: 0 0 10px; overflow-wrap: anywhere; }
 body:not(.in-reader) .rh-author { font-size: 12px; color: var(--text-faint); margin-bottom: 14px; }
@@ -156,7 +157,7 @@ body:not(.in-reader) .rh-chapter { --tone: var(--chapter-tier-accent,var(--key))
 body:not(.in-reader) .rh-chapter:hover { transform: translateY(-3px); border-color: var(--tone); }
 body:not(.in-reader) .rh-chapter.is-featured { grid-column: 1/-1; min-height: 172px; padding: 20px; }
 body:not(.in-reader) .rh-chapter-top { display: flex; align-items: start; gap: 10px; justify-content: space-between; }
-body:not(.in-reader) .rh-chapter-num { width: 44px; height: 44px; flex: 0 0 44px; display: grid; place-items: center; border-radius: 15px; border: 1px solid color-mix(in srgb,var(--tone) 45%,transparent); background: color-mix(in srgb,var(--tone) 20%,var(--surface-solid)); font: 600 15px var(--serif); }
+body:not(.in-reader) .rh-chapter-num { min-width: 44px; height: 44px; padding: 0 8px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 15px; border: 1px solid color-mix(in srgb,var(--tone) 45%,transparent); background: color-mix(in srgb,var(--tone) 20%,var(--surface-solid)); font: 600 15px var(--serif); white-space: nowrap; }
 body:not(.in-reader) .rh-chapter-labels { display: flex; align-items: end; flex-direction: column; gap: 7px; min-width: 0; }
 body:not(.in-reader) .rh-tier { font: 700 9px var(--ui); letter-spacing: .08em; text-transform: uppercase; padding: 6px 8px; border-radius: 99px; border: 1px solid color-mix(in srgb,var(--tone) 32%,transparent); color: var(--tone); }
 body:not(.in-reader) .rh-read-state { display: flex; align-items: center; gap: 4px; font: 700 9px var(--ui); letter-spacing: .07em; text-transform: uppercase; color: var(--tone); }
@@ -250,7 +251,7 @@ body:not(.in-reader) .rh-mobile-tabs { display: none; }
     padding: 14px;
     align-items: start;
   }
-  body:not(.in-reader) .rh-cover { width: 104px; padding: 4px; }
+  body:not(.in-reader) .rh-cover { width: 104px; padding: 0; }
   body:not(.in-reader) .rh-hero h1 { font-size: 22px; line-height: 1.12; margin-bottom: 5px; }
   body:not(.in-reader) .rh-author { margin-bottom: 6px; font-size: 11px; }
   body:not(.in-reader) .rh-hero-copy p,
@@ -259,17 +260,8 @@ body:not(.in-reader) .rh-mobile-tabs { display: none; }
     line-height: 1.5;
     margin-bottom: 0.45em;
   }
-  body:not(.in-reader) .rh-hero-copy > p,
-  body:not(.in-reader) .rh-hero-copy .synopsis-preview {
-    display: -webkit-box;
-    -webkit-line-clamp: 3;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-  body:not(.in-reader) .rh-hero-copy .synopsis-toggle {
-    min-height: 36px;
-    margin-top: 2px;
-    padding: 4px 0;
+  body:not(.in-reader) .rh-hero-copy .story-synopsis-prose .synopsis-para:last-child {
+    margin-bottom: 0;
   }
   body:not(.in-reader) .rh-actions { margin-top: 10px; gap: 8px; }
   body:not(.in-reader) .rh-actions .btn { flex: 1 1 auto; min-height: 44px; padding: 9px 12px; }
@@ -454,7 +446,7 @@ body:not(.in-reader) .timeline { border: 1px solid var(--border); border-radius:
 body:not(.in-reader) :is(.quote-card,.benefits-list-card,.access-status-card,.membership-card) { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; }
 body:not(.in-reader) .chapter-card-title { font-family: var(--serif); font-size: 17px; line-height: 1.4; }
 body:not(.in-reader) .chapter-share { width: 36px; height: 36px; border-radius: 10px; }
-body:not(.in-reader) .story-cover-card { padding: 8px; background: #060b0e; border: 1px solid var(--border-2); }
+body:not(.in-reader) .story-cover-card { padding: 0; align-self: start; aspect-ratio: auto; height: auto; background: transparent; border: 1px solid var(--border-2); }
 @media(min-width:640px) { body:not(.in-reader) .sheet { border-radius: 24px; } }
 @media(max-width:640px) {
   body:not(.in-reader) .grid-stories { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
@@ -514,112 +506,6 @@ body:not(.in-reader):not(.in-studio):has(#main .rh-home) .rh-tier { border-color
 body:not(.in-reader):not(.in-studio):has(#main .rh-home) .rh-chapter-num { border-color: color-mix(in srgb,var(--tone) 30%,transparent); }
 body:not(.in-reader):not(.in-studio):has(#main .rh-home) .rh-chapter h3 { font-size: 17px; line-height: 1.45; margin: 20px 0 12px; }
 body:not(.in-reader):not(.in-studio):has(#main .rh-home) .rh-chapter.is-featured h3 { font-size: 21px; }
-
-/* Home Latest Chapters panel: sleek 1-column borderless hairline Webnovel TOC rows */
-body:not(.in-reader):not(.in-studio):has(#main .rh-home) #home-chapters-panel .rh-chapter-grid {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0;
-  padding: 4px 16px 12px;
-}
-body:not(.in-reader):not(.in-studio):has(#main .rh-home) #home-chapters-panel .rh-chapter {
-  display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) auto;
-  column-gap: 10px;
-  row-gap: 3px;
-  align-items: start;
-  min-height: 58px;
-  padding: 12px 6px;
-  border: 0;
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  transform: none;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 68px;
-  transition: background-color 140ms ease;
-}
-body:not(.in-reader):not(.in-studio):has(#main .rh-home) #home-chapters-panel .rh-chapter:last-child {
-  border-bottom-color: transparent;
-}
-body:not(.in-reader):not(.in-studio):has(#main .rh-home) #home-chapters-panel .rh-chapter:hover {
-  background: color-mix(in srgb, var(--text) 3.5%, transparent);
-  transform: none;
-  border-color: color-mix(in srgb, var(--border) 78%, transparent);
-}
-body:not(.in-reader):not(.in-studio):has(#main .rh-home) #home-chapters-panel .rh-chapter.is-featured {
-  grid-column: auto;
-  min-height: 62px;
-  padding: 13px 8px 13px 12px;
-  border-left: 2px solid var(--accent);
-  background: color-mix(in srgb, var(--accent) 5%, transparent);
-}
-body:not(.in-reader):not(.in-studio):has(#main .rh-home) #home-chapters-panel .rh-chapter.is-read {
-  background: transparent;
-}
-body:not(.in-reader):not(.in-studio):has(#main .rh-home) #home-chapters-panel .rh-chapter-top {
-  display: contents;
-}
-body:not(.in-reader):not(.in-studio):has(#main .rh-home) #home-chapters-panel .rh-chapter-num {
-  grid-column: 1;
-  grid-row: 1 / span 2;
-  width: auto;
-  height: auto;
-  display: block;
-  padding-top: 2px;
-  border: 0;
-  background: transparent;
-  font: 600 0.84rem/1.45 var(--ui);
-  font-variant-numeric: tabular-nums;
-  color: var(--text-dim);
-  text-align: left;
-  white-space: nowrap;
-}
-body:not(.in-reader):not(.in-studio):has(#main .rh-home) #home-chapters-panel .rh-chapter h3 {
-  grid-column: 2;
-  grid-row: 1;
-  margin: 0;
-  font: 500 0.94rem/1.38 var(--ui);
-  color: var(--text);
-}
-body:not(.in-reader):not(.in-studio):has(#main .rh-home) #home-chapters-panel .rh-chapter.is-featured h3 {
-  font-size: 0.98rem;
-  font-weight: 600;
-}
-body:not(.in-reader):not(.in-studio):has(#main .rh-home) #home-chapters-panel .rh-chapter.is-read h3 {
-  color: var(--text-dim);
-}
-body:not(.in-reader):not(.in-studio):has(#main .rh-home) #home-chapters-panel .rh-chapter-labels {
-  grid-column: 3;
-  grid-row: 1 / span 2;
-  align-self: center;
-  gap: 4px;
-}
-body:not(.in-reader):not(.in-studio):has(#main .rh-home) #home-chapters-panel .rh-tier {
-  padding: 2px 7px;
-  font-size: 0.65rem;
-  border: 1px solid color-mix(in srgb, var(--tone) 34%, transparent);
-  background: color-mix(in srgb, var(--tone) 10%, transparent);
-}
-body:not(.in-reader):not(.in-studio):has(#main .rh-home) #home-chapters-panel .rh-read-state {
-  font-size: 0.64rem;
-}
-body:not(.in-reader):not(.in-studio):has(#main .rh-home) #home-chapters-panel .rh-chapter-countdown {
-  grid-column: 2;
-  margin-top: 2px;
-}
-body:not(.in-reader):not(.in-studio):has(#main .rh-home) #home-chapters-panel .rh-chapter-meta {
-  grid-column: 2;
-  margin-top: 1px;
-  font-size: 0.72rem;
-  gap: 6px 10px;
-}
-body:not(.in-reader):not(.in-studio):has(#main .rh-home) #home-chapters-panel .rh-chapter-progress {
-  grid-column: 2 / 4;
-  margin-top: 5px;
-  height: 2px;
-  opacity: 0.65;
-}
 body:not(.in-reader):not(.in-studio):has(#main .rh-home) :is(.rh-actions .btn,.rh-gallery-alert .btn,.rh-gallery-alert > span) { border-radius: 4px; }
 body:not(.in-reader):not(.in-studio):has(#main .rh-home) .rh-gallery-alert .btn.ghost { border-color: transparent; background: var(--surface-2); }
 body:not(.in-reader):not(.in-studio):has(#main .rh-home) .rh-panel-head { padding: 22px 16px; border-bottom-color: color-mix(in srgb,var(--border) 70%,transparent); }
@@ -640,8 +526,4 @@ body:not(.in-reader):not(.in-studio):has(#main .rh-home) .rh-panel-link {
   body:not(.in-reader):not(.in-studio):has(#main .rh-home) .rh-panel-head { padding-block: 18px; }
   body:not(.in-reader):not(.in-studio):has(#main .rh-home) .rh-chapter { padding: 16px; }
   body:not(.in-reader):not(.in-studio):has(#main .rh-home) .rh-chapter.is-featured h3 { font-size: 19px; }
-  body:not(.in-reader):not(.in-studio):has(#main .rh-home) #home-chapters-panel .rh-chapter-grid { padding: 4px 12px 10px; }
-  body:not(.in-reader):not(.in-studio):has(#main .rh-home) #home-chapters-panel .rh-chapter { grid-template-columns: 36px minmax(0, 1fr) auto; column-gap: 8px; padding: 12px 4px; }
-  body:not(.in-reader):not(.in-studio):has(#main .rh-home) #home-chapters-panel .rh-chapter.is-featured { padding: 12px 6px 12px 10px; }
-  body:not(.in-reader):not(.in-studio):has(#main .rh-home) #home-chapters-panel .rh-chapter.is-featured h3 { font-size: 0.95rem; }
 }

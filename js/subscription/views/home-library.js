@@ -35,7 +35,7 @@ function libraryStoryCard(s){
   const pct = chapters.length ? Math.round(readCount / chapters.length * 100) : 0;
   const followed = store.followed.includes(s.id) || store.followed.includes(s.slug);
   const rawSynopsis = String(s.premise || s.tagline || "").trim();
-  const synopsisHtml = rawSynopsis ? formatStorySynopsis(rawSynopsis, { collapsible: true, maxParas: 1, previewChars: 240 }) : "";
+  const synopsisHtml = rawSynopsis ? formatStorySynopsis(rawSynopsis) : "";
   return `<article class="reader-panel library-story-card" style="${storyAccentVars(s)}">
     <a class="library-story-cover" href="#/story/${esc(s.slug)}" data-nav="/story/${esc(s.slug)}">${coverArt(s)}</a>
     <div class="library-story-body">
@@ -460,7 +460,7 @@ VIEWS.home = function(){
   const words = primary.chapters.reduce((sum,ch) => sum + Number(ch.wordCount || ch.readTime * 220 || 0),0);
   const adultCount = primary.chapters.filter(ch => ch.is_nsfw).length;
   const rawSynopsis = String(primary.premise || primary.tagline || "").trim();
-  const synopsisHtml = rawSynopsis ? formatStorySynopsis(rawSynopsis, { collapsible: true, maxParas: 2, previewChars: 380 }) : "";
+  const synopsisHtml = rawSynopsis ? formatStorySynopsis(rawSynopsis) : "";
   const gallery = homeGalleryItems(primary);
   const mediaPosts = typeof buildHomeMediaPosts === "function" ? buildHomeMediaPosts(primary) : [];
   const canViewMatureMedia = typeof window.mediaPostCanViewMature === "function" && window.mediaPostCanViewMature();
@@ -543,7 +543,6 @@ function homeReferenceChapterCard(item,index,context){
   const read = !!store.readMarked[ch.id] || pct>=100;
   const status = read ? "Read" : pct>0 ? `Continue · ${Math.round(pct)}%` : "Unread";
   const tier = chapterTierVisual(ch).label;
-  const showTierPill = !!(ch.required_tier_id || ch.is_nsfw || ch.maturePassWindow || ch.required_tier_slug === "webnovel-pass" || !readable);
   const parts = typeof formatTocChapterParts === "function"
     ? formatTocChapterParts(ch)
     : { num: String(ch.n || "—"), cleanSubtitle: ch.title, fullHeading: ch.title };
@@ -552,7 +551,7 @@ function homeReferenceChapterCard(item,index,context){
   const relTime = typeof relativeReleaseTime === "function" ? relativeReleaseTime(date) : fmtDate(date);
   const countdownHtml = !readable && typeof renderUnlockCountdownPill === "function" ? renderUnlockCountdownPill(ch, { compact: true }) : "";
   return `<button class="rh-chapter ${read?"is-read":pct>0?"in-progress":"is-unread"} ${index===0?"is-featured":""}" style="${chapterTierStyle(ch)}" ${action} aria-label="${esc(parts.fullHeading)} — ${esc(readable?"Available":access.state==="preview"?"Preview":"Locked")}">
-    <span class="rh-chapter-top"><span class="rh-chapter-num">${esc(parts.num)}</span><span class="rh-chapter-labels">${showTierPill?`<span class="rh-tier">${esc(tier)}</span>`:""}<span class="rh-read-state">${read?I.check:""}${esc(status)}</span></span></span>
+    <span class="rh-chapter-top"><span class="rh-chapter-num">${esc(parts.num)}</span><span class="rh-chapter-labels"><span class="rh-tier">${esc(tier)}</span><span class="rh-read-state">${read?I.check:""}${esc(status)}</span></span></span>
     ${context?`<span class="rh-update-context">${esc(context.storyTitle)}</span>`:""}
     <h3>${esc(parts.cleanSubtitle)}</h3>${context?.note?`<span class="rh-update-note">${esc(context.note)}</span>`:""}${countdownHtml ? `<span class="rh-chapter-countdown">${countdownHtml}</span>` : ""}<span class="rh-chapter-meta">${relTime?`<span>${I.clock}${esc(relTime)}</span>`:""}<span>${Number(ch.wordCount || ch.readTime*220 || 0).toLocaleString()} words</span>${ch.readTime?`<span>${ch.readTime} min</span>`:""}<span>${readable?I.play:access.state==="preview"?I.eye:I.lock}${readable?"Available":access.state==="preview"?"Preview":"Locked"}</span></span>
     <span class="rh-chapter-progress"><i style="width:${read?100:pct}%"></i></span></button>`;

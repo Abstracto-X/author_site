@@ -321,7 +321,7 @@ test('Webnovel pass alone keeps mature gallery and Home artwork hidden', () => {
   assert.equal(h.run('filterGalleryImages(D.GALLERY_IMAGES).length'), 1);
 });
 
-test('formatStorySynopsis renders paragraphs, system lines, safe escaping, and collapsible preview', () => {
+test('formatStorySynopsis renders paragraphs, system lines, safe escaping, and in-place scrollable container', () => {
   const h = harness();
   const sample = [
     'Opening paragraph with A & B "quoted" 2 < 3.<script>alert(1)</script>',
@@ -330,18 +330,21 @@ test('formatStorySynopsis renders paragraphs, system lines, safe escaping, and c
     '____'
   ].join('\n\n');
   const full = h.run(`formatStorySynopsis(${JSON.stringify(sample)})`);
+  assert.match(full, /class="story-tagline story-synopsis-prose" tabindex="0" aria-label="Story synopsis"/);
   assert.equal((full.match(/class="synopsis-para"/g) || []).length, 3);
   assert.match(full, /<span class="synopsis-system-line">\[System: Survivor Protocol Initialized\]<\/span>/);
   assert.doesNotMatch(full, /____/);
   assert.doesNotMatch(full, /<script>/i);
   assert.match(full, /A &amp; B &quot;quoted&quot; 2 &lt; 3\./);
-  assert.doesNotMatch(full, /synopsis-preview|data-act="toggle-synopsis"/);
+  assert.doesNotMatch(full, /synopsis-preview|synopsis-full|data-act="toggle-synopsis"/);
 
-  const collapsible = h.run(`formatStorySynopsis(${JSON.stringify(sample)}, { collapsible: true, maxParas: 2, previewChars: 120 })`);
-  assert.match(collapsible, /class="synopsis-preview"/);
-  assert.match(collapsible, /class="synopsis-full" hidden/);
-  assert.match(collapsible, /data-act="toggle-synopsis"/);
-  assert.match(collapsible, /aria-expanded="false"/);
+  const evenWithOpts = h.run(`formatStorySynopsis(${JSON.stringify(sample)}, { collapsible: true, maxParas: 2, previewChars: 120 })`);
+  assert.equal((evenWithOpts.match(/class="synopsis-para"/g) || []).length, 3);
+  assert.doesNotMatch(evenWithOpts, /synopsis-preview|synopsis-full|data-act="toggle-synopsis"/);
+
+  const foundationCss = read('styles/reader-foundation.css');
+  assert.match(foundationCss, /\.story-synopsis-prose\s*\{[^}]*overflow-y:\s*auto;/);
+  assert.match(foundationCss, /\.synopsis-system-line\s*\{[^}]*background:\s*none;/);
 });
 
 test('formatTocChapterParts deduplicates repeated chapter prefixes and preserves offset/combined numbers', () => {
@@ -394,11 +397,11 @@ test('formatTocChapterParts deduplicates repeated chapter prefixes and preserves
   assert.equal(unprefixed.fullHeading, 'Chapter 2: Into the Mansion');
 });
 
-test('VIEWS.chapters renders Webnovel TOC chrome, preserves tocIndex/fullHeading, syncs count label, and hides Public pills on free SFW rows', () => {
+test('VIEWS.chapters renders color-rich 2-column TOC, preserves tocIndex/fullHeading, syncs count label, and renders tier pills on all rows including Public', () => {
   const h = harness();
   h.run('route.params.slug="story"');
   const html = h.run('VIEWS.chapters()');
-  assert.match(html, /class="toc-latest-bar"/);
+  assert.match(html, /class="toc-latest-bar" style="--chapter-tier-rgb:/);
   assert.match(html, /id="toc-search-input"/);
   assert.match(html, /class="toc-grid"/);
   assert.match(html, /class="toc-row /);
@@ -409,12 +412,17 @@ test('VIEWS.chapters renders Webnovel TOC chrome, preserves tocIndex/fullHeading
   h.run('State.tocSearch=""');
 
   const freeRow = h.run('chapterTocRow(D.STORIES[0].chapters[0], D.STORIES[0])');
-  assert.doesNotMatch(freeRow, /toc-tier-pill/);
-  assert.doesNotMatch(freeRow, /\bPublic\b/i);
+  assert.match(freeRow, /class="toc-tier-pill"/);
+  assert.match(freeRow, /class="chapter-tier-dot"/);
+  assert.match(freeRow, />Public<\/span>/);
 
   const lockedRow = h.run('chapterTocRow(D.STORIES[0].chapters[1], D.STORIES[0])');
   assert.match(lockedRow, /class="toc-tier-pill"/);
+  assert.match(lockedRow, /class="chapter-tier-dot"/);
   assert.match(lockedRow, /Resident Tyrant/);
+
+  const homePublicCard = h.run('homeReferenceChapterCard({chapter:D.STORIES[0].chapters[0]}, 0)');
+  assert.match(homePublicCard, /<span class="rh-tier">Public<\/span>/);
 
   const combinedTocRow = h.run('chapterTocRow({ id:"ch11", n:11, display_number:"11", title:"Chapter 11+12", state:"free", wordCount:3469 }, D.STORIES[0])');
   assert.match(combinedTocRow, /<span class="toc-num">11<\/span>/);
@@ -427,4 +435,11 @@ test('VIEWS.chapters renders Webnovel TOC chrome, preserves tocIndex/fullHeading
   const eventsSrc = read('js/subscription/events.js');
   assert.match(eventsSrc, /data-toc-count/);
   assert.match(eventsSrc, /toc-count-label/);
+  assert.doesNotMatch(eventsSrc, /case "toggle-synopsis"/);
+
+  const redesignCss = read('styles/reader-redesign.css');
+  assert.doesNotMatch(redesignCss, /#home-chapters-panel\s+\.rh-chapter/);
+  const foundationCss = read('styles/reader-foundation.css');
+  assert.match(foundationCss, /\.reader-skip-link:focus-visible\s*\{\s*top:\s*12px;\s*\}/);
+  assert.doesNotMatch(foundationCss, /\.reader-skip-link:focus\s*\{\s*top:\s*12px;\s*\}/);
 });

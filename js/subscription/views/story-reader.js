@@ -190,6 +190,7 @@ VIEWS.chapters = function(){
     ? `data-read="${esc(latestCh.id)}"`
     : (latestR.state === "preview" ? `data-preview="${esc(latestCh.id)}"` : `data-lock="${esc(latestCh.id)}"`);
   const latestParts = typeof formatTocChapterParts === "function" ? formatTocChapterParts(latestCh) : { fullHeading: latestCh.title };
+  const latestTierVisual = chapterTierVisual(latestCh);
   const latestRelTime = typeof relativeReleaseTime === "function"
     ? relativeReleaseTime(latestCh.updated_at || latestCh.created_at || latestCh.publicDate)
     : fmtDate(latestCh.updated_at || latestCh.created_at || latestCh.publicDate);
@@ -197,9 +198,10 @@ VIEWS.chapters = function(){
   return `<div class="reader-workspace chapters-workspace" style="${storyAccentVars(s)}">
     ${storySubnav(s, "chapters")}
     ${readerPageHeading("Chapter Catalog", `${s.chapters.length} chapters · ${readableCount} readable for you now`, sortControls)}
-    <div class="toc-latest-bar">
+    <div class="toc-latest-bar" style="${chapterTierStyle(latestCh)}">
       <span class="toc-latest-label">Latest Release :</span>
       <button type="button" class="toc-latest-link" ${latestAct}>${esc(latestParts.fullHeading)}</button>
+      <span class="toc-tier-pill"><span class="chapter-tier-dot"></span>${esc(latestTierVisual.label)}</span>
       ${latestRelTime ? `<span class="toc-latest-time">${esc(latestRelTime)}</span>` : ""}
     </div>
     <div class="toc-toolbar">
@@ -258,19 +260,20 @@ function chapterTocRow(ch, story) {
   if (illus) metaItems.push(`<span>Illustrated</span>`);
   const metaParts = metaItems.join(`<span aria-hidden="true">·</span>`);
 
-  const isPublicSfw = !ch.required_tier_id && !ch.is_nsfw && !ch.maturePassWindow && ch.required_tier_slug !== "webnovel-pass" && !locked;
   const badges = [];
-  if (!isPublicSfw) {
-    const lockIc = locked ? `<span class="toc-lock-ic" aria-hidden="true">${I.lock}</span>` : "";
-    badges.push(`<span class="toc-tier-pill">${lockIc}${esc(tierVisual.label)}</span>`);
-    if (ch.is_nsfw && !/mature/i.test(tierVisual.label)) {
-      badges.push(`<span class="toc-nsfw-pill">18+</span>`);
-    }
+  badges.push(`<span class="toc-tier-pill"><span class="chapter-tier-dot"></span>${esc(tierVisual.label)}</span>`);
+  if (ch.is_nsfw && !/mature/i.test(tierVisual.label)) {
+    badges.push(`<span class="toc-nsfw-pill">18+</span>`);
+  }
+  if (now_) {
+    badges.push(`<span class="toc-progress-pill">${Math.round(prog.pct)}%</span>`);
   }
   if (read) {
-    badges.push(`<span class="toc-read-mark" aria-label="Read" title="Read">✓</span>`);
-  } else if (now_) {
-    badges.push(`<span class="toc-progress-pill">${Math.round(prog.pct)}%</span>`);
+    badges.push(`<span class="toc-status-ic is-read" aria-label="Read" title="Read">${I.check}</span>`);
+  } else if (locked) {
+    badges.push(`<span class="toc-status-ic is-locked" aria-label="Locked" title="Locked">${I.lock}</span>`);
+  } else {
+    badges.push(`<span class="toc-status-ic is-readable" aria-hidden="true">${I.play}</span>`);
   }
   const badgesHtml = badges.join("");
 
@@ -670,7 +673,7 @@ VIEWS.recap = function(){
     ${storySubnav(s, "recap")}
     ${readerPageHeading("Story Recap","Revisit the premise without reading ahead.",`<button class="btn story" data-read="${esc(s.chapters[0].id)}">${I.play}Start / continue reading</button>`)}
     <div class="reader-support-grid">
-      <section class="reader-panel">
+      <section class="reader-panel story-synopsis-panel">
         <div class="rh-kicker">Spoiler-free premise</div>
         <h2>${esc(s.title)}</h2>
         ${formatStorySynopsis(s.recapSafe || s.premise || "No public recap has been written yet.")}

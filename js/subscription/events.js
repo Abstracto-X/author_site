@@ -1009,18 +1009,6 @@ function handleAct(act, el){
     case "resync": syncProviderEntitlements().then((data)=>{ const grants = Number(data?.grants || 0); toast("Sync complete", grants ? `${grants} Patreon entitlement${grants===1?"":"s"} active.` : "Patreon linked, but no mapped tier was found.", {icon:"checkCirc", ms:4000}); render(); }).catch(err=>toast("Sync failed", err.message || "Unable to refresh provider entitlements.", {icon:"alert", kind:"bad"})); break;
     case "resync-boosty": syncProviderEntitlements("boosty_discord").then((data)=>{ const grants = Number(data?.grants || 0); const detail = data?.status === "not_in_server" ? "Join the Discord server, then try again." : grants ? "Your Boosty Discord role is active." : "No mapped Boosty subscriber role was found."; toast("Boosty sync complete", detail, {icon:grants?"checkCirc":"info", ms:5000}); render(); }).catch(err=>toast("Boosty sync failed", err.message || "Unable to verify Discord roles.", {icon:"alert", kind:"bad"})); break;
     case "expected-access": rememberReturn(); nav("/support/check-access"); break;
-    case "toggle-synopsis": {
-      const box = el.closest("[data-synopsis-box]");
-      if (!box) break;
-      const expanded = box.classList.toggle("is-expanded");
-      const preview = box.querySelector(".synopsis-preview");
-      const full = box.querySelector(".synopsis-full");
-      if (preview) preview.hidden = expanded;
-      if (full) full.hidden = !expanded;
-      el.setAttribute("aria-expanded", String(expanded));
-      el.textContent = expanded ? "Show less" : "Read full synopsis";
-      break;
-    }
     case "remove-bookmark": {
       const chId = el.dataset.chapterId;
       if (!chId) break;
