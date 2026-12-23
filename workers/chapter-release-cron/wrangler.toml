@@ -1,5 +1,5 @@
 # Isolated Cloudflare Cron Worker for Chapter Release Scheduling & Mistake-Safe Discord Announcements.
-# STAGED LOCALLY — crons = [] until owner cutover authorization!
+# Armed for production (Gate 4 owner cutover authorized 2026-12-23).
 # Completely isolated from workers/patreon-reconciler-cron.
 
 name = "evil-archive-chapter-release-cron"
@@ -7,14 +7,13 @@ main = "src/worker.mjs"
 compatibility_date = "2026-12-01"
 
 [triggers]
-# Staged unarmed by default. At cutover, arm with ["*/1 * * * *"] or ["*/2 * * * *"].
-crons = []
+# Production 1-minute tick for due scheduled releases & 3-minute grace Discord announcements.
+crons = ["*/1 * * * *"]
 
 [vars]
 # Exact pinned Supabase HTTPS origin (no path, no query).
-# Staging ref:    https://hrhoaodazzctmzuhsicp.supabase.co
 # Production ref: https://cqgrulawpwkrdvxagzez.supabase.co
-SUPABASE_ORIGIN = "https://hrhoaodazzctmzuhsicp.supabase.co"
+SUPABASE_ORIGIN = "https://cqgrulawpwkrdvxagzez.supabase.co"
 
 # Required Cloudflare Worker secret (set via `wrangler secret put CHAPTER_RELEASE_DISPATCHER_SECRET`):
 #   CHAPTER_RELEASE_DISPATCHER_SECRET  (>= 32 random chars, shared ONLY with chapter-release-dispatcher)

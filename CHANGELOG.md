@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-23 17:27 Asia/Kolkata - Arm & Deploy Gate 4 Production Chapter Release Cron Worker
+
+Area: automation, tests, docs
+
+- **Armed and deployed `evil-archive-chapter-release-cron` to Cloudflare Workers (Gate 4 cutover complete):**
+  - Updated `workers/chapter-release-cron/wrangler.toml` to `crons = ["*/1 * * * *"]` and pinned `SUPABASE_ORIGIN = "https://cqgrulawpwkrdvxagzez.supabase.co"`.
+  - Uploaded `CHAPTER_RELEASE_DISPATCHER_SECRET` via `wrangler secret put` (never committed) and deployed `evil-archive-chapter-release-cron` (Version ID `94d94078-2901-4de9-b64a-58294901d328`, isolated from `evil-archive-patreon-reconciler`).
+  - Updated `tests/chapter-release-dispatcher.test.mjs` to assert the armed production schedule and exact production `SUPABASE_ORIGIN` (`10/10` passing).
+- **Files changed:** `workers/chapter-release-cron/wrangler.toml`, `workers/chapter-release-cron/src/worker.mjs`, `tests/chapter-release-dispatcher.test.mjs`, `CHANGELOG.md`, `PROJECT_STATE.md`.
+
 ## 2026-12-23 00:40 Asia/Kolkata - Sync Reader Tier Palette with Studio & Bump Asset Cache-Busting
 
 Area: reader, studio, staging

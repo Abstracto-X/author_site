@@ -594,7 +594,7 @@ test('validateDiscordWebhookUrl rejects non-HTTPS and non-Discord hosts', () => 
   assert.equal(validateDiscordWebhookUrl('https://discord.com/api/webhooks/1/abc?wait=true'), 'https://discord.com/api/webhooks/1/abc');
 });
 
-test('Cloudflare Cron Worker: 404 on fetch(), origin pinning, redirect blocking, and crons = []', async () => {
+test('Cloudflare Cron Worker: 404 on fetch(), origin pinning, redirect blocking, and armed production wrangler.toml', async () => {
   // Public HTTP fetch returns 404
   const fetchRes = await workerDefault.fetch(new Request('https://worker.example.com/'));
   assert.equal(fetchRes.status, 404);
@@ -652,7 +652,8 @@ test('Cloudflare Cron Worker: 404 on fetch(), origin pinning, redirect blocking,
     /redirect_blocked/,
   );
 
-  // Verify wrangler.toml is staged unarmed (crons = [])
+  // Verify wrangler.toml is armed for production (Gate 4 cutover)
   const wranglerToml = fs.readFileSync(path.join(__dirname, '../workers/chapter-release-cron/wrangler.toml'), 'utf8');
-  assert.match(wranglerToml, /^crons\s*=\s*\[\s*\]/m, 'wrangler.toml must stay staged with crons = []');
+  assert.match(wranglerToml, /^crons\s*=\s*\[\s*"\*\/1 \* \* \* \*"\s*\]/m, 'wrangler.toml must be armed with 1-minute production cron');
+  assert.match(wranglerToml, /^SUPABASE_ORIGIN\s*=\s*"https:\/\/cqgrulawpwkrdvxagzez\.supabase\.co"/m, 'wrangler.toml must pin exact production Supabase origin');
 });

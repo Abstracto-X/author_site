@@ -1,5 +1,5 @@
 // Isolated Chapter Release Cron Worker (Scheduled Releases + Mistake-Safe Discord Dispatcher).
-// STAGED LOCALLY — crons = [] until owner cutover.
+// Armed for production (Gate 4 cutover).
 // Strictly isolated from workers/patreon-reconciler-cron.
 //
 // Security invariants:
