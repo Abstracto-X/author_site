@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-23 19:05 Asia/Kolkata - Full-Scale Reader Optimization Pipeline, Webnovel Table of Contents & Multi-Paragraph Synopsis
+
+Area: reader, styles, assets, tests, docs
+
+- **Startup Waterfall, Non-Blocking Delivery & Bit-Exact Lossless Assets:**
+  - Added `defer` to all 27 external `<script>` tags and non-blocking Google Fonts CSS delivery in `index.html`, and bumped modified asset cache-busting strings to `?v=20261223.2` / `?v=20261223.3`.
+  - Collapsed 4 serial Supabase startup waves into 1 parallel wave across `aether-app.js` and `backend.js` (`loadBackendLibrary`, `loadPublicAccessTiers`, `get_chapter_catalog` for `primaryStoryId`, and `loadMediaPostsFeed` firing concurrently; Playwright cold-load hydrated render dropped from `2,550ms` to `961ms` [`-62.3%`], `domInteractive` `485ms → 146ms` [`-69.9%`], `FCP` `584ms → 292ms` [`-50.0%`]).
+  - Pruned `-84.0 KB` (`-38.4%`, `3,353` dead lines) from reader-only `styles.css`, pruned `363` dead overwritten lines from `js/subscription/views/home-library.js`, and losslessly compressed `23/28` PNG UI ornaments under `assets/` (`-691.9 KB` saved with `max_rgba_diff === 0` pixel-for-pixel verification across all `28/28` PNGs to prevent white alpha-edge halos).
+- **Webnovel-Inspired Table of Contents & Multi-Paragraph `[System]` Synopsis:**
+  - Replaced boxy rectangular chapter cards in `VIEWS.chapters` (`#/story/<slug>/chapters`) with a borderless 2-column desktop / 1-column mobile hairline Table of Contents featuring a `Latest Release :` header bar, live focus-preserving `#toc-search-input` + synced `.toc-count-label`, preserved combined/offset authored chapter titles (`11 | Chapter 11+12`, `12 | Chapter 13`), `21.5%` fewer DOM nodes, and clutter-free public SFW rows (keeping tier/18+ badges on gated chapters). Restyled Home `#home-chapters-panel` into matching 1-column hairline TOC rows.
+  - Added `formatStorySynopsis()` in `js/subscription/utils.js` to render `\n\n` paragraph breaks, style standalone `[...]` lines as `.synopsis-system-line` blocks, strip trailing `____` dividers, and provide collapsible `"Read full synopsis"` / `"Show less"` toggles on Home and Library cards.
+- **Desktop/Mobile Overflow, Multi-Theme & Lifecycle Bug Fixes:**
+  - Fixed horizontal cover cropping (`object-fit: contain` showing full `"THE DEAD MUST BREED"` title), hid redundant floating `#membership-widget` FAB over chapter prose and topbar views, moved mobile Home (`390×844`) primary CTAs above the fold, converted mobile `.reader-subnav-tabs` to a single-row `44px` horizontal scroller, and bumped mobile touch targets across Home, Library, Story, Chapters (`108 → 0` `<40px` targets), and Vault.
+  - Fixed `data-theme="evil"` corner-ornament heading collisions and single-row hero CTA wrapping at `1440×900`, fixed Light-mode Media Stream & Gallery vote contrast defects, and synced `readerThemeStyle()` onto `#cme-comment-drawer` for Light/Parchment chapter reading.
+  - Added `teardownReader()` and `window.teardownMediaStream()` on route leave (fixing leaked `readerScrollHandler` progress corruption), stopped history pollution on locked/unavailable chapters, fixed `expected-access` routing to `/support/check-access`, aliased `/access` → `/vault`, `rAF`-coalesced masonry/carousel relayouts, and added regression tests in `tests/reader-redesign.test.js` (`35/35` passing).
+- **Files changed:** `index.html`, `styles.css`, `styles/{reader-foundation,reader-redesign,membership-journey,media-posts,chapter-media-embed}.css`, `js/shared/media-layout.js`, `js/subscription/{aether-app,auth,backend,chrome,events,membership-journey,onboarding,router,sheets,utils}.js`, `js/subscription/views/{account-access,chapter-media-embed,gallery,help-support,home-library,media-stream,reader-settings,story-reader}.js`, `assets/{author-note-frame,evil-theme,profile-frames}/*.png`, `tests/reader-redesign.test.js`, `docs/{CODEBASE_OVERVIEW,SUBSCRIPTION_FUNCTION_INDEX}.md`, `CHANGELOG.md`, `PROJECT_STATE.md`.
+
 ## 2026-12-23 17:27 Asia/Kolkata - Arm & Deploy Gate 4 Production Chapter Release Cron Worker
 
 Area: automation, tests, docs

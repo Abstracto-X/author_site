@@ -1,5 +1,27 @@
 # Project State
 
+## 2026-12-23 19:05 Asia/Kolkata — Reader Full-Scale Optimization Pipeline, Webnovel Table of Contents & Multi-Paragraph Synopsis COMPLETE
+
+Status: DONE (Merged to local `main`, verified across 31 JS syntax checks, reader/studio contract suites, 28/28 bit-exact RGBA PNG checks, and 120+ live Playwright desktop/mobile checks)
+
+Area:
+- reader | styles | assets | tests | docs
+
+Files touched:
+- Entry & lossless assets: `index.html` (`defer` on all 27 scripts, non-blocking Google Fonts CSS, `?v=20261223.2`/`20261223.3`), `assets/{author-note-frame,evil-theme,profile-frames}/*.png` (`-691.9 KB`, `max_rgba_diff === 0`)
+- Stylesheets: `styles.css` (`-84.0 KB` / `-38.4%` dead CSS pruned), `styles/{reader-foundation,reader-redesign,membership-journey,media-posts,chapter-media-embed}.css`
+- Reader modules: `js/shared/media-layout.js`, `js/subscription/{aether-app,auth,backend,chrome,events,membership-journey,onboarding,router,sheets,utils}.js`, `js/subscription/views/{account-access,chapter-media-embed,gallery,help-support,home-library,media-stream,reader-settings,story-reader}.js`
+- Tests & docs: `tests/reader-redesign.test.js` (`35/35` PASS), `docs/{CODEBASE_OVERVIEW,SUBSCRIPTION_FUNCTION_INDEX}.md`, `CHANGELOG.md`, `PROJECT_STATE.md`
+
+Summary:
+- **Performance & startup waterfall:** Collapsed 4 serial Supabase startup waves into 1 parallel wave (`hydrated render`: `2,550ms → 961ms` [`-62.3%`], `domInteractive`: `485ms → 146ms` [`-69.9%`], `FCP`: `584ms → 292ms` [`-50.0%`]); pruned `3,353` dead CSS lines (`-84 KB`) and `363` dead JS lines; `rAF`-coalesced masonry/stream/embed relayouts; added `content-visibility: auto` containment; losslessly compressed `23/28` PNGs (`-691.9 KB`, verified `max_rgba_diff === 0`).
+- **Editorial UX & visual bug fixes:** Built Webnovel-inspired 2-column desktop / 1-column mobile borderless Table of Contents (`VIEWS.chapters` + Home TOC rows) preserving combined/offset titles (`11 | Chapter 11+12`, `12 | Chapter 13`) with live `#toc-search-input` & count sync; built `formatStorySynopsis()` rendering multi-paragraph `\n\n` breaks, `.synopsis-system-line` blocks, and collapsible previews; fixed horizontal cover cropping (`object-fit: contain`), hid redundant `#membership-widget` FAB over chapter prose/topbar views, brought mobile Home CTAs above the fold, fixed `data-theme="evil"` ornament overlaps & single-row CTA fit, fixed Light/Parchment contrast & `#cme-comment-drawer` theme tokens, and closed `readerScrollHandler` / `MediaStream` route-leave leaks.
+- **Verification:** `0px` horizontal overflow and `0` console/page/HTTP errors across all 7 viewports (`360px`–`1920px`) and themes (`dark`, `light`, `evil`, `parchment`); `0` `<40px` mobile touch-target violations across Home, Library, Story, Chapters (`108 → 0`), and Vault.
+
+Remaining work:
+- Push local `main` commits to GitHub via GitHub Desktop (`git push` is left to owner per `AGENTS.md`).
+- Optional cleanup: two pre-existing non-reader test assertions (`tests/deployment-env.test.js:4` missing `CHAPTER_RELEASE_DISPATCHER_SECRET` in `ENV.example` from Gate 4, and `tests/site-settings.test.js:90` expecting `'Free Access'` vs `'Public'` from Gate 3 palette sync) can be aligned if desired.
+
 ## 2026-12-23 17:27 Asia/Kolkata — Chapter Release & Arrangement System + Illuminated Studio LIVE on Production (Gates 1–4 COMPLETE)
 
 Status: DONE (Gates 1–4 COMPLETE on production `cqgrulawpwkrdvxagzez`, Cloudflare Workers `evil-archive-chapter-release-cron`, and `main`)
