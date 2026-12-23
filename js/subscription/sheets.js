@@ -7,7 +7,7 @@ let sheetReturnFocus = null;
 function openSheet(builder, opts){
   opts = opts||{};
   if (readerPreferencesOpen) closeReaderPreferences();
-  if (chapterDrawerOpen) closeChapterDrawer();
+  if (chapterDrawerOpen) closeChapterDrawer(true);
   const opener = currentSheet ? sheetReturnFocus : document.activeElement;
   closeSheet(true);
   sheetReturnFocus = opener;
@@ -140,6 +140,14 @@ function toggleReaderPreferences(){ readerPreferencesOpen?closeReaderPreferences
 
 let chapterDrawerOpen = false;
 let chapterDrawerSort = "asc";
+let chapterDrawerReturnFocus = null;
+function scrollChapterDrawerToCurrent(drawer){
+  const list = drawer?.querySelector(".rcd-list");
+  const activeRow = list?.querySelector(".rcd-row.is-current");
+  if (!list || !activeRow) return;
+  const targetTop = Math.max(0, activeRow.offsetTop - Math.max(0, (list.clientHeight - activeRow.offsetHeight) / 2));
+  list.scrollTop = targetTop;
+}
 function chapterDrawerPanel(){
   const f = currentChapter;
   if (!f || !f.story) return "";
@@ -192,20 +200,27 @@ function chapterDrawerPanel(){
 }
 function openChapterDrawer(){
   if (route?.name !== "read" || !currentChapter) return;
+  const opener = chapterDrawerOpen ? chapterDrawerReturnFocus : document.activeElement;
   closeSheet(true);
   closeReaderPreferences();
+  chapterDrawerReturnFocus = opener;
   const scrim = document.querySelector(".reader-chapters-scrim") || (()=>{const d=document.createElement("div");d.className="reader-chapters-scrim";d.dataset.act="close-chapter-drawer";document.body.appendChild(d);return d;})();
-  const drawer = document.querySelector(".reader-chapters-drawer") || (()=>{const d=document.createElement("aside");d.className="reader-chapters-drawer";d.setAttribute("role","dialog");d.setAttribute("aria-modal","true");d.setAttribute("aria-label","Chapter list");document.body.appendChild(d);return d;})();
+  const drawer = document.querySelector(".reader-chapters-drawer") || (()=>{const d=document.createElement("aside");d.className="reader-chapters-drawer";d.setAttribute("role","dialog");d.setAttribute("aria-modal","true");d.setAttribute("aria-label","Chapter list");d.setAttribute("tabindex","-1");document.body.appendChild(d);return d;})();
   drawer.innerHTML = chapterDrawerPanel();
   drawer.style.cssText = readerThemeStyle(store.settings);
+  drawer.setAttribute("tabindex", "-1");
+  drawer.inert = false;
+  const app = document.getElementById("app");
+  if (app) app.inert = true;
   chapterDrawerOpen = true;
   document.body.classList.add("has-chapter-drawer");
   requestAnimationFrame(()=>{
     if (!chapterDrawerOpen) return;
     scrim.classList.add("open");
     drawer.classList.add("open");
-    const activeRow = drawer.querySelector(".rcd-row.is-current");
-    if (activeRow) activeRow.scrollIntoView({ block:"center", behavior:"auto" });
+    scrollChapterDrawerToCurrent(drawer);
+    const focusTarget = drawer.querySelector(".rcd-row.is-current") || drawer.querySelector(".close-x") || drawer;
+    if (focusTarget && typeof focusTarget.focus === "function") focusTarget.focus({ preventScroll:true });
   });
 }
 function refreshChapterDrawer(){
@@ -213,17 +228,22 @@ function refreshChapterDrawer(){
   if (drawer && chapterDrawerOpen) {
     drawer.innerHTML = chapterDrawerPanel();
     drawer.style.cssText = readerThemeStyle(store.settings);
-    const activeRow = drawer.querySelector(".rcd-row.is-current");
-    if (activeRow) activeRow.scrollIntoView({ block:"center", behavior:"auto" });
+    scrollChapterDrawerToCurrent(drawer);
   }
 }
-function closeChapterDrawer(){
+function closeChapterDrawer(silent){
   const scrim = document.querySelector(".reader-chapters-scrim");
   const drawer = document.querySelector(".reader-chapters-drawer");
   if (scrim) scrim.classList.remove("open");
-  if (drawer) drawer.classList.remove("open");
+  if (drawer) { drawer.classList.remove("open"); drawer.inert = true; }
+  const app = document.getElementById("app");
+  if (app && !currentSheet) app.inert = false;
   chapterDrawerOpen = false;
   document.body.classList.remove("has-chapter-drawer");
+  if (!silent && chapterDrawerReturnFocus?.isConnected && typeof chapterDrawerReturnFocus.focus === "function") {
+    chapterDrawerReturnFocus.focus({ preventScroll:true });
+  }
+  chapterDrawerReturnFocus = null;
 }
 function toggleChapterDrawer(){ chapterDrawerOpen ? closeChapterDrawer() : openChapterDrawer(); }
 
@@ -284,7 +304,7 @@ function sheetSiteSettings(){
   const story = getActiveStory();
   const storySurface = ["story","chapters","recap","extras","storyUpdates"].includes(route?.name);
   const browserState = ("Notification" in window) ? Notification.permission : "unsupported";
-  return `<button type="button" class="close-x" data-act="close-sheet" aria-label="Close">${I.x}</button><div class="sheet-kicker">Site</div><h2>Settings</h2><p class="sheet-sub">Site appearance and notification delivery. Chapter typography lives under Aa.</p>
+  return `<button type="button" class="close-x" data-act="close-sheet" aria-label="Close">${I.x}</button><div class="sheet-kicker">Site</div><h2>Settings</h2><p class="sheet-sub">Site appearance and notification delivery. Chapter typography lives under Settings (gear icon) while reading.</p>
   <div class="set-group"><label>Site chrome</label>${toggleRow("appBackground","Background artwork","Use the configured site art behind library pages",st.appBackground)}</div>
   ${storySurface && story ? `<div class="set-group"><label>Story backdrop</label>
     <div class="seg">${[["story","Artwork"],["gradient","Ambient"],["solid","Solid"]].map(([k,l])=>`<button class="${st.bgMode===k?'active':''}" data-set-bg-mode="${k}">${l}</button>`).join("")}</div>

@@ -154,8 +154,9 @@ function maybeNotifyExpiredPatreonAccess(entitlements, userId){
   if (_seenExpiredPatreonNotices.has(seenKey)) return;
   _seenExpiredPatreonNotices.add(seenKey);
   try {
-    if (localStorage.getItem(seenKey)) return;
-    localStorage.setItem(seenKey, new Date(nowMs).toISOString());
+    const storage = typeof LS !== "undefined" && LS ? LS : (typeof localStorage !== "undefined" ? localStorage : null);
+    if (storage?.getItem?.(seenKey)) return;
+    storage?.setItem?.(seenKey, new Date(nowMs).toISOString());
   } catch (_) {}
 
   const detail = "Your Patreon membership is no longer providing access to this site. If you're still subscribed, please check your linked Patreon account or contact support.";
@@ -654,20 +655,31 @@ async function refreshReaderAccessInBackground(){
   if (!authState.ready || !authState.user || (typeof navigator !== "undefined" && navigator.onLine === false)) return;
   const userId = authState.user.id;
   readerAccessRefreshRequest = (async () => {
+    const maxRankFromList = (list) => (Array.isArray(list) ? list : []).reduce((m, e) => Math.max(m, Number(e?.tier_rank) || 0), 0);
     const before = readerAccessSignatures.get(userId) ?? JSON.stringify(activeEntitlements());
+    let beforeMaxRank = 0;
+    try { beforeMaxRank = maxRankFromList(JSON.parse(before)); } catch (_) { beforeMaxRank = maxRankFromList(activeEntitlements()); }
     await Promise.all([refreshEntitlements(), refreshProviderConnections()]);
     if (authState.user?.id !== userId) return;
     maybeNotifyExpiredPatreonAccess(authState.entitlements, userId);
     const refreshed = await refreshConnectedProviderAccess();
     if (authState.user?.id !== userId) return;
     if (typeof reconcileSiteThemeAccess === "function") reconcileSiteThemeAccess();
-    const after = JSON.stringify(activeEntitlements());
+    const afterList = activeEntitlements();
+    const after = JSON.stringify(afterList);
+    const afterMaxRank = maxRankFromList(afterList);
+    const upgradedToPaid = afterMaxRank > beforeMaxRank && afterMaxRank >= 10;
     if (refreshed || before !== after) {
       const changed = await refreshBackendChapterAccess();
       if (changed === null) return; // Library load is busy; retry next tick.
+      if (upgradedToPaid && typeof refreshGatedMediaInBackground === "function") {
+        await refreshGatedMediaInBackground();
+        if (authState.user?.id !== userId) return;
+      }
       readerAccessSignatures.set(userId, after);
       const readingLoadedText = typeof route !== "undefined" && route.name === "read" && typeof currentChapter !== "undefined" && currentChapter?.ch?.content && currentChapter.ch.can_read_backend;
-      if (authState.user?.id === userId && !readingLoadedText && (changed || before !== after || route.name === "vault")) render({ preserveScroll:true });
+      const lightboxOpen = typeof document !== "undefined" && typeof document.getElementById === "function" && !!document.getElementById("gallery-lightbox");
+      if (authState.user?.id === userId && !readingLoadedText && !lightboxOpen && (changed || upgradedToPaid || before !== after || route.name === "vault")) render({ preserveScroll:true });
       if (authState.user?.id === userId && typeof currentSheet !== "undefined" && currentSheet?.builder === sheetProfile) openSheet(sheetProfile);
     }
   })().catch(err => console.warn("Automatic reader access refresh unavailable", err.code || "reader_request_failed"))

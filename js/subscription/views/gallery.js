@@ -9,16 +9,27 @@ function galleryMatureBlurClass(image) {
 function matureArtworkAccessSheet() {
   return `<button class="close-x" data-act="close-sheet" aria-label="Close">${I.x}</button><div class="empty"><div class="em">${I.lock}</div><h3>Subscription required</h3><p>Active member access is required to view NSFW artwork.</p><button class="btn primary" data-nav="/benefits">Explore membership</button><button class="btn ghost" data-nav="/vault">Manage access</button></div>`;
 }
+function buildGalleryCharacterMap() {
+  const map = new Map();
+  const list = Array.isArray(D.CHARACTERS) ? D.CHARACTERS : [];
+  for (let i = 0; i < list.length; i++) {
+    const c = list[i];
+    if (c && c.id != null) map.set(c.id, c);
+  }
+  return map;
+}
 function filterGalleryImages(images) {
   const query = String(State.gallerySearch || "").toLowerCase().trim();
   const tag = State.filterTag || "All";
   const mature = homeCanViewMatureGallery();
+  const charById = query ? buildGalleryCharacterMap() : null;
   return (images || []).filter(img => {
     const tags = Array.isArray(img.image_tags) ? img.image_tags : [];
     if (tags.some(isMatureTag) && !mature) return false;
     if (!homeSafeMediaUrl(img.image_url)) return false;
     if (tag!=="All" && !tags.includes(tag)) return false;
-    const char = img.character || D.CHARACTERS.find(c=>c.id===img.character_id);
+    if (!query) return true;
+    const char = img.character || charById.get(img.character_id);
     return [img.caption,char?.name,...tags].join(" ").toLowerCase().includes(query);
   });
 }
@@ -26,7 +37,9 @@ function sortGalleryImages(images) {
   const sorted = [...images];
   if (State.gallerySort==="newest") sorted.sort((a,b)=>homeFeedDate(b.created_at)-homeFeedDate(a.created_at));
   else if (State.gallerySort==="top") sorted.sort((a,b)=>(State.imageVotes[b.id]?.score || 0)-(State.imageVotes[a.id]?.score || 0));
-  else if ((State.gallerySort || "shuffle")==="shuffle") { if (!State.galleryShuffleIds?.length || !images.every(img => State.galleryShuffleIds.includes(img.id))) generateGalleryShuffleIds(State.currentGalleryImages?.length ? State.currentGalleryImages : images, State.galleryContextKey);
+  else if ((State.gallerySort || "shuffle")==="shuffle") {
+    const shuffleSet = new Set(State.galleryShuffleIds || []);
+    if (!shuffleSet.size || !images.every(img => shuffleSet.has(img.id))) generateGalleryShuffleIds(State.currentGalleryImages?.length ? State.currentGalleryImages : images, State.galleryContextKey);
     const positions = new Map((State.galleryShuffleIds || []).map((id,i)=>[id,i]));
     sorted.sort((a,b)=>(positions.get(a.id) ?? Infinity)-(positions.get(b.id) ?? Infinity));
   } else sorted.sort((a,b)=>Number(a.sort_order || 0)-Number(b.sort_order || 0));
@@ -41,8 +54,8 @@ function galleryVoteControls(img) {
   const vote = State.imageVotes[img.id] || {score:0,userVote:0};
   return `<div class="rg-votes" aria-label="Artwork votes"><button data-act="vote-image" data-img-id="${esc(img.id)}" data-val="1" aria-label="Upvote artwork" aria-pressed="${vote.userVote===1}" ${galleryPendingVotes.has(img.id)?"disabled":""}>${I.chevU || "↑"}</button><span aria-label="Artwork score">${Number(vote.score) || 0}</span><button data-act="vote-image" data-img-id="${esc(img.id)}" data-val="-1" aria-label="Downvote artwork" aria-pressed="${vote.userVote===-1}" ${galleryPendingVotes.has(img.id)?"disabled":""}>${I.chevD || "↓"}</button></div>`;
 }
-function renderGalleryCard(img,index) {
-  const char = img.character || D.CHARACTERS.find(c=>c.id===img.character_id) || {};
+function renderGalleryCard(img,index,charById) {
+  const char = img.character || (charById instanceof Map ? charById.get(img.character_id) : (Array.isArray(D.CHARACTERS) ? D.CHARACTERS.find(c=>c.id===img.character_id) : null)) || {};
   const caption = img.caption || `${char.name || "Archive"} artwork`;
   const url = homeSafeMediaUrl(img.image_url);
   const thumb = homeThumbnailUrl(url,800);
@@ -76,9 +89,36 @@ function galleryImageFailed(image) {
 function galleryResultMarkup() {
   const all = sortGalleryImages(filterGalleryImages(State.currentGalleryImages || []));
   const visible = all.slice(0,Math.max(24,Number(State.galleryLimit || 24)));
+  const charById = buildGalleryCharacterMap();
   State.galleryResults = all;
   State.latestGalleryImages = visible;
-  return {all,visible,html: visible.length ? (State.galleryViewMode==="deck" ? renderGalleryDecks(visible) : visible.map(renderGalleryCard).join("")) : '<div class="rh-empty"><h3>No artwork found</h3><p>No published artwork matches this selection.</p></div>'};
+  return {all,visible,html: visible.length ? (State.galleryViewMode==="deck" ? renderGalleryDecks(visible) : visible.map((img,i)=>renderGalleryCard(img,i,charById)).join("")) : '<div class="rh-empty"><h3>No artwork found</h3><p>No published artwork matches this selection.</p></div>'};
+}
+let galleryToTopScrollBound = false;
+let galleryToTopRaf = 0;
+function syncGalleryToTopVisibility() {
+  if (typeof document === "undefined") return;
+  const btn = document.querySelector(".rg-to-top");
+  if (!btn) return;
+  const scrollPos = typeof window !== "undefined" ? (window.scrollY || 0) : 0;
+  const show = scrollPos >= 320;
+  btn.hidden = !show;
+  btn.disabled = !show;
+}
+function bindGalleryToTopScroll() {
+  if (galleryToTopScrollBound || typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+  galleryToTopScrollBound = true;
+  window.addEventListener("scroll", () => {
+    if (galleryToTopRaf) return;
+    if (typeof requestAnimationFrame === "function") {
+      galleryToTopRaf = requestAnimationFrame(() => {
+        galleryToTopRaf = 0;
+        syncGalleryToTopVisibility();
+      });
+    } else {
+      syncGalleryToTopVisibility();
+    }
+  }, { passive: true });
 }
 function refreshGalleryResults() {
   const grid = document.getElementById("gallery-grid");
@@ -90,14 +130,18 @@ function refreshGalleryResults() {
   if (count) count.textContent = results.all.length+" artworks";
   const more = document.querySelector('[data-act="gallery-load-more"]');
   if (more) more.hidden = results.visible.length>=results.all.length;
+  syncGalleryToTopVisibility();
 }
 function renderUnifiedGallery(charId) {
-  const selected = charId ? D.CHARACTERS.find(c=>c.id===charId) : null;
+  bindGalleryToTopScroll();
+  const charById = buildGalleryCharacterMap();
+  const selected = charId ? charById.get(charId) : null;
   if (charId && !selected) return `<div class="rh-empty"><h1>Character not found</h1><p>This character archive is unavailable.</p><button class="btn primary" data-nav="/gallery">Back to archive</button></div>`;
   const story = bySlug(route.params.slug) || D.STORIES.find(s=>s.id===selected?.story_id) || D.STORIES[0];
   if (!story) return `<div class="rh-empty"><h1>Visual Archive</h1><p>No story or artwork has been published yet.</p></div>`;
   const chars = D.CHARACTERS.filter(c=>c.story_id===story.id);
-  const storyImages = D.GALLERY_IMAGES.filter(img=>img.story_id===story.id || chars.some(c=>c.id===img.character_id));
+  const charIdSet = new Set(chars.map(c=>c.id));
+  const storyImages = D.GALLERY_IMAGES.filter(img=>img.story_id===story.id || charIdSet.has(img.character_id));
   State.currentStory = story; State.currentChars = chars;
   const contextKey = story.id+":"+(charId || "all");
   if (State.galleryContextKey!==contextKey) { State.galleryContextKey=contextKey; State.galleryLimit=24; State.filterTag="All"; }
@@ -112,6 +156,8 @@ function renderUnifiedGallery(charId) {
   const newest = Math.max(0,...allowed.map(img=>homeFeedDate(img.created_at)));
   const canMature = homeCanViewMatureGallery();
   const heading = selected?.name || "Visual Archive";
+  const showToTop = (typeof window !== "undefined" ? (window.scrollY || 0) : 0) >= 320;
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(syncGalleryToTopVisibility);
   return `<section class="rg-browser">
     <div class="rg-routebar"><a href="#/" data-nav="/">${I.chevL} Story hub</a><span>${esc(story.title)}</span><button class="btn sm ${canMature && State.showR18?"danger":"ghost"}" data-act="toggle-r18" aria-pressed="${canMature && !!State.showR18}">${canMature && State.showR18?"BLUR NSFW":"SHOW NSFW"}</button></div>
     <section class="rg-masthead">
@@ -130,7 +176,7 @@ function renderUnifiedGallery(charId) {
     <div class="rg-tags" role="group" aria-label="Artwork tags">${["All",...tags].map(tag=>`<button data-act="filter-gallery-tag" data-tag="${esc(tag)}" class="${State.filterTag===tag?"active":""}" aria-pressed="${State.filterTag===tag}">${esc(tag)}</button>`).join("")}<button data-act="shuffle-gallery" aria-label="Shuffle artwork">${I.sync}</button></div>
     <div id="gallery-grid" class="${State.galleryViewMode==="deck"?"rg-deck-grid":"rg-masonry"}">${results.html}</div>
     <button class="rh-panel-link rg-load-more" data-act="gallery-load-more" ${results.visible.length>=results.all.length?"hidden":""}>Load more artwork ${I.chevD}</button>
-    <button class="rg-to-top" data-act="archive-to-top" aria-label="Back to top">${I.chevU || "↑"}</button>
+    <button class="rg-to-top" data-act="archive-to-top" aria-label="Back to top" ${showToTop?"":"hidden disabled"}>${I.chevU || "↑"}</button>
   </section>`;
 }
 VIEWS.gallery = () => renderUnifiedGallery();
@@ -161,15 +207,92 @@ function renderGalleryLightbox(index) {
 }
 let galleryLightboxReturnFocus = null;
 const galleryPendingVotes = new Set();
+function updateGalleryLightboxInPlace(box,index) {
+  const images = galleryLightboxImages();
+  if (index<0 || index>=images.length) return false;
+  State.lightboxIndex=index; State.lightboxImageId=images[index].id;
+  const img=images[index];
+  const charById=buildGalleryCharacterMap();
+  const char=img.character || charById.get(img.character_id) || {};
+  const caption=img.caption || `${char.name || "Archive"} artwork`;
+  const stage=box.querySelector(".rg-lb-stage");
+  if (stage) {
+    stage.classList.toggle("nsfw-blurred", Boolean(galleryMatureBlurClass(img)));
+    stage.querySelector(".rg-image-unavailable")?.remove();
+    const imgEl=stage.querySelector("img");
+    const nextSrc=homeSafeMediaUrl(img.image_url);
+    if (imgEl) {
+      if (imgEl.getAttribute("src")!==nextSrc) imgEl.src=nextSrc;
+      imgEl.alt=caption;
+    }
+    const prevBtn=stage.querySelector(".rg-lb-prev");
+    const nextBtn=stage.querySelector(".rg-lb-next");
+    if (prevBtn) prevBtn.disabled=index===0;
+    if (nextBtn) nextBtn.disabled=index===images.length-1;
+    const counter=stage.querySelector(".rg-lb-counter");
+    if (counter) counter.textContent=`${index+1} / ${images.length}`;
+  }
+  const side=box.querySelector(".rg-lb-side");
+  if (side) {
+    const kicker=side.querySelector(".rh-kicker");
+    if (kicker) kicker.textContent=char.name || "Archive";
+    const title=side.querySelector("#gallery-lightbox-title");
+    if (title) title.textContent=caption;
+    let roleEl=side.querySelector(".rg-role");
+    if (char.role_title) {
+      if (!roleEl) {
+        roleEl=document.createElement("p");
+        roleEl.className="rg-role";
+        title?.insertAdjacentElement("afterend",roleEl);
+      }
+      roleEl.textContent=char.role_title;
+    } else if (roleEl) {
+      roleEl.remove();
+    }
+    const tagsEl=side.querySelector(".rg-lb-tags");
+    if (tagsEl) tagsEl.innerHTML=(img.image_tags || []).map(tag=>`<span>${esc(tag)}</span>`).join("");
+    const votesEl=side.querySelector(".rg-votes");
+    if (votesEl) {
+      const holder=document.createElement("div");
+      holder.innerHTML=galleryVoteControls(img);
+      if (holder.firstElementChild) votesEl.replaceWith(holder.firstElementChild);
+    }
+    let noteEl=side.querySelector(".rg-vote-note");
+    if (!authState.user) {
+      if (!noteEl) {
+        noteEl=document.createElement("p");
+        noteEl.className="rg-vote-note";
+        noteEl.textContent="Sign in to vote on artwork.";
+        side.appendChild(noteEl);
+      }
+    } else if (noteEl) {
+      noteEl.remove();
+    }
+  }
+  return true;
+}
 function openGalleryLightbox(index) {
   const old=document.getElementById("gallery-lightbox");
   const active=document.activeElement;
   const action=old && old.contains(active) ? active?.dataset?.act : null;
   const value=old && old.contains(active) ? active?.dataset?.val : null;
+  if (old) {
+    if (!updateGalleryLightboxInPlace(old,index)) return;
+    const restore=action ? old.querySelector(`button[data-act="${action}"]${value?`[data-val="${value}"]`:""}:not(:disabled)`) : null;
+    if (restore) {
+      restore.focus();
+    } else if (action==="lightbox-prev") {
+      (old.querySelector('button[data-act="lightbox-next"]:not(:disabled)') || old.querySelector(".rg-lb-close"))?.focus();
+    } else if (action==="lightbox-next") {
+      (old.querySelector('button[data-act="lightbox-prev"]:not(:disabled)') || old.querySelector(".rg-lb-close"))?.focus();
+    } else if (!old.contains(document.activeElement) || document.activeElement?.disabled) {
+      old.querySelector(".rg-lb-close")?.focus();
+    }
+    return;
+  }
   const html=renderGalleryLightbox(index);
   if (!html) return;
-  if (!old) galleryLightboxReturnFocus=active;
-  if(old) old.remove();
+  galleryLightboxReturnFocus=active;
   const holder=document.createElement("div"); holder.innerHTML=html;
   const box=holder.firstElementChild; document.body.appendChild(box);
   document.body.classList.add("lightbox-open");
@@ -177,12 +300,12 @@ function openGalleryLightbox(index) {
   box.addEventListener("keydown",e=>{
     if(e.key!=="Tab") return;
     const controls=[...box.querySelectorAll("button:not(:disabled)")];
+    if(!controls.length) return;
     const first=controls[0],last=controls[controls.length-1];
-    if(e.shiftKey && document.activeElement===first){e.preventDefault();last.focus();}
-    else if(!e.shiftKey && document.activeElement===last){e.preventDefault();first.focus();}
+    if(e.shiftKey && (document.activeElement===first || !box.contains(document.activeElement))){e.preventDefault();last.focus();}
+    else if(!e.shiftKey && (document.activeElement===last || !box.contains(document.activeElement))){e.preventDefault();first.focus();}
   });
-  const restore=action ? box.querySelector(`button[data-act="${action}"]${value?`[data-val="${value}"]`:""}:not(:disabled)`) : null;
-  (restore || box.querySelector(".rg-lb-close")).focus();
+  box.querySelector(".rg-lb-close")?.focus();
 }
 function closeGalleryLightbox() {
   const box=document.getElementById("gallery-lightbox");

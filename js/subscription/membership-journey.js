@@ -18,13 +18,22 @@ function loadProfileFrameArt(src){
   }
   return profileFrameImages.get(src);
 }
-async function renderProfileFrame(canvas, frameId){
+async function renderProfileFrame(canvas, frameId, _retried = false){
   const art = PROFILE_FRAME_ART[frameId];
   if (!canvas || !art) return;
   const cssSize = canvas.clientWidth; // Layout width, unaffected by the sheet's opening transform.
-  if (!cssSize) return;
-  const pixelSize = Math.round(cssSize * Math.min(window.devicePixelRatio || 1, 3));
-  if (canvas.dataset.rendered === frameId && canvas.width === pixelSize && canvas.height === pixelSize) return;
+  if (!cssSize) {
+    if (!_retried && typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => {
+        if (canvas.isConnected && canvas.closest("[data-frame]")?.dataset.frame === frameId) {
+          renderProfileFrame(canvas, frameId, true);
+        }
+      });
+    }
+    return;
+  }
+  const initialPixelSize = Math.round(cssSize * Math.min(window.devicePixelRatio || 1, 3));
+  if (canvas.dataset.rendered === frameId && canvas.width === initialPixelSize && canvas.height === initialPixelSize) return;
   if (canvas.dataset.rendered !== frameId) {
     canvas.width = canvas.width; // Clear the previous selection while the new source loads.
     delete canvas.dataset.rendered;
@@ -32,6 +41,9 @@ async function renderProfileFrame(canvas, frameId){
   try {
     const image = await loadProfileFrameArt(art.src);
     if (!canvas.isConnected || canvas.closest("[data-frame]")?.dataset.frame !== frameId) return;
+    const latestCssSize = canvas.clientWidth || cssSize;
+    if (!latestCssSize) return;
+    const pixelSize = Math.round(latestCssSize * Math.min(window.devicePixelRatio || 1, 3));
     canvas.width = pixelSize;
     canvas.height = pixelSize;
     const context = canvas.getContext("2d");

@@ -21,7 +21,7 @@
     {
       id: "story",
       routes: ["story"],
-      selector: ".primary-cta-wrap .btn, .story-actions-group .btn",
+      selector: ".story-cta-bar .btn",
       title: "Start or continue",
       body: "Use the large reading button first. The story hub also shows latest chapters, cast, and glossary."
     },
