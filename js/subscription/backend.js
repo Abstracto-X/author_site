@@ -454,6 +454,8 @@ async function loadOptionalBackendRows(label, requestFactory){
   }
 }
 let backendReloadRequested = false;
+let backendLoadedUserId = undefined;
+let backendLoadedStore = null;
 async function loadBackendLibrary(options = {}){
   const requestStore = store;
   const requestUserId = authState.user?.id || null;
@@ -468,10 +470,16 @@ async function loadBackendLibrary(options = {}){
     }
     return false;
   }
-  if (options.force) backendState.loaded = false;
+  const hasSameAccountCatalog = (D.STORIES || []).length > 0
+    && backendLoadedStore === requestStore
+    && backendLoadedUserId === requestUserId;
+  if (options.force && !hasSameAccountCatalog) backendState.loaded = false;
   backendState.loading = true;
   backendState.error = null;
   try {
+    const primaryStoryId = (typeof CONFIG !== "undefined" && CONFIG?.library?.primaryStoryId)
+      ? String(CONFIG.library.primaryStoryId)
+      : "";
     const [
       _siteSettings,
       storyResult,
@@ -479,7 +487,9 @@ async function loadBackendLibrary(options = {}){
       galleryRows,
       chapterFeedImageRows,
       loreRows,
-      wallpaperRows
+      wallpaperRows,
+      primaryCatalogResult,
+      mediaPostsResult
     ] = await Promise.all([
       loadSiteSettings(),
       runBackendRequest("published stories", () => client
@@ -509,7 +519,14 @@ async function loadBackendLibrary(options = {}){
       loadOptionalBackendRows("wallpapers", () => client
         .from("story_wallpapers")
         .select("id, story_id, image_url, label")
-        .order("sort_order", { ascending: true }))
+        .order("sort_order", { ascending: true })),
+      primaryStoryId
+        ? runBackendRequest("chapter catalog", () => client.rpc("get_chapter_catalog", { target_story_id: primaryStoryId }))
+          .then(data => ({ ok: true, data }), error => ({ ok: false, error }))
+        : Promise.resolve(null),
+      typeof loadMediaPostsFeed === "function"
+        ? loadMediaPostsFeed(null, 40, 0).catch(() => [])
+        : Promise.resolve([])
     ]);
     const storyRows = storyResult;
 
@@ -521,7 +538,13 @@ async function loadBackendLibrary(options = {}){
       feedImagesByChapter.set(image.chapter_id, rows);
     });
     await Promise.all(stories.map(async story => {
-      const data = await runBackendRequest("chapter catalog", () => client.rpc("get_chapter_catalog", { target_story_id: story.id }));
+      let data;
+      if (primaryStoryId && String(story.id) === primaryStoryId && primaryCatalogResult) {
+        if (!primaryCatalogResult.ok) throw primaryCatalogResult.error;
+        data = primaryCatalogResult.data;
+      } else {
+        data = await runBackendRequest("chapter catalog", () => client.rpc("get_chapter_catalog", { target_story_id: story.id }));
+      }
       story.chapters = (data || [])
         .map(row => normalizeBackendChapter(row, story))
         .sort((a, b) => (Number(a.reading_position || 0) - Number(b.reading_position || 0)) || String(a.id).localeCompare(String(b.id)));
@@ -551,10 +574,9 @@ async function loadBackendLibrary(options = {}){
         .map(w => ({ id: w.id, image_url: w.image_url, name: w.label || "" }));
     }));
     if (store !== requestStore || (authState.user?.id || null) !== requestUserId) return false;
-    const mediaPosts = stories.length ? await loadMediaPostsFeed(null, 40, 0) : [];
-    if (store !== requestStore || (authState.user?.id || null) !== requestUserId) return false;
-    setMediaFeedRows(mediaPosts);
-    if (typeof window.resetMediaStreamData === "function") window.resetMediaStreamData(false);
+    const mediaPosts = stories.length && Array.isArray(mediaPostsResult) ? mediaPostsResult : [];
+    if (typeof setMediaFeedRows === "function") setMediaFeedRows(mediaPosts);
+    if (typeof window !== "undefined" && typeof window.resetMediaStreamData === "function") window.resetMediaStreamData(false);
     if (stories.length) {
       D.STORIES = stories;
       D.UPDATES = buildBackendUpdates(stories);
@@ -565,9 +587,10 @@ async function loadBackendLibrary(options = {}){
         role_title: c.role_title || "",
         profile_image_url: c.profile_image_url || ""
       }));
+      const castById = new Map(castRows.map(c => [c.id, c]));
       D.GALLERY_IMAGES = galleryRows.map(row => {
         const joinedCharacter = Array.isArray(row.characters) ? row.characters[0] : row.characters;
-        const character = castRows.find(c => c.id === row.character_id) || joinedCharacter || {};
+        const character = castById.get(row.character_id) || joinedCharacter || {};
         return {
           id: row.id,
           character_id: row.character_id,
@@ -598,6 +621,8 @@ async function loadBackendLibrary(options = {}){
       const selection = window.SiteSettings.selectLibrary(stories, CONFIG.library);
       D.PRIMARY_SLUG = selection.primarySlug;
       D.FEATURED_SLUGS = selection.featuredSlugs;
+      backendLoadedUserId = requestUserId;
+      backendLoadedStore = requestStore;
       backendState.usingFixtures = false;
       backendState.loaded = true;
       backendState.error = stories.some(story => story.chapters.length) ? null : new Error("Published stories were found, but no published chapters exist yet.");
@@ -605,6 +630,8 @@ async function loadBackendLibrary(options = {}){
     } else {
       backendState.error = new Error("No published backend stories were found.");
       backendState.usingFixtures = false;
+      backendLoadedUserId = undefined;
+      backendLoadedStore = null;
       D.PRIMARY_SLUG = "";
       D.FEATURED_SLUGS = [];
       D.STORIES = [];
@@ -617,11 +644,23 @@ async function loadBackendLibrary(options = {}){
     }
   } catch (err) {
     if (store !== requestStore || (authState.user?.id || null) !== requestUserId) return false;
-    setMediaFeedRows([]);
-    if (typeof window.resetMediaStreamData === "function") window.resetMediaStreamData(false);
     backendState.error = err;
     console.error("Subscription backend library load failed; no local content fallback will be used.", err);
     backendState.usingFixtures = false;
+    const sameLoadedAccount = (D.STORIES || []).length > 0
+      && backendLoadedStore === requestStore
+      && backendLoadedUserId === requestUserId;
+    if (sameLoadedAccount) {
+      backendState.loaded = true;
+      if (typeof toast === "function") {
+        toast("Refresh unavailable", err?.message || "Showing previously loaded library. Try again shortly.", { icon: "alert", kind: "warn", ms: 5000 });
+      }
+      return false;
+    }
+    if (typeof setMediaFeedRows === "function") setMediaFeedRows([]);
+    if (typeof window !== "undefined" && typeof window.resetMediaStreamData === "function") window.resetMediaStreamData(false);
+    backendLoadedUserId = undefined;
+    backendLoadedStore = null;
     D.PRIMARY_SLUG = "";
     D.FEATURED_SLUGS = [];
     D.STORIES = [];
@@ -749,6 +788,7 @@ async function refreshReaderNotifications(options = {}){
   const changed = before !== notificationStoreSignature();
   if (changed && options.updateUi !== false) {
     if (route?.name === "notifications") render();
+    else if (typeof refreshTopbarChrome === "function") refreshTopbarChrome();
     else if (document.querySelector(".topbar") && typeof topbar === "function") document.querySelector(".topbar").outerHTML = topbar();
   }
   return rows;
@@ -1091,13 +1131,29 @@ let mediaLinksUntil = 0;
 let mediaLinkHardRefreshAt = 0;
 let mediaLinkRefreshTimer = 0;
 let mediaFeedFallbackPromise = null;
+let hasExtraSignedMedia = false;
+function noteSignedMediaRows(rows) {
+  const managed = Array.isArray(rows) && rows.some(post => post?.items?.some(item => item?.studio_private));
+  if (!managed || !window.MediaStorage) return false;
+  hasExtraSignedMedia = true;
+  const nextUntil = Date.now() + ((window.MediaStorage.lifetimeSeconds - 90) * 1000);
+  if (!mediaLinksUntil || nextUntil < mediaLinksUntil) {
+    mediaLinksUntil = nextUntil;
+    mediaLinkHardRefreshAt = mediaLinksUntil + 60000;
+  }
+  return true;
+}
 function setMediaFeedRows(rows) {
   D.MEDIA_POSTS = rows;
-  const managed = rows.some(post => post.items?.some(item => item.studio_private));
-  mediaLinksUntil = managed && window.MediaStorage
-    ? Date.now() + ((window.MediaStorage.lifetimeSeconds - 90) * 1000)
-    : 0;
-  mediaLinkHardRefreshAt = mediaLinksUntil ? mediaLinksUntil + 60000 : 0;
+  const managed = Array.isArray(rows) && rows.some(post => post.items?.some(item => item.studio_private));
+  if (managed && window.MediaStorage) {
+    mediaLinksUntil = Date.now() + ((window.MediaStorage.lifetimeSeconds - 90) * 1000);
+    mediaLinkHardRefreshAt = mediaLinksUntil + 60000;
+  } else if (!hasExtraSignedMedia || (typeof route !== "undefined" && route.name !== "read")) {
+    hasExtraSignedMedia = false;
+    mediaLinksUntil = 0;
+    mediaLinkHardRefreshAt = 0;
+  }
   if (typeof route !== "undefined" && route.name === "read" && typeof document !== "undefined" && window.ChapterMediaEmbed && typeof window.ChapterMediaEmbed.mountAll === "function") {
     const prose = document.getElementById("prose");
     if (prose && prose.querySelector('.chapter-media-embed[data-state="omitted"], .chapter-media-embed:not(:has(.cme-carousel))')) {
@@ -1111,7 +1167,9 @@ function setMediaFeedRows(rows) {
 }
 function scheduleMediaFeedRefresh() {
   clearTimeout(mediaLinkRefreshTimer);
-  if (!mediaLinksUntil || !D.MEDIA_POSTS?.length || !["home","media","read"].includes(route.name)) return;
+  const inRead = route.name === "read";
+  const hasManagedSource = !!D.MEDIA_POSTS?.length || (inRead && hasExtraSignedMedia);
+  if (!mediaLinksUntil || !hasManagedSource || !["home","media","read"].includes(route.name)) return;
   const delay = Math.max(500, mediaLinksUntil - Date.now());
   mediaLinkRefreshTimer = setTimeout(async () => {
     const activeVideos = [...document.querySelectorAll(".mp-tile-media, #mp-fs-stage video, .cme-real-video")];
@@ -1129,13 +1187,66 @@ function scheduleMediaFeedRefresh() {
     if (typeof window.resetMediaStreamData === "function") window.resetMediaStreamData(false);
     if (route.name === "read") {
       if (window.ChapterMediaEmbed && typeof window.ChapterMediaEmbed.refreshSignedUrls === "function") {
-        window.ChapterMediaEmbed.refreshSignedUrls();
+        await Promise.resolve(window.ChapterMediaEmbed.refreshSignedUrls()).catch(() => {});
+      }
+      if (!mediaLinksUntil && hasExtraSignedMedia && window.MediaStorage && document.querySelector('.chapter-media-embed[data-embed-kind="media_post"]')) {
+        mediaLinksUntil = Date.now() + ((window.MediaStorage.lifetimeSeconds - 90) * 1000);
+        mediaLinkHardRefreshAt = mediaLinksUntil + 60000;
       }
       scheduleMediaFeedRefresh();
     } else if (["home","media"].includes(route.name)) {
       render({preserveScroll:true,noTransition:true});
     }
   }, delay);
+}
+async function refreshGatedMediaInBackground(){
+  const requestStore = store;
+  const requestUserId = authState.user?.id || null;
+  const client = getSupabase();
+  if (!client || backendState.loading) return false;
+  try {
+    const [galleryRows, mediaPosts] = await Promise.all([
+      loadOptionalBackendRows("gallery images", () => client
+        .from("character_gallery_images")
+        .select("id, character_id, image_url, caption, image_tags, sort_order, created_at, characters!inner(id, story_id, name, role_title, profile_image_url)")
+        .eq("is_published", true)
+        .order("created_at", { ascending: false })
+        .limit(500)),
+      typeof loadMediaPostsFeed === "function" ? loadMediaPostsFeed(null, 40, 0).catch(() => null) : Promise.resolve(null)
+    ]);
+    if (store !== requestStore || (authState.user?.id || null) !== requestUserId) return false;
+    const castById = new Map((D.CHARACTERS || []).map(c => [c.id, c]));
+    if (Array.isArray(galleryRows) && galleryRows.length) {
+      D.GALLERY_IMAGES = galleryRows.map(row => {
+        const joinedCharacter = Array.isArray(row.characters) ? row.characters[0] : row.characters;
+        const character = castById.get(row.character_id) || joinedCharacter || {};
+        return {
+          id: row.id,
+          character_id: row.character_id,
+          story_id: character.story_id || "",
+          image_url: row.image_url || "",
+          caption: row.caption || "",
+          image_tags: Array.isArray(row.image_tags) ? row.image_tags : [],
+          sort_order: Number(row.sort_order || 0),
+          created_at: row.created_at || "",
+          character: {
+            id: character.id || row.character_id,
+            name: character.name || "Character",
+            role_title: character.role_title || "",
+            profile_image_url: character.profile_image_url || ""
+          }
+        };
+      }).filter(row => row.image_url);
+    }
+    if (Array.isArray(mediaPosts)) {
+      setMediaFeedRows(mediaPosts);
+      if (typeof window !== "undefined" && typeof window.resetMediaStreamData === "function") window.resetMediaStreamData(false);
+    }
+    return true;
+  } catch (err) {
+    console.warn("Background gated media refresh skipped", err);
+    return false;
+  }
 }
 async function loadMediaPostsByIdsBackend(ids){
   const client = getSupabase();
@@ -1165,6 +1276,7 @@ async function loadMediaPostsByIdsBackend(ids){
       return await fallbackToFeed();
     }
     const signed = window.MediaStorage ? await window.MediaStorage.signFeed(client, data) : data;
+    if (noteSignedMediaRows(signed)) scheduleMediaFeedRefresh();
     if (Array.isArray(D.MEDIA_POSTS)) {
       const existing = new Map(D.MEDIA_POSTS.map((p, i) => [p.id, i]));
       signed.forEach(row => {

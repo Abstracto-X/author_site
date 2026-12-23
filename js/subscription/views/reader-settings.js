@@ -10,7 +10,7 @@ VIEWS.settings = function(){
         ${toggleRow("appBackground","Background artwork","Use the site artwork behind archive pages",store.settings.appBackground)}
       </section>
       <section class="reader-panel" aria-labelledby="notifications-title"><h2 id="notifications-title">Stay in the story</h2><p class="reader-note">Choose how chapter alerts reach you.</p>${notificationPreferencesForm()}</section>
-      <section class="settings-reading-note"><span class="reader-section-icon" aria-hidden="true">${I.book}</span><div><h2>A page of your own</h2><p>Open a chapter and choose <strong>Aa</strong> to adjust its page color, type size, line spacing, reading width and Dyslexia mode. Those choices never change your library theme.</p><a class="reader-text-link" href="#/library" data-nav="/library">Find something to read ${I.chevR}</a></div></section>
+      <section class="settings-reading-note"><span class="reader-section-icon" aria-hidden="true">${I.book}</span><div><h2>A page of your own</h2><p>Open a chapter and choose <strong>Settings (gear icon)</strong> in the reader toolbar to adjust its page color, type size, line spacing, reading width and Dyslexia mode. Those choices never change your library theme.</p><a class="reader-text-link" href="#/library" data-nav="/library">Find something to read ${I.chevR}</a></div></section>
     </div>
   </div>`;
 };

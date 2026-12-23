@@ -18,8 +18,8 @@ function topbar(){
   const state = checkingAccount?"pending":P.expired?"expired":P.pending?"pending":(P.noTier||P.level===0&&P.signedIn)?"none":(tierBanner||P.level>0)?"active":"anon";
   const label = checkingAccount?"Checking account":!P.signedIn?"Not signed in":P.expired?"Access expired":P.pending?"Sync pending":P.noTier?"No access":P.admin?"Admin mode":P.tier?("Active · "+P.tier):"Signed in";
   const accessControl = tierBanner
-    ? `<button class="access-chip access-chip-banner tier-${tierBanner.className}" data-state="active" data-tier="${tierBanner.className}" data-nav="/vault" aria-label="Active · ${esc(tierBanner.name)}" title="Active · ${esc(tierBanner.name)}"><img src="${esc(tierBanner.src)}" alt="Active · ${esc(tierBanner.name)}"></button>`
-    : `<button class="access-chip" data-state="${state}" data-nav="/vault"><span class="pulse"></span>${label}</button>`;
+    ? `<button class="access-chip access-chip-banner tier-${tierBanner.className}" data-state="active" data-tier="${tierBanner.className}" data-nav="/vault" aria-label="Active · ${esc(tierBanner.name)}" title="Active · ${esc(tierBanner.name)}"><img src="${esc(tierBanner.src)}" alt="Active · ${esc(tierBanner.name)}" decoding="async"></button>`
+    : `<button class="access-chip" data-state="${state}" data-nav="/vault"><span class="pulse"></span>${esc(label)}</button>`;
   const unread = store.notifs.filter(n=>!n.read).length;
   return `<header class="topbar">
     <a class="brand" href="#/" data-nav="/">${brandMark()}<span class="btxt"><span class="serif">${esc(SITE_NAME)}</span></span></a>

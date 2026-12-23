@@ -2,7 +2,7 @@
 "use strict";
 
 /* ============ ACTIONS ============ */
-function toggleFollow(id){ const i=store.followed.indexOf(id); if(i>=0) store.followed.splice(i,1); else store.followed.push(id); saveStore(); toast(store.followed.includes(id)?"Following":"Unfollowed", null, {icon: store.followed.includes(id)?'checkCirc':'bell'}); render(); }
+function toggleFollow(id){ const i=store.followed.indexOf(id); if(i>=0) store.followed.splice(i,1); else store.followed.push(id); saveStore(); toast(store.followed.includes(id)?"Following":"Unfollowed", null, {icon: store.followed.includes(id)?'checkCirc':'bell'}); render({ preserveScroll:true }); }
 async function setReaction(chId,k){
   if (!authState.user){ openSheet(sheetPersona); toast("Sign in to react", "Reactions are synced to your reader profile.", {icon:"user", ms:3500}); return; }
   try {
@@ -359,15 +359,40 @@ function afterRender(){
   if (window.ReaderGuides && typeof window.ReaderGuides.afterRender === "function") window.ReaderGuides.afterRender();
   maybeShowWhatsNew();
 }
+function teardownReader(){
+  if (readerScrollHandler) {
+    window.removeEventListener("scroll", readerScrollHandler);
+    readerScrollHandler = null;
+  }
+  lastScroll = 0;
+  ensureQuoteFab(false);
+  document.getElementById("quote-fab")?.remove();
+}
 function setupReader(){
   const stage=document.getElementById("rstage");
   const top=document.getElementById("rtop");
   const bar=document.getElementById("rbar");
   const prog=document.getElementById("rprog");
   const settings=store.settings;
+  lastScroll = 0;
   if(!settings.showProgress && prog) prog.style.display="none";
-  // record read open in history
-  if(currentChapter){ const id=currentChapter.ch.id; const exists=store.history.find(h=>h.chapterId===id); if(!exists){ store.history.unshift({chapterId:id, storyId:currentChapter.story.id, title:currentChapter.ch.title, when:"just now", kind: chapterResolved(currentChapter.ch).state==="preview"?"preview":"read"}); store.history=store.history.slice(0,12); saveStore(); } }
+  // record read/preview open in history only when chapter is genuinely readable (or has real preview)
+  if (currentChapter?.ch) {
+    const ch = currentChapter.ch;
+    const r = chapterResolved(ch);
+    const canRecordRead = isReadable(r) && !ch.contentError;
+    const canRecordPreview = r.state === "preview" && !ch.contentError && Array.isArray(ch.preview) && ch.preview.length > 0;
+    if (canRecordRead || canRecordPreview) {
+      const id = ch.id;
+      const kind = canRecordRead ? "read" : "preview";
+      const exists = store.history.find(h => h.chapterId === id && h.kind === kind);
+      if (!exists) {
+        store.history.unshift({ chapterId:id, storyId:currentChapter.story.id, title:ch.title, when:"just now", kind });
+        store.history = store.history.slice(0, 12);
+        saveStore();
+      }
+    }
+  }
   function setChromeHidden(hidden){
     if (hidden && ((typeof readerPreferencesOpen !== "undefined" && readerPreferencesOpen) || (typeof chapterDrawerOpen !== "undefined" && chapterDrawerOpen))) return;
     if (top) top.classList.toggle("hidden", hidden);
@@ -375,6 +400,7 @@ function setupReader(){
   }
   // progress + synced autohide for top bar and bottom dock
   function onScroll(){
+    if (route.name !== "read") { teardownReader(); return; }
     const sc=window.scrollY; const max=document.body.scrollHeight-window.innerHeight; const pct=max>0?Math.min(100,sc/max*100):0;
     if(prog) prog.style.width=pct+"%";
     if (sc <= 40 || (max > 0 && sc >= max - 80)) {
@@ -385,16 +411,19 @@ function setupReader(){
       setChromeHidden(false);
     }
     lastScroll=sc;
-    // save progress at ~ every change of 5%
-    if(currentChapter && Math.abs(pct-(store.progress[currentChapter.ch.id]?.pct||0))>4){ store.progress[currentChapter.ch.id]={pct:Math.round(pct), scene: currentChapter.ch.title, storyId:currentChapter.story.id, updatedAt:now()}; saveStore(); }
+    // save progress at ~ every change of 5% (only for readable chapters without errors)
+    if (currentChapter?.ch && isReadable(chapterResolved(currentChapter.ch)) && !currentChapter.ch.contentError && Math.abs(pct-(store.progress[currentChapter.ch.id]?.pct||0))>4) {
+      store.progress[currentChapter.ch.id]={pct:Math.round(pct), scene: currentChapter.ch.title, storyId:currentChapter.story.id, updatedAt:now()};
+      saveStore();
+    }
   }
-  window.removeEventListener("scroll", readerScrollHandler);
+  if (readerScrollHandler) window.removeEventListener("scroll", readerScrollHandler);
   readerScrollHandler=onScroll;
   window.addEventListener("scroll", onScroll, {passive:true});
   onScroll();
   // tap center reading area to toggle both bars in sync
   if(stage && !stage.dataset.wired){ stage.dataset.wired="1"; stage.addEventListener("click",(e)=>{
-    if(e.target.closest("button,a,figure,.pchip,.react,input,textarea,.cmt-form")) return;
+    if(e.target.closest("button,a,figure,.pchip,.react,input,textarea,.cmt-form,.chapter-media-embed")) return;
     if(window.getSelection && window.getSelection().toString().trim()) return;
     if(settings.focusMode){ document.getElementById("reader").classList.toggle("ui-on"); return; }
     const isHidden = top ? top.classList.contains("hidden") : (bar ? bar.classList.contains("hidden") : false);
@@ -412,10 +441,19 @@ function goReaderChapter(dir){
 function handleAttr(el, name, val){
   // returns true if handled
 }
+let profileFrameResizeRaf = 0;
+let tocSearchTimer = null;
+let gallerySearchTimer = null;
 function delegate(){
   window.addEventListener("resize",()=>{
-    const canvas = document.querySelector(".sheet.open .reader-profile-frame-art");
-    if (canvas) renderProfileFrame(canvas, canvas.closest("[data-frame]")?.dataset.frame);
+    if (profileFrameResizeRaf) return;
+    profileFrameResizeRaf = requestAnimationFrame(() => {
+      profileFrameResizeRaf = 0;
+      const canvas = document.querySelector(".sheet.open .reader-profile-frame-art");
+      if (canvas && typeof renderProfileFrame === "function") {
+        renderProfileFrame(canvas, canvas.closest("[data-frame]")?.dataset.frame);
+      }
+    });
   });
   window.addEventListener("offline",()=>toast("Connection lost", "Reconnect to continue loading library and chapter data.", {icon:"alert", kind:"bad", ms:5000}));
   window.addEventListener("online",()=>{
@@ -470,8 +508,8 @@ function delegate(){
     if (t.dataset.persona!=null){ store.personaId=t.dataset.persona; saveStore(); closeSheet(); toast("Viewing as "+(D.PERSONAS.find(p=>p.id===t.dataset.persona)?.label),null,{icon:"user"}); render(); return; }
     if (t.dataset.filter!=null){ const k=t.dataset.filter; const i=store.filters.chips.indexOf(k); if(i>=0) store.filters.chips.splice(i,1); else store.filters.chips.push(k); saveStore(); renderHeaderless(); return; }
     if (t.dataset.toggle!=null){ store.settings[t.dataset.toggle]=!store.settings[t.dataset.toggle]; saveStore(); if(t.dataset.toggle==="appBackground" && typeof applyAppBackground==="function") applyAppBackground(); if(typeof applyBgSettings==="function") applyBgSettings(); if(currentSheet){ openSheet(currentSheet.builder, currentSheet.opts); } else { t.classList.toggle("on", !!store.settings[t.dataset.toggle]); t.setAttribute("aria-checked", String(!!store.settings[t.dataset.toggle])); } if(t.dataset.toggle==="dyslexiaMode"){ applyReaderPreferences(); refreshReaderPreferences(); } return; }
-    if (t.dataset.shelfView!=null){ store.filters.shelfView=t.dataset.shelfView; saveStore(); render(); return; }
-    if (t.dataset.chapterSort!=null){ store.filters.chapterSort=t.dataset.chapterSort; saveStore(); render(); return; }
+    if (t.dataset.shelfView!=null){ store.filters.shelfView=t.dataset.shelfView; saveStore(); render({preserveScroll:true}); return; }
+    if (t.dataset.chapterSort!=null){ store.filters.chapterSort=t.dataset.chapterSort; saveStore(); render({preserveScroll:true}); return; }
     if (t.dataset.setTheme!=null){ setTheme(t.dataset.setTheme); if(currentSheet) openSheet(currentSheet.builder,currentSheet.opts); if(route.name==="read") renderReaderOnly(); return; }
     if (t.dataset.setPreset!=null){ store.settings.preset=t.dataset.setPreset; if(t.dataset.setPreset==="dyslexia"){/*keep*/} saveStore(); openSheet(currentSheet.builder,currentSheet.opts); renderReaderOnly(); return; }
     if (t.dataset.setReaderFont!=null){ store.settings.readerFont=t.dataset.setReaderFont === "sans" ? "sans" : "serif"; saveStore(); if(currentSheet) openSheet(currentSheet.builder,currentSheet.opts); renderReaderOnly(); return; }
@@ -489,7 +527,40 @@ function delegate(){
   document.addEventListener("input",(e)=>{
     const t=e.target;
     if(t.id==="lib-search"){ store.filters.q=t.value; renderHeaderless(); return; }
-    if(t.id==="gallery-search-input"){ State.gallerySearch=t.value; State.galleryLimit=24; refreshGalleryResults(); return; }
+    if(t.id==="toc-search-input"){
+      State.tocSearch = t.value;
+      clearTimeout(tocSearchTimer);
+      tocSearchTimer = setTimeout(() => {
+        const host = document.getElementById("toc-grid-host");
+        if (host && typeof renderTocGridMarkup === "function") {
+          const story = typeof bySlug === "function" ? (bySlug(route.params?.slug) || D.STORIES?.[0]) : null;
+          const result = renderTocGridMarkup(story);
+          if (typeof result === "string") {
+            host.innerHTML = result;
+          } else if (result && typeof result === "object") {
+            if (typeof result.html === "string") host.innerHTML = result.html;
+            const countEl = document.querySelector(".toc-count-label");
+            if (countEl) {
+              if (result.countLabel != null) countEl.textContent = result.countLabel;
+              else if (result.count != null) countEl.textContent = result.total != null ? `${result.count} of ${result.total} chapters` : `${result.count} chapter${result.count === 1 ? "" : "s"}`;
+            }
+          }
+          if (typeof setupUnlockCountdowns === "function") setupUnlockCountdowns();
+        } else {
+          render({ preserveScroll:true });
+        }
+      }, 80);
+      return;
+    }
+    if(t.id==="gallery-search-input"){
+      State.gallerySearch=t.value;
+      State.galleryLimit=24;
+      clearTimeout(gallerySearchTimer);
+      gallerySearchTimer = setTimeout(() => {
+        if (typeof refreshGalleryResults === "function") refreshGalleryResults();
+      }, 120);
+      return;
+    }
     if(t.dataset && t.dataset.setRange){ store.settings[t.dataset.setRange]=parseFloat(t.value); saveStore(); const lbl=t.closest(".set-group")?.querySelector("label .setting-value, label .faint"); if(lbl){ lbl.textContent = t.dataset.setRange==="fontScale"? Math.round(t.value*100)+"%" : parseFloat(t.value).toFixed(2); } applyReaderPreferences(); return; }
     if(t.dataset && t.dataset.readerBrightness!=null){ store.settings.readerBrightness=Math.min(125,Math.max(50,parseFloat(t.value)||100)); saveStore(); const lbl=t.closest(".set-group")?.querySelector(".setting-value"); if(lbl) lbl.textContent=Math.round(store.settings.readerBrightness)+"%"; applyReaderPreferences(); return; }
     if(t.dataset && t.dataset.readerCustomColor!=null){ if(/^#[0-9a-f]{6}$/i.test(t.value)){ store.settings.readerCustomBg=t.value; saveStore(); const out=t.parentElement?.querySelector("output"); if(out) out.textContent=t.value.toUpperCase(); applyReaderPreferences(); } return; }
@@ -526,8 +597,19 @@ function delegate(){
       else if(!e.shiftKey && (document.activeElement===last || !focusable.includes(document.activeElement))){ e.preventDefault(); first.focus(); }
       return;
     }
-    if(e.key==="Escape" && readerPreferencesOpen){ closeReaderPreferences(); return; }
-    if(e.key==="Escape" && chapterDrawerOpen){ closeChapterDrawer(); return; }
+    if(e.key==="Escape" && readerPreferencesOpen){ e.preventDefault(); closeReaderPreferences(); return; }
+    if(e.key==="Escape" && chapterDrawerOpen){ e.preventDefault(); closeChapterDrawer(); return; }
+    if(chapterDrawerOpen && e.key==="Tab"){
+      const drawer=document.querySelector(".reader-chapters-drawer");
+      if(drawer){
+        const focusable=[...drawer.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex="0"]')].filter(node=>node.getClientRects().length);
+        const first=focusable[0], last=focusable[focusable.length-1];
+        if(!first){ e.preventDefault(); drawer.focus(); }
+        else if(e.shiftKey && (document.activeElement===first || !focusable.includes(document.activeElement))){ e.preventDefault(); last.focus(); }
+        else if(!e.shiftKey && (document.activeElement===last || !focusable.includes(document.activeElement))){ e.preventDefault(); first.focus(); }
+        return;
+      }
+    }
     if(e.key==="Escape" && route.name === "media"){
       if (document.getElementById("mp-fs-modal")?.classList.contains("open")) { closeMediaFullscreen(); return; }
       if (document.getElementById("mp-comment-drawer")?.classList.contains("open")) { closeMediaComments(); return; }
@@ -536,6 +618,15 @@ function delegate(){
       if(e.key==="Escape"){ e.preventDefault(); closeGalleryLightbox(); }
       else if(e.key==="ArrowLeft"){ e.preventDefault(); openGalleryLightbox(Math.max(0, State.lightboxIndex - 1)); }
       else if(e.key==="ArrowRight"){ e.preventDefault(); openGalleryLightbox(State.lightboxIndex + 1); }
+      return;
+    }
+    if((e.key==="Enter" || e.key===" ") && !e.defaultPrevented){
+      const mpCard = e.target?.closest?.('.mp-card[role="button"]');
+      if (mpCard && mpCard === e.target) {
+        e.preventDefault();
+        mpCard.click();
+        return;
+      }
     }
   });
 
@@ -572,14 +663,21 @@ function delegate(){
     }
     if(f.id==="mp-comment-form"){
       e.preventDefault();
+      const submit=f.querySelector('[type="submit"]');
+      if(submit?.disabled || f.dataset.submitting==="1") return;
       const inp=f.querySelector("#mp-comment-input");
       const text=inp?.value?.trim();
       if(!text) return;
+      f.dataset.submitting="1";
+      if(submit) submit.disabled=true;
       try {
         await submitMediaComment(text);
         if(inp) inp.value="";
       } catch(err){
         toast("Comment not posted", err.message || "Please try again.", {icon:"alert", kind:"bad"});
+      } finally {
+        delete f.dataset.submitting;
+        if(submit?.isConnected) submit.disabled=false;
       }
       return;
     }
@@ -669,13 +767,13 @@ function delegate(){
     }
   });
   // selection for quote saving
-  document.addEventListener("mouseup",()=>{ if(route.name!=="read") return; const sel=window.getSelection(); const text=sel?sel.toString().trim():""; const prose=document.getElementById("prose"); if(text.length>3 && prose && prose.contains(sel.anchorNode)){ ensureQuoteFab(true); } else { ensureQuoteFab(false); } });
-  document.addEventListener("touchend",()=>{ if(route.name!=="read") return; setTimeout(()=>{ const sel=window.getSelection(); const text=sel?sel.toString().trim():""; ensureQuoteFab(text.length>3); },250); });
+  document.addEventListener("mouseup",()=>{ if(route.name!=="read") return; const sel=window.getSelection(); const text=sel?sel.toString().trim():""; const prose=document.getElementById("prose"); if(text.length>3 && prose && sel?.anchorNode && prose.contains(sel.anchorNode)){ ensureQuoteFab(true); } else { ensureQuoteFab(false); } });
+  document.addEventListener("touchend",()=>{ if(route.name!=="read") return; setTimeout(()=>{ if(route.name!=="read"){ ensureQuoteFab(false); return; } const sel=window.getSelection(); const text=sel?sel.toString().trim():""; const prose=document.getElementById("prose"); ensureQuoteFab(text.length>3 && !!prose && !!sel?.anchorNode && prose.contains(sel.anchorNode)); },250); });
 }
 function renderHeaderless(){ // re-render only main for library search without losing focus
   const main=document.getElementById("main"); const view=VIEWS[route.name]||VIEWS.home; const html=view(); const inp=document.activeElement; const caret=inp&&inp.id==="lib-search"? inp.selectionStart : null; main.innerHTML=`<div class="vt">${html}</div>`; afterRender(); const newInp=document.getElementById("lib-search"); if(newInp&&caret!=null){ newInp.focus(); newInp.setSelectionRange(caret,caret); } }
 let quoteFab=null;
-function ensureQuoteFab(show){ if(show){ if(quoteFab) return; quoteFab=document.createElement("button"); quoteFab.className="btn story sm"; quoteFab.style.cssText="position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--nav-h)+70px + env(safe-area-inset-bottom));z-index:75;box-shadow:var(--shadow-lg)"; quoteFab.innerHTML=I.quote+"Save quote"; quoteFab.onclick=()=>{ saveQuote(); ensureQuoteFab(false); }; document.body.appendChild(quoteFab); requestAnimationFrame(()=>quoteFab.style.opacity="1"); } else if(quoteFab){ quoteFab.remove(); quoteFab=null; } }
+function ensureQuoteFab(show){ if(show){ if(quoteFab) return; quoteFab=document.createElement("button"); quoteFab.id="quote-fab"; quoteFab.className="btn story sm"; quoteFab.style.cssText="position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--nav-h)+70px + env(safe-area-inset-bottom));z-index:75;box-shadow:var(--shadow-lg)"; quoteFab.innerHTML=I.quote+"Save quote"; quoteFab.onclick=()=>{ saveQuote(); ensureQuoteFab(false); }; document.body.appendChild(quoteFab); requestAnimationFrame(()=>quoteFab.style.opacity="1"); } else if(quoteFab){ quoteFab.remove(); quoteFab=null; } }
 
 function handleAct(act, el){
   switch(act){
@@ -750,7 +848,7 @@ function handleAct(act, el){
       document.querySelector('[data-act="reader-nav-toggle"]')?.focus({preventScroll:true});
       if(typeof setupHomeArchive==="function") setupHomeArchive(); break;
     case "choose-site-theme":
-      if (el.dataset.theme==="evil" && !canUseEvilSiteTheme()) { toast("Member theme theme", "An eligible active membership is needed to use this theme.", {icon:"lock"}); break; }
+      if (el.dataset.theme==="evil" && !canUseEvilSiteTheme()) { toast("Member theme", "An eligible active membership is needed to use this theme.", {icon:"lock"}); break; }
       setTheme(el.dataset.theme); render({preserveScroll:true});
       document.querySelector(`[data-act="choose-site-theme"][data-theme="${store.theme}"]`)?.focus({preventScroll:true}); break;
     case "toggle-site-theme": toggleSiteTheme(); updateSiteThemeControls(); if(route.name==="settings") render({preserveScroll:true}); break;
@@ -840,7 +938,7 @@ function handleAct(act, el){
             el.classList.remove("popping");
             void el.offsetWidth;
             el.classList.add("popping");
-            toast("Preview like", "Publish via Media Studio to persist likes.", { icon:"heart", ms:2200 });
+            toast("Like noted locally", "Auto-grouped gallery sets do not sync likes yet.", { icon:"heart", ms:2200 });
           }
         }
       }
@@ -900,7 +998,37 @@ function handleAct(act, el){
       }).catch(err=>toast("Notifications blocked",err.message||"Permission was not granted.",{icon:"alert",kind:"bad"})); break;
     case "resync": syncProviderEntitlements().then((data)=>{ const grants = Number(data?.grants || 0); toast("Sync complete", grants ? `${grants} Patreon entitlement${grants===1?"":"s"} active.` : "Patreon linked, but no mapped tier was found.", {icon:"checkCirc", ms:4000}); render(); }).catch(err=>toast("Sync failed", err.message || "Unable to refresh provider entitlements.", {icon:"alert", kind:"bad"})); break;
     case "resync-boosty": syncProviderEntitlements("boosty_discord").then((data)=>{ const grants = Number(data?.grants || 0); const detail = data?.status === "not_in_server" ? "Join the Discord server, then try again." : grants ? "Your Boosty Discord role is active." : "No mapped Boosty subscriber role was found."; toast("Boosty sync complete", detail, {icon:grants?"checkCirc":"info", ms:5000}); render(); }).catch(err=>toast("Boosty sync failed", err.message || "Unable to verify Discord roles.", {icon:"alert", kind:"bad"})); break;
-    case "expected-access": rememberReturn(); openSheet(sheetContext?sheetContext:()=>sheetLock(currentChapter?.ch.id)); break;
+    case "expected-access": rememberReturn(); nav("/support/check-access"); break;
+    case "toggle-synopsis": {
+      const box = el.closest("[data-synopsis-box]");
+      if (!box) break;
+      const expanded = box.classList.toggle("is-expanded");
+      const preview = box.querySelector(".synopsis-preview");
+      const full = box.querySelector(".synopsis-full");
+      if (preview) preview.hidden = expanded;
+      if (full) full.hidden = !expanded;
+      el.setAttribute("aria-expanded", String(expanded));
+      el.textContent = expanded ? "Show less" : "Read full synopsis";
+      break;
+    }
+    case "remove-bookmark": {
+      const chId = el.dataset.chapterId;
+      if (!chId) break;
+      store.bookmarks = (store.bookmarks || []).filter(b => String(b.chapterId) !== String(chId));
+      saveStore();
+      toast("Bookmark removed");
+      render({ preserveScroll:true });
+      break;
+    }
+    case "remove-quote": {
+      const qId = el.dataset.quoteId;
+      if (!qId) break;
+      store.quotes = (store.quotes || []).filter(q => String(q.id) !== String(qId));
+      saveStore();
+      toast("Quote removed");
+      render({ preserveScroll:true });
+      break;
+    }
     case "reader-prev": goReaderChapter(-1); break;
     case "reader-next": goReaderChapter(1); break;
     case "reader-bookmark": toggleBookmark(); break;

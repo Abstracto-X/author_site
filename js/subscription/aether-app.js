@@ -25,8 +25,14 @@ async function bootstrapReaderData(){
       resolve();
     }, 12000))
   ]);
-  await loadBackendLibrary();
-  if (typeof loadPublicAccessTiers === "function") await loadPublicAccessTiers();
+  const startupTasks = [];
+  if (!backendState.loaded || backendState.error) {
+    startupTasks.push(loadBackendLibrary());
+  }
+  if (typeof loadPublicAccessTiers === "function") {
+    startupTasks.push(loadPublicAccessTiers());
+  }
+  if (startupTasks.length) await Promise.all(startupTasks);
   if (typeof startReaderNotificationPolling === "function") startReaderNotificationPolling();
   startReaderAccessRefresh();
   saveStore();

@@ -28,7 +28,7 @@ VIEWS.help = function(){
         <section class="reader-panel">
           <h2>Self-service tools</h2>
           <div class="shelf-shortcut-list">
-            <a href="#/support/check-access" data-nav="/support/check-access"><span class="shelf-shortcut-label">${I.shield}<span>Access Check</span></span><small>Diagnose now</small></a>
+            <a href="#/support/check-access" data-nav="/support/check-access"><span class="shelf-shortcut-label">${I.shield}<span>Access Check</span></span><small>Review access status</small></a>
             <a href="#/support/wrong-account" data-nav="/support/wrong-account"><span class="shelf-shortcut-label">${I.user}<span>Wrong account?</span></span><small>Recovery flow</small></a>
             <a href="#/support/contact" data-nav="/support/contact"><span class="shelf-shortcut-label">${I.mail}<span>Contact support</span></span><small>Access details</small></a>
           </div>
@@ -49,7 +49,7 @@ VIEWS.checkAccess = function(){
   const P=persona(), access=readerAccessSummary(P);
   const providers=[["Patreon","patreon"],["Boosty via Discord","boosty_discord"]].filter(([,key])=>providerConnection(key));
   return `<div class="reader-workspace">${readerPageHeading("Check your access","A snapshot of your account and its latest recorded membership checks.")}
-    <div class="reader-support-grid"><section class="reader-panel"><h2>Your reader account</h2><p class="reader-note">${esc(P.signedIn?store.email:"You are browsing without signing in.")}</p><span class="reader-status" data-state="${access.state}">${I.user}${esc(access.label)}</span><p>${esc(P.admin?"Admin reader override":P.tier||"Free chapters remain available.")}</p><button class="btn ghost" data-sheet="persona">${P.signedIn?'View account':'Sign in'}</button></section>
+    <div class="reader-support-grid"><section class="reader-panel"><h2>Your reader account</h2><p class="reader-note">${esc(P.signedIn?(authState.user?.email||store.email||"Signed in"):"You are browsing without signing in.")}</p><span class="reader-status" data-state="${access.state}">${I.user}${esc(access.label)}</span><p>${esc(P.admin?"Admin reader override":P.tier||"Free chapters remain available.")}</p><button class="btn ghost" data-sheet="persona">${P.signedIn?'View account':'Sign in'}</button></section>
     <section class="reader-panel"><h2>Membership checks</h2>${providers.length?providers.map(([name,key])=>`<div class="reader-check-row"><h3>${name}</h3><p>${esc(providerIsConnected(key)?'Connected':'Not currently connected')}</p><p class="reader-note">${esc(providerVerificationText(key))}</p></div>`).join(""):'<p class="reader-note">No provider connection is recorded for this account.</p>'}<a class="btn ghost" href="#/vault" data-nav="/vault">Manage connections ${I.chevR}</a></section></div>
     <p class="reader-note">This page does not run a new verification or guarantee that a provider is reachable. Use your connection in the Vault to check again.</p>
     <a class="reader-text-link" href="#/support/wrong-account" data-nav="/support/wrong-account">Not seeing your membership? ${I.chevR}</a></div>`;
@@ -82,7 +82,7 @@ VIEWS.wrongAccount = function(){
 };
 VIEWS.contact = function(){
   const P=persona(), access=readerAccessSummary(P);
-  const packet=["Account: "+(P.signedIn?store.email:"Not signed in"),"Access: "+access.label,"Tier: "+(P.tier||"None"),"Provider: "+(P.provider||"None")];
+  const packet=["Account: "+(P.signedIn?(authState.user?.email||store.email||"Signed in"):"Not signed in"),"Access: "+access.label,"Tier: "+(P.tier||"None"),"Provider: "+(P.provider||"None")];
   for(const [name,key] of [["Patreon","patreon"],["Boosty","boosty_discord"]]) if(providerConnection(key)) packet.push(name+": "+providerVerificationText(key));
   return `<div class="reader-workspace">${readerPageHeading("Get help with access","Useful details to share privately with the author.")}
     <div class="reader-support-grid"><section class="reader-panel"><h2>Before you get in touch</h2><p>There is no support inbox on this site. Use the author's contact channel on your membership platform. Nothing is sent from this page.</p><p class="reader-note">The details include your account email. Review them before copying and share them only in a private message, never a public comment.</p><a class="reader-text-link" href="#/support/check-access" data-nav="/support/check-access">Check your account first ${I.chevR}</a></section>
