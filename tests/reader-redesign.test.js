@@ -320,3 +320,57 @@ test('Webnovel pass alone keeps mature gallery and Home artwork hidden', () => {
   assert.equal(h.run('homeGalleryItems(D.STORIES[0]).length'), 1);
   assert.equal(h.run('filterGalleryImages(D.GALLERY_IMAGES).length'), 1);
 });
+
+test('formatStorySynopsis renders paragraphs, system lines, safe escaping, and collapsible preview', () => {
+  const h = harness();
+  const sample = [
+    'Opening paragraph with A & B "quoted" 2 < 3.<script>alert(1)</script>',
+    '[System: Survivor Protocol Initialized]',
+    'Third paragraph expanding the stakes well past the preview threshold for home hero.',
+    '____'
+  ].join('\n\n');
+  const full = h.run(`formatStorySynopsis(${JSON.stringify(sample)})`);
+  assert.equal((full.match(/class="synopsis-para"/g) || []).length, 3);
+  assert.match(full, /<span class="synopsis-system-line">\[System: Survivor Protocol Initialized\]<\/span>/);
+  assert.doesNotMatch(full, /____/);
+  assert.doesNotMatch(full, /<script>/i);
+  assert.match(full, /A &amp; B &quot;quoted&quot; 2 &lt; 3\./);
+  assert.doesNotMatch(full, /synopsis-preview|data-act="toggle-synopsis"/);
+
+  const collapsible = h.run(`formatStorySynopsis(${JSON.stringify(sample)}, { collapsible: true, maxParas: 2, previewChars: 120 })`);
+  assert.match(collapsible, /class="synopsis-preview"/);
+  assert.match(collapsible, /class="synopsis-full" hidden/);
+  assert.match(collapsible, /data-act="toggle-synopsis"/);
+  assert.match(collapsible, /aria-expanded="false"/);
+});
+
+test('formatTocChapterParts deduplicates repeated chapter prefixes and preserves combined numbers', () => {
+  const h = harness();
+  const stutter = h.run(`formatTocChapterParts({ title: "Chapter 91: Chapter 94: What Is It?", n: 91 })`);
+  assert.equal(stutter.num, '91');
+  assert.equal(stutter.cleanSubtitle, 'What Is It?');
+  assert.equal(stutter.fullHeading, 'Chapter 91: What Is It?');
+
+  const combined = h.run(`formatTocChapterParts({ title: "Chapter 78+79: Combined", n: 80 })`);
+  assert.equal(combined.num, '78+79');
+  assert.equal(combined.cleanSubtitle, 'Combined');
+  assert.equal(combined.fullHeading, 'Chapter 78+79: Combined');
+});
+
+test('VIEWS.chapters renders Webnovel TOC chrome and hides noisy Public pills on free SFW rows', () => {
+  const h = harness();
+  h.run('route.params.slug="story"');
+  const html = h.run('VIEWS.chapters()');
+  assert.match(html, /class="toc-latest-bar"/);
+  assert.match(html, /id="toc-search-input"/);
+  assert.match(html, /class="toc-grid"/);
+  assert.match(html, /class="toc-row /);
+
+  const freeRow = h.run('chapterTocRow(D.STORIES[0].chapters[0], D.STORIES[0])');
+  assert.doesNotMatch(freeRow, /toc-tier-pill/);
+  assert.doesNotMatch(freeRow, /\bPublic\b/i);
+
+  const lockedRow = h.run('chapterTocRow(D.STORIES[0].chapters[1], D.STORIES[0])');
+  assert.match(lockedRow, /class="toc-tier-pill"/);
+  assert.match(lockedRow, /Resident Tyrant/);
+});
