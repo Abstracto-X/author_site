@@ -38,6 +38,7 @@
 .membership-guest-notice{text-align:center}.membership-guest-notice p{color:var(--text-dim);font:13px/1.7 var(--ui)}.membership-guest-notice .btn{margin-top:10px}.membership-notice-mark{color:var(--accent);font-size:30px}
 #membership-widget{position:fixed;z-index:80;right:max(18px,env(safe-area-inset-right));bottom:calc(22px + env(safe-area-inset-bottom));display:grid;place-items:center;width:48px;height:48px;border:1px solid color-mix(in srgb,var(--accent) 65%,var(--border));border-radius:50%;color:var(--accent);background:var(--modal-bg);box-shadow:0 8px 26px rgb(0 0 0/.32);cursor:pointer}
 #membership-widget svg{width:19px;height:19px}#membership-widget:hover{background:var(--surface-2);transform:translateY(-2px)}#membership-widget[hidden]{display:none}
+body.in-reader #membership-widget,body:has(.topbar) #membership-widget{display:none!important}
 .reader-profile{padding:3px 1px 0}.reader-profile-kicker{display:block;margin-bottom:5px;color:var(--accent);font:700 10px var(--ui);letter-spacing:.16em;text-transform:uppercase}
 .reader-profile h2{margin-bottom:20px;font-size:28px;font-weight:400}
 .reader-profile-identity{display:flex;align-items:center;gap:13px;min-width:0;margin-bottom:19px}

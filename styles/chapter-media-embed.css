@@ -138,7 +138,7 @@ body.in-reader .cme-flow {
 .cme-carousel.is-single .cme-track {
   justify-content: center;
   overflow-x: visible;
-  padding-inline: 20px;
+  padding-inline: 16px;
 }
 
 /* Narrow outer viewport-edge fades so neighboring artwork stays recognizable */
@@ -660,6 +660,9 @@ body.in-reader .cme-flow {
 .reader.theme-light .cme-note-bg {
   background: radial-gradient(ellipse at 50% 42%, #faf7f0 0%, color-mix(in srgb, var(--read-card, #f2f2ec) 56%, #f4efe4 44%) 100%);
 }
+.reader.theme-custom .cme-note-bg {
+  background: radial-gradient(ellipse at 50% 42%, color-mix(in srgb, var(--read-card, #14151a) 78%, var(--read-bg, #0c0d10) 22%) 0%, var(--read-bg, #0c0d10) 100%);
+}
 
 .cme-note-bg::after {
   content: "";
@@ -855,7 +858,7 @@ body.in-reader .cme-flow {
   top: 0;
   right: 0;
   bottom: 0;
-  width: min(420px, 100vw);
+  width: min(420px, 100dvw);
   z-index: 200;
   display: flex;
   flex-direction: column;
@@ -1068,7 +1071,7 @@ body.in-reader .cme-flow {
 .cme-lb-media-host img,
 .cme-lb-media-host video {
   max-width: min(1180px, 100%);
-  max-height: calc(100vh - 150px);
+  max-height: calc(100dvh - 150px);
   width: auto;
   height: auto;
   border-radius: 10px;
@@ -1129,7 +1132,7 @@ body.in-reader .cme-flow {
   .cme-label-text { font-size: 12.5px; }
   .cme-slide {
     min-width: 140px;
-    max-width: 90cqi;
+    max-width: min(calc(100cqi - 32px), 820px);
     border-radius: 5px;
   }
   .cme-carousel button.cme-arrow { display: none; }
@@ -1160,7 +1163,7 @@ body.in-reader .cme-flow {
     right: 0;
     bottom: 0;
     width: 100%;
-    max-height: 76vh;
+    max-height: 76dvh;
     border-left: 0;
     border-top: 1px solid var(--read-border, rgb(244 238 225 / 0.12));
     border-radius: 18px 18px 0 0;
@@ -1181,6 +1184,20 @@ body.in-reader .cme-flow {
   .cme-lb-nav.prev { left: 8px; }
   .cme-lb-nav.next { right: 8px; }
   .cme-lb-keys { display: none; }
+}
+
+@media (max-width: 760px), (prefers-reduced-motion: reduce) {
+  .cme-lock-overlay,
+  .cme-slide-badge,
+  .cme-carousel button.cme-video-center-play,
+  .cme-carousel button.cme-arrow,
+  .cme-lightbox {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .cme-lock-overlay {
+    background: rgb(8 9 13 / 0.58);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
