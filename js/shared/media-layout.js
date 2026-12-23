@@ -64,7 +64,8 @@
 
     const fAr = Math.max(0.55, Math.min(2.2, items[focusIdx].ratio || 0.75));
     const spanW = Math.round(colW * spanCols + gap * (spanCols - 1));
-    const spanH = Math.round(spanW / fAr);
+    const rawSpanH = Math.round(spanW / fAr);
+    const spanH = W < 580 ? Math.min(rawSpanH, Math.round(W * 1.35)) : rawSpanH;
     const spanX = Math.round(spanCol * (colW + gap));
     let spanY = colY[spanCol];
     for (let c = spanCol + 1; c < spanCol + spanCols; c++) spanY = Math.max(spanY, colY[c]);

@@ -13,9 +13,16 @@
     pendingEnterAnim: null,
     pendingReturnAnim: null,
     drawerPostId: null,
+    drawerReturnFocus: null,
+    commentFetchSeq: 0,
+    commentSubmitting: false,
     commentsCache: new Map(), // postId -> array of comments
     widthObserver: null,
-    visibleObserver: null
+    visibleObserver: null,
+    layoutRafs: new Map(), // postId -> { id, instant }
+    noAnimRafs: new Map(), // postId -> rafId
+    fs: { open: false, postId: null, index: 0, returnFocus: null },
+    globalKeysBound: false
   };
 
   function getPostUI(postId) {
@@ -268,6 +275,31 @@
   /* Organic Uncropped In-Place Masonry Solver */
   const solveOrganicMasonry = window.MediaLayout.solveOrganicMasonry;
 
+  function clearHeroViewTransitionNames() {
+    if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return;
+    document.querySelectorAll('[style*="mp-active-hero"]').forEach(el => {
+      el.style.viewTransitionName = "";
+    });
+  }
+
+  function schedulePostLayout(postId, instant = false) {
+    if (typeof requestAnimationFrame !== "function") {
+      layoutStreamPostCanvas(postId, instant);
+      return;
+    }
+    const existing = MediaStreamState.layoutRafs.get(postId);
+    if (existing) {
+      existing.instant = existing.instant && instant;
+      return;
+    }
+    const job = { instant, id: 0 };
+    job.id = requestAnimationFrame(() => {
+      MediaStreamState.layoutRafs.delete(postId);
+      layoutStreamPostCanvas(postId, job.instant);
+    });
+    MediaStreamState.layoutRafs.set(postId, job);
+  }
+
   function layoutStreamPostCanvas(postId, instant = false) {
     const post = MediaStreamState.posts.find(p => p.id === postId);
     const section = document.querySelector(`[data-stream-post="${CSS.escape(postId)}"]`);
@@ -283,7 +315,16 @@
     const { rects, nextCols, totalH } = solveOrganicMasonry(post.items, ui.activeIndex, ui.lastTileCol, W, 10);
     canvas.style.height = `${totalH}px`;
 
-    canvas.querySelectorAll(".mp-media-tile").forEach((el, idx) => {
+    const tiles = Array.from(canvas.querySelectorAll(".mp-media-tile"));
+    if (instant) {
+      const prevNoAnim = MediaStreamState.noAnimRafs.get(postId);
+      if (prevNoAnim && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(prevNoAnim);
+        MediaStreamState.noAnimRafs.delete(postId);
+      }
+    }
+
+    tiles.forEach((el, idx) => {
       const r = rects.get(idx);
       if (!r) return;
       if (instant) el.classList.add("no-anim");
@@ -292,11 +333,20 @@
       el.style.width = `${r.w}px`;
       el.style.height = `${r.h}px`;
       el.classList.toggle("is-active", idx === ui.activeIndex);
-      if (instant) {
-        el.getBoundingClientRect();
-        el.classList.remove("no-anim");
-      }
     });
+
+    if (instant && tiles.length) {
+      void canvas.offsetHeight;
+      if (typeof requestAnimationFrame === "function") {
+        const rafId = requestAnimationFrame(() => {
+          MediaStreamState.noAnimRafs.delete(postId);
+          tiles.forEach(el => el.classList.remove("no-anim"));
+        });
+        MediaStreamState.noAnimRafs.set(postId, rafId);
+      } else {
+        tiles.forEach(el => el.classList.remove("no-anim"));
+      }
+    }
 
     ui.lastTileCol = nextCols;
     const fBtn = section.querySelector('[data-mp-mode="focus"]');
@@ -347,7 +397,7 @@
         ? `data-sheet="persona"`
         : (isKeyTier
             ? (signedIn ? `data-sheet="redeem"` : `data-sheet="persona"`)
-            : (signedIn ? `data-nav="/access"` : `data-sheet="persona"`));
+            : (signedIn ? `data-nav="/vault"` : `data-sheet="persona"`));
       const ctaText = item.audience === "registered"
         ? "Sign in"
         : (isKeyTier ? "Redeem access key" : ("Unlock " + esc(item.requiredTierName || "Access")));
@@ -499,14 +549,14 @@
 
       <!-- Glassmorphic Comment Drawer -->
       <div class="mp-drawer-backdrop" id="mp-drawer-backdrop" data-act="media-close-comments"></div>
-      <aside class="mp-comment-drawer" id="mp-comment-drawer" aria-label="Comments">
+      <aside class="mp-comment-drawer" id="mp-comment-drawer" role="dialog" aria-modal="true" aria-labelledby="mp-drawer-heading" aria-hidden="true" tabindex="-1">
         <div class="mp-drawer-handle"></div>
         <div class="mp-drawer-head">
           <div>
-            <h3>Comments <small id="mp-drawer-count"></small></h3>
+            <h3 id="mp-drawer-heading">Comments <small id="mp-drawer-count"></small></h3>
             <div class="mp-drawer-sub" id="mp-drawer-post-title"></div>
           </div>
-          <button type="button" class="btn sm ghost" data-act="media-close-comments">✕</button>
+          <button type="button" class="btn sm ghost" id="mp-drawer-close" data-act="media-close-comments" aria-label="Close comments">✕</button>
         </div>
         <div class="mp-comment-list" id="mp-comment-list"></div>
         <form class="mp-comment-form" id="mp-comment-form">
@@ -516,17 +566,99 @@
       </aside>
 
       <!-- Fullscreen Inspector -->
-      <div class="mp-fs-modal" id="mp-fs-modal">
+      <div class="mp-fs-modal" id="mp-fs-modal" role="dialog" aria-modal="true" aria-labelledby="mp-fs-caption" aria-hidden="true" tabindex="-1">
         <div class="mp-fs-top">
           <div id="mp-fs-caption"></div>
-          <button type="button" class="btn sm ghost" data-act="media-close-fs">✕ Close (Esc)</button>
+          <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+            <button type="button" class="btn sm ghost" id="mp-fs-prev" data-mp-fs-nav="-1" aria-label="Previous item">← Prev</button>
+            <span id="mp-fs-counter" style="font-size:12px;color:var(--text-dim);font-variant-numeric:tabular-nums;"></span>
+            <button type="button" class="btn sm ghost" id="mp-fs-next" data-mp-fs-nav="1" aria-label="Next item">Next →</button>
+            <button type="button" class="btn sm ghost" id="mp-fs-close" data-act="media-close-fs" aria-label="Close inspector">✕ Close (Esc)</button>
+          </div>
         </div>
         <div class="mp-fs-stage" id="mp-fs-stage"></div>
       </div>
     `;
   };
 
-  function setupMediaStream() {
+  function trapFocusInDialog(container, e) {
+    const focusable = Array.from(container.querySelectorAll('a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]'))
+      .filter(el => el.offsetParent !== null || el.getClientRects().length > 0);
+    if (!focusable.length) {
+      e.preventDefault();
+      container.focus();
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (e.shiftKey && (document.activeElement === first || !container.contains(document.activeElement))) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && (document.activeElement === last || !container.contains(document.activeElement))) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+
+  function ensureGlobalMediaKeys() {
+    if (MediaStreamState.globalKeysBound || typeof document === "undefined" || typeof document.addEventListener !== "function") return;
+    MediaStreamState.globalKeysBound = true;
+    document.addEventListener("keydown", (e) => {
+      const card = (e.key === "Enter" || e.key === " ") ? e.target?.closest?.('.mp-card[data-act="open-media-post"]') : null;
+      if (card && !e.target.closest("a, button, input, textarea, select")) {
+        e.preventDefault();
+        openMediaStreamFromCard(card.dataset.postId, card);
+        return;
+      }
+
+      if (MediaStreamState.fs.open) {
+        const modal = document.getElementById("mp-fs-modal");
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          closeMediaFullscreen();
+          return;
+        }
+        if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          stepMediaFullscreen(-1);
+          return;
+        }
+        if (e.key === "ArrowRight") {
+          e.preventDefault();
+          stepMediaFullscreen(1);
+          return;
+        }
+        if (e.key === "Tab" && modal) {
+          trapFocusInDialog(modal, e);
+          return;
+        }
+      }
+
+      const drawer = document.getElementById("mp-comment-drawer");
+      if (drawer?.classList.contains("open")) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          closeMediaComments();
+          return;
+        }
+        if (e.key === "Tab") {
+          trapFocusInDialog(drawer, e);
+          return;
+        }
+      }
+    });
+  }
+
+  function pauseAllStreamVideos() {
+    if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return;
+    document.querySelectorAll("#mp-stream-list video.mp-tile-media, #mp-fs-stage video").forEach(vid => {
+      try { if (!vid.paused) vid.pause(); } catch (_) {}
+    });
+  }
+
+  function teardownMediaStream() {
     if (MediaStreamState.widthObserver) {
       MediaStreamState.widthObserver.disconnect();
       MediaStreamState.widthObserver = null;
@@ -535,9 +667,41 @@
       MediaStreamState.visibleObserver.disconnect();
       MediaStreamState.visibleObserver = null;
     }
+    if (typeof cancelAnimationFrame === "function") {
+      MediaStreamState.layoutRafs.forEach(job => { if (job?.id) cancelAnimationFrame(job.id); });
+      MediaStreamState.noAnimRafs.forEach(id => { if (id) cancelAnimationFrame(id); });
+    }
+    MediaStreamState.layoutRafs.clear();
+    MediaStreamState.noAnimRafs.clear();
+    pauseAllStreamVideos();
+    closeMediaFullscreen();
+    closeMediaComments();
+  }
+
+  function setupMediaStream() {
+    ensureGlobalMediaKeys();
+    teardownMediaStream();
 
     const list = document.getElementById("mp-stream-list");
     if (!list) return;
+
+    const fsModal = document.getElementById("mp-fs-modal");
+    const fsStage = document.getElementById("mp-fs-stage");
+    if (fsModal && !fsModal.dataset.mpWired) {
+      fsModal.dataset.mpWired = "1";
+      fsModal.addEventListener("click", (e) => {
+        const navBtn = e.target.closest("[data-mp-fs-nav]");
+        if (navBtn) {
+          e.preventDefault();
+          e.stopPropagation();
+          stepMediaFullscreen(Number(navBtn.dataset.mpFsNav || 0));
+          return;
+        }
+        if (e.target === fsModal || e.target === fsStage) {
+          closeMediaFullscreen();
+        }
+      });
+    }
 
     if (typeof ResizeObserver !== "undefined") {
       MediaStreamState.widthObserver = new ResizeObserver((entries) => {
@@ -545,8 +709,8 @@
           const pid = entry.target.dataset.canvasPost;
           if (!pid) return;
           const ui = getPostUI(pid);
-          const W = entry.target.clientWidth;
-          if (W && Math.abs(W - ui.lastCanvasW) >= 2) layoutStreamPostCanvas(pid, true);
+          const W = Math.round(entry.contentRect?.width || entry.target.clientWidth);
+          if (W && Math.abs(W - ui.lastCanvasW) >= 2) schedulePostLayout(pid, true);
         });
       });
     }
@@ -583,7 +747,7 @@
                 const realRatio = img.naturalWidth / img.naturalHeight;
                 if (Math.abs(realRatio - item.ratio) > 0.02) {
                   item.ratio = realRatio;
-                  layoutStreamPostCanvas(pid, false);
+                  schedulePostLayout(pid, false);
                 }
               }
             }
@@ -593,20 +757,21 @@
         }
         if (vid) {
           const itemId = vid.dataset.mpVid;
+          const escId = CSS.escape(itemId);
+          const fill = tile.querySelector(`[data-mp-fill="${escId}"]`);
+          const timeEl = tile.querySelector(`[data-mp-vtime="${escId}"]`);
+          const badge = tile.querySelector(`[data-mp-vbadge="${escId}"]`);
           vid.addEventListener("loadedmetadata", () => {
             if (vid.videoWidth && vid.videoHeight) {
               const post = MediaStreamState.posts.find(p => p.id === pid);
               const item = post?.items?.[idx];
               if (item) {
                 item.ratio = vid.videoWidth / vid.videoHeight;
-                layoutStreamPostCanvas(pid, false);
+                schedulePostLayout(pid, false);
               }
             }
           });
           vid.addEventListener("timeupdate", () => {
-            const fill = tile.querySelector(`[data-mp-fill="${CSS.escape(itemId)}"]`);
-            const timeEl = tile.querySelector(`[data-mp-vtime="${CSS.escape(itemId)}"]`);
-            const badge = tile.querySelector(`[data-mp-vbadge="${CSS.escape(itemId)}"]`);
             if (fill && vid.duration) fill.style.width = `${(vid.currentTime / vid.duration) * 100}%`;
             if (timeEl) timeEl.textContent = `${fmtMediaTime(vid.currentTime)} / ${fmtMediaTime(vid.duration)}`;
             if (badge && getPostUI(pid).activeIndex === idx) {
@@ -633,6 +798,8 @@
         if (typeof document.startViewTransition === "function" && !prefersReducedMotion()) {
           target.style.viewTransitionName = "mp-active-hero";
         }
+      } else {
+        clearHeroViewTransitionNames();
       }
     }
   }
@@ -642,36 +809,60 @@
     const { postId } = MediaStreamState.pendingReturnAnim;
     MediaStreamState.pendingReturnAnim = null;
     const targetCard = document.querySelector(`#home-gallery-panel [data-post-id="${CSS.escape(postId)}"]`);
-    if (!targetCard) return;
+    if (!targetCard) {
+      clearHeroViewTransitionNames();
+      return;
+    }
     window._mediaSkipScrollReset = true;
-    targetCard.scrollIntoView({ block: "center", behavior: "instant" });
+    targetCard.scrollIntoView({ block: "center", behavior: "auto" });
     if (typeof document.startViewTransition === "function" && !prefersReducedMotion()) {
       targetCard.style.viewTransitionName = "mp-active-hero";
     }
   }
 
   function openMediaStreamFromCard(postId, sourceEl) {
-    if (sourceEl && typeof document.startViewTransition === "function" && !prefersReducedMotion()) {
-      document.querySelectorAll('[style*="mp-active-hero"]').forEach(el => { el.style.viewTransitionName = ""; });
+    clearHeroViewTransitionNames();
+    if (postId && sourceEl && typeof document.startViewTransition === "function" && !prefersReducedMotion()) {
       sourceEl.style.viewTransitionName = "mp-active-hero";
     }
     if (postId) {
+      let posts = filteredMediaPosts();
+      let idx = posts.findIndex(p => p.id === postId);
+      if (idx < 0 && MediaStreamState.filter !== "all") {
+        MediaStreamState.filter = "all";
+        posts = filteredMediaPosts();
+        idx = posts.findIndex(p => p.id === postId);
+      }
+      if (idx >= MediaStreamState.visibleCount) {
+        MediaStreamState.visibleCount = Math.max(MediaStreamState.visibleCount, Math.ceil((idx + 1) / 8) * 8);
+      }
       MediaStreamState.pendingEnterAnim = { postId };
       MediaStreamState.currentVisiblePostId = postId;
+    } else {
+      MediaStreamState.pendingEnterAnim = null;
     }
     nav("/media");
   }
 
   function backFromMediaStream() {
-    closeMediaComments();
     const pid = MediaStreamState.currentVisiblePostId || MediaStreamState.posts[0]?.id;
     const activeSec = pid ? document.querySelector(`[data-stream-post="${CSS.escape(pid)}"]`) : null;
+    teardownMediaStream();
+    clearHeroViewTransitionNames();
+    if (pid && typeof State !== "undefined") {
+      const homePosts = buildHomeMediaPosts(null, false);
+      const homeIdx = homePosts.findIndex(p => p.id === pid);
+      if (homeIdx >= 0 && homeIdx >= Number(State.homeMediaPostLimit || 4)) {
+        State.homeMediaPostLimit = homeIdx + 1;
+      }
+    }
     if (pid && activeSec) {
       if (typeof document.startViewTransition === "function" && !prefersReducedMotion()) {
-        document.querySelectorAll('[style*="mp-active-hero"]').forEach(el => { el.style.viewTransitionName = ""; });
         activeSec.style.viewTransitionName = "mp-active-hero";
       }
       MediaStreamState.pendingReturnAnim = { postId: pid };
+    } else {
+      MediaStreamState.pendingReturnAnim = null;
     }
     nav("/");
   }
@@ -682,14 +873,16 @@
     const formEl = document.getElementById("mp-comment-form");
     if (!listEl || !post) return;
 
+    const reqSeq = ++MediaStreamState.commentFetchSeq;
+
     if (!post.isBackend) {
       if (countEl) countEl.textContent = "";
       if (formEl) formEl.style.display = "none";
       listEl.innerHTML = `
         <div class="mp-drawer-wip">
-          <div class="mp-wip-badge">Auto-Grouped Archive</div>
-          <h4>Publish via Media Studio for Live Comments</h4>
-          <p>This set is auto-grouped from Character Gallery images. Posts published in <code>media-studio.html</code> support live comments &amp; likes.</p>
+          <div class="mp-wip-badge">Archival Gallery Set</div>
+          <h4>Comments unavailable</h4>
+          <p>Comments aren't available on archival gallery sets.</p>
         </div>`;
       return;
     }
@@ -700,10 +893,11 @@
       const comments = await loadMediaPostComments(post.id);
       MediaStreamState.commentsCache.set(post.id, comments);
       post.commentCount = comments.length;
-      if (countEl) countEl.textContent = String(comments.length);
       const dockCnt = document.querySelector(`[data-mp-comment-count="${CSS.escape(post.id)}"]`);
       if (dockCnt) dockCnt.textContent = String(comments.length);
+      if (reqSeq !== MediaStreamState.commentFetchSeq || MediaStreamState.drawerPostId !== post.id) return;
 
+      if (countEl) countEl.textContent = String(comments.length);
       listEl.innerHTML = comments.length
         ? comments.map(c => `
             <div class="mp-comment-item">
@@ -715,56 +909,157 @@
             </div>`).join("")
         : `<div style="padding:18px;font-size:12.5px;color:var(--text-faint)">No comments yet. Start the thread!</div>`;
     } catch (err) {
+      if (reqSeq !== MediaStreamState.commentFetchSeq || MediaStreamState.drawerPostId !== post.id) return;
       listEl.innerHTML = `<div style="padding:18px;font-size:12.5px;color:var(--bad)">Could not load comments: ${esc(err.message || "Try again")}</div>`;
     }
   }
 
   function openMediaComments(postId) {
+    ensureGlobalMediaKeys();
+    const drawer = document.getElementById("mp-comment-drawer");
+    const wasOpen = drawer?.classList.contains("open");
+    if (!wasOpen) MediaStreamState.drawerReturnFocus = document.activeElement;
     MediaStreamState.drawerPostId = postId;
     const post = MediaStreamState.posts.find(p => p.id === postId);
-    const drawer = document.getElementById("mp-comment-drawer");
     const backdrop = document.getElementById("mp-drawer-backdrop");
     const titleEl = document.getElementById("mp-drawer-post-title");
     if (titleEl && post) titleEl.textContent = post.title;
-    if (drawer) drawer.classList.add("open");
+    if (drawer) {
+      drawer.classList.add("open");
+      drawer.setAttribute("aria-hidden", "false");
+    }
     if (backdrop) backdrop.classList.add("open");
     if (post) renderDrawerComments(post);
+    const focusTarget = document.getElementById("mp-drawer-close") || drawer;
+    if (focusTarget && typeof focusTarget.focus === "function") focusTarget.focus();
   }
 
   function closeMediaComments() {
-    document.getElementById("mp-comment-drawer")?.classList.remove("open");
+    const drawer = document.getElementById("mp-comment-drawer");
+    const wasOpen = Boolean(drawer?.classList.contains("open"));
+    MediaStreamState.drawerPostId = null;
+    MediaStreamState.commentFetchSeq++;
+    if (drawer) {
+      drawer.classList.remove("open");
+      drawer.setAttribute("aria-hidden", "true");
+    }
     document.getElementById("mp-drawer-backdrop")?.classList.remove("open");
+    if (wasOpen && MediaStreamState.drawerReturnFocus?.isConnected) {
+      MediaStreamState.drawerReturnFocus.focus();
+    }
+    MediaStreamState.drawerReturnFocus = null;
   }
 
   async function submitMediaComment(text) {
+    if (MediaStreamState.commentSubmitting) return;
     const post = MediaStreamState.posts.find(p => p.id === MediaStreamState.drawerPostId);
     if (!post || !post.isBackend) return;
-    await postMediaPostComment(post.id, text);
-    await renderDrawerComments(post);
+    const submitBtn = document.querySelector('#mp-comment-form [type="submit"]');
+    MediaStreamState.commentSubmitting = true;
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      await postMediaPostComment(post.id, text);
+      if (MediaStreamState.drawerPostId === post.id) await renderDrawerComments(post);
+    } finally {
+      MediaStreamState.commentSubmitting = false;
+      if (submitBtn?.isConnected) submitBtn.disabled = false;
+    }
   }
 
-  function openMediaFullscreen(postId, idx) {
-    const post = MediaStreamState.posts.find(p => p.id === postId);
-    const item = post?.items?.[Math.max(0, idx)];
-    const modal = document.getElementById("mp-fs-modal");
+  function unlockedItemIndices(post) {
+    if (!post || !Array.isArray(post.items)) return [];
+    const out = [];
+    for (let i = 0; i < post.items.length; i++) {
+      const it = post.items[i];
+      if (it && !it.locked && it.src) out.push(i);
+    }
+    return out;
+  }
+
+  function renderMediaFullscreenItem(post, idx) {
+    const item = post?.items?.[idx];
     const stage = document.getElementById("mp-fs-stage");
     const cap = document.getElementById("mp-fs-caption");
-    if (!item || item.locked || !modal || !stage) return;
-    if (item.isNsfw && !State.showR18) {
-      toast("NSFW artwork is blurred", "Use Show NSFW before opening the full-size view.", {icon:"info"});
-      return;
-    }
+    const counter = document.getElementById("mp-fs-counter");
+    const prevBtn = document.getElementById("mp-fs-prev");
+    const nextBtn = document.getElementById("mp-fs-next");
+    if (!item || item.locked || !item.src || !stage) return false;
+
+    const unlocked = unlockedItemIndices(post);
+    const pos = unlocked.indexOf(idx);
+    MediaStreamState.fs.postId = post.id;
+    MediaStreamState.fs.index = idx;
+
     if (cap) cap.textContent = `${post.title} — ${item.label}`;
+    if (counter) counter.textContent = unlocked.length > 1 && pos >= 0 ? `${pos + 1} / ${unlocked.length}` : "";
+    const hideNav = unlocked.length <= 1;
+    if (prevBtn) { prevBtn.hidden = hideNav; prevBtn.disabled = hideNav; }
+    if (nextBtn) { nextBtn.hidden = hideNav; nextBtn.disabled = hideNav; }
+
     stage.innerHTML = item.type === "video"
       ? `<video src="${esc(item.src)}" ${item.poster ? `poster="${esc(item.poster)}"` : ""} controls autoplay loop muted playsinline></video>`
       : `<img src="${esc(item.src)}" alt="${esc(item.label)}">`;
+    return true;
+  }
+
+  function stepMediaFullscreen(dir) {
+    if (!MediaStreamState.fs.open || !dir) return;
+    const post = MediaStreamState.posts.find(p => p.id === MediaStreamState.fs.postId);
+    const unlocked = unlockedItemIndices(post);
+    if (unlocked.length <= 1) return;
+    const curPos = unlocked.indexOf(MediaStreamState.fs.index);
+    const nextPos = ((curPos < 0 ? 0 : curPos) + dir + unlocked.length) % unlocked.length;
+    renderMediaFullscreenItem(post, unlocked[nextPos]);
+  }
+
+  function openMediaFullscreen(postId, idx) {
+    ensureGlobalMediaKeys();
+    const post = MediaStreamState.posts.find(p => p.id === postId);
+    const unlocked = unlockedItemIndices(post);
+    if (!post || !unlocked.length) return;
+    let targetIdx = Math.max(0, Number(idx) || 0);
+    if (!post.items[targetIdx] || post.items[targetIdx].locked || !post.items[targetIdx].src) {
+      targetIdx = unlocked[0];
+    }
+    const modal = document.getElementById("mp-fs-modal");
+    const stage = document.getElementById("mp-fs-stage");
+    if (!modal || !stage) return;
+
+    const wasOpen = MediaStreamState.fs.open;
+    if (!wasOpen) MediaStreamState.fs.returnFocus = document.activeElement;
+    pauseAllStreamVideos();
+    if (!renderMediaFullscreenItem(post, targetIdx)) return;
+
+    MediaStreamState.fs.open = true;
     modal.classList.add("open");
+    modal.setAttribute("aria-hidden", "false");
+    document.body.classList.add("lightbox-open");
+    if (!wasOpen) {
+      const closeBtn = document.getElementById("mp-fs-close") || modal;
+      if (closeBtn && typeof closeBtn.focus === "function") closeBtn.focus();
+    }
   }
 
   function closeMediaFullscreen() {
-    document.getElementById("mp-fs-modal")?.classList.remove("open");
+    const modal = document.getElementById("mp-fs-modal");
     const stage = document.getElementById("mp-fs-stage");
+    const wasOpen = MediaStreamState.fs.open || Boolean(modal?.classList.contains("open"));
+    const vid = stage?.querySelector("video");
+    if (vid) { try { vid.pause(); } catch (_) {} }
+    if (modal) {
+      modal.classList.remove("open");
+      modal.setAttribute("aria-hidden", "true");
+    }
     if (stage) stage.innerHTML = "";
+    MediaStreamState.fs.open = false;
+    MediaStreamState.fs.postId = null;
+    if (typeof document !== "undefined" && !document.getElementById("gallery-lightbox")) {
+      document.body.classList.remove("lightbox-open");
+    }
+    if (wasOpen && MediaStreamState.fs.returnFocus?.isConnected) {
+      MediaStreamState.fs.returnFocus.focus();
+    }
+    MediaStreamState.fs.returnFocus = null;
   }
 
   function handleMediaStreamClick(e) {
@@ -825,15 +1120,22 @@
     MediaStreamState.posts = [];
     if (accountChanged) {
       MediaStreamState.postUI.clear();
+      MediaStreamState.commentsCache.clear();
+      MediaStreamState.drawerPostId = null;
+      MediaStreamState.commentFetchSeq++;
       closeMediaFullscreen();
       closeMediaComments();
-      document.querySelectorAll(".mp-card, .mp-media-canvas, .mp-inspector").forEach(el => el.replaceChildren());
+      if (typeof document !== "undefined" && typeof document.querySelectorAll === "function") {
+        document.querySelectorAll(".mp-card, .mp-media-canvas, #mp-fs-stage, #mp-comment-list").forEach(el => el.replaceChildren());
+      }
     }
   };
+  ensureGlobalMediaKeys();
   window.MediaStreamState = MediaStreamState;
   window.buildHomeMediaPosts = buildHomeMediaPosts;
   window.homeMediaPostCard = homeMediaPostCard;
   window.setupMediaStream = setupMediaStream;
+  window.teardownMediaStream = teardownMediaStream;
   window.applyHomeReturnAnim = applyHomeReturnAnim;
   window.openMediaStreamFromCard = openMediaStreamFromCard;
   window.backFromMediaStream = backFromMediaStream;

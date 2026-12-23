@@ -41,18 +41,26 @@
     extraPosts: new Map(), // postId -> signed row
     extraGallery: new Map(), // imageId -> row
     drawerMountKey: null,
+    drawerReturnFocus: null,
     drawerDrafts: new Map(),
     lightbox: { open: false, mountKey: null, index: 0, zoomed: false },
+    lightboxReturnFocus: null,
     activeVideoEl: null,
     activeVideoKey: null,
     observer: null,
+    themeObserver: null,
     likePending: new Set(),
     votePending: new Set(),
     globalsBound: false,
     mountSeq: 0,
     resizeBound: false,
     scrollTimers: new Map(),
-    progScroll: new Map()
+    progScroll: new Map(),
+    geomRafs: new Map(),
+    extraRefreshTimer: 0,
+    extraLinksUntil: 0,
+    extraHardRefreshAt: 0,
+    refreshInFlight: null
   };
 
   function safeEsc(val) {
@@ -115,6 +123,49 @@
     if (typeof toast === "function") toast(title, desc || null, opts || {});
   }
 
+  function syncDrawerTheme() {
+    const drawer = document.getElementById("cme-comment-drawer");
+    if (!drawer) return;
+    if (typeof readerThemeStyle === "function" && typeof store !== "undefined" && store?.settings) {
+      drawer.style.cssText = readerThemeStyle(store.settings);
+    }
+    const reader = document.getElementById("reader");
+    if (reader) {
+      ["theme-dark", "theme-light", "theme-parchment", "theme-custom"].forEach((cls) => {
+        drawer.classList.toggle(cls, reader.classList.contains(cls));
+      });
+    }
+  }
+
+  function syncOverlayBodyLock() {
+    if (typeof document === "undefined" || !document.body) return;
+    const anyOpen = Boolean(CmeState.lightbox.open || CmeState.drawerMountKey);
+    if (anyOpen) {
+      document.body.classList.add("lightbox-open");
+    } else if (!document.getElementById("gallery-lightbox") && !document.getElementById("mp-fs-modal")?.classList.contains("open")) {
+      document.body.classList.remove("lightbox-open");
+    }
+  }
+
+  function trapFocusIn(container, e) {
+    const focusable = Array.from(container.querySelectorAll('a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]'))
+      .filter((el) => el.offsetParent !== null || el.getClientRects().length > 0);
+    if (!focusable.length) {
+      e.preventDefault();
+      container.focus();
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (e.shiftKey && (document.activeElement === first || !container.contains(document.activeElement))) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && (document.activeElement === last || !container.contains(document.activeElement))) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+
   /* ---------- Scoped Overlays (lazy singleton attached to body) ---------- */
   function ensureOverlays() {
     if (!document.getElementById("cme-drawer-backdrop")) {
@@ -128,13 +179,16 @@
       const drawer = document.createElement("aside");
       drawer.className = "cme-comment-drawer";
       drawer.id = "cme-comment-drawer";
+      drawer.setAttribute("role", "dialog");
+      drawer.setAttribute("aria-modal", "true");
+      drawer.setAttribute("aria-labelledby", "cme-drawer-title");
       drawer.setAttribute("aria-hidden", "true");
-      drawer.setAttribute("aria-label", "Media post comments");
+      drawer.setAttribute("tabindex", "-1");
       drawer.innerHTML = `
         <div class="cme-drawer-handle" aria-hidden="true"></div>
         <div class="cme-drawer-head">
           <div>
-            <h3 class="cme-drawer-title">Comments <span class="cme-drawer-count" id="cme-drawer-count">0</span></h3>
+            <h3 class="cme-drawer-title" id="cme-drawer-title">Comments <span class="cme-drawer-count" id="cme-drawer-count">0</span></h3>
             <div class="cme-drawer-sub" id="cme-drawer-sub"></div>
           </div>
           <button type="button" class="cme-drawer-close" id="cme-drawer-close" aria-label="Close comments">${ICONS.close}</button>
@@ -145,6 +199,7 @@
       document.body.appendChild(drawer);
       drawer.querySelector("#cme-drawer-close").addEventListener("click", closeCommentsDrawer);
     }
+    syncDrawerTheme();
     if (!document.getElementById("cme-lightbox")) {
       const lb = document.createElement("div");
       lb.className = "cme-lightbox";
@@ -152,6 +207,8 @@
       lb.setAttribute("aria-hidden", "true");
       lb.setAttribute("role", "dialog");
       lb.setAttribute("aria-modal", "true");
+      lb.setAttribute("aria-labelledby", "cme-lb-title");
+      lb.setAttribute("tabindex", "-1");
       lb.innerHTML = `
         <div class="cme-lb-top">
           <div class="cme-lb-meta">
@@ -182,6 +239,10 @@
         lb.classList.toggle("is-zoomed", CmeState.lightbox.zoomed);
         renderLightbox();
       });
+      lb.addEventListener("click", (e) => {
+        const stage = lb.querySelector(".cme-lb-stage");
+        if (e.target === lb || e.target === stage) closeLightbox();
+      });
     }
     if (!CmeState.globalsBound) {
       CmeState.globalsBound = true;
@@ -190,13 +251,20 @@
       });
       document.addEventListener("keydown", (e) => {
         if (CmeState.lightbox.open) {
+          const lb = document.getElementById("cme-lightbox");
           if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeLightbox(); }
           else if (e.key === "ArrowLeft") { e.preventDefault(); stepLightbox(-1); }
           else if (e.key === "ArrowRight") { e.preventDefault(); stepLightbox(1); }
-        } else if (CmeState.drawerMountKey && e.key === "Escape") {
-          e.preventDefault();
-          e.stopPropagation();
-          closeCommentsDrawer();
+          else if (e.key === "Tab" && lb) { trapFocusIn(lb, e); }
+        } else if (CmeState.drawerMountKey) {
+          const dr = document.getElementById("cme-comment-drawer");
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            closeCommentsDrawer();
+          } else if (e.key === "Tab" && dr) {
+            trapFocusIn(dr, e);
+          }
         }
       });
     }
@@ -349,13 +417,34 @@
     };
   }
 
-  /* ---------- Video Playback ---------- */
+  /* ---------- Video Playback & Signed-Token Error Recovery ---------- */
+  function wireVideoErrorRecovery(videoEl, mountKey) {
+    if (!videoEl || videoEl.dataset.cmeErrWired) return;
+    videoEl.dataset.cmeErrWired = "1";
+    videoEl.addEventListener("error", () => {
+      const now = Date.now();
+      const lastRetry = Number(videoEl.dataset.cmeRetryAt || 0);
+      if (now - lastRetry < 30000) return;
+      videoEl.dataset.cmeRetryAt = String(now);
+      const entry = mountKey ? CmeState.mounts.get(mountKey) : null;
+      const carouselEl = entry?.el?.querySelector(".cme-carousel");
+      if (carouselEl) carouselEl.classList.add("is-renewing");
+      refreshSignedUrls({ forceResign: true, forceActiveVideo: true })
+        .catch(() => {})
+        .finally(() => {
+          if (carouselEl?.isConnected) carouselEl.classList.remove("is-renewing");
+        });
+    });
+  }
+
   function wireRealVideo(slideEl, videoEl, mountKey) {
     const btnCenter = slideEl.querySelector(".cme-video-center-play");
     const btnHud = slideEl.querySelector(".cme-video-btn");
     const scrub = slideEl.querySelector(".cme-video-scrub");
     const fill = slideEl.querySelector(".cme-video-scrub-fill");
     const timeEl = slideEl.querySelector(".cme-video-time");
+
+    wireVideoErrorRecovery(videoEl, mountKey);
 
     function syncPlay() {
       const playing = !videoEl.paused && !videoEl.ended;
@@ -685,6 +774,24 @@
     syncTrackGeometry(carouselEl);
   }
 
+  function scheduleTrackSync(carouselEl, mountKey, recenterActive = false) {
+    const existing = CmeState.geomRafs.get(mountKey);
+    if (existing) {
+      existing.recenter = existing.recenter || recenterActive;
+      return;
+    }
+    const job = { recenter: recenterActive, id: 0 };
+    job.id = requestAnimationFrame(() => {
+      CmeState.geomRafs.delete(mountKey);
+      if (!carouselEl.isConnected) return;
+      syncTrackGeometry(carouselEl);
+      if (job.recenter && !CmeState.progScroll.get(mountKey)) {
+        scrollTrackToIndex(carouselEl, CmeState.activeIndexes.get(mountKey) || 0, "auto");
+      }
+    });
+    CmeState.geomRafs.set(mountKey, job);
+  }
+
   function bindAspectRatioSizing(carouselEl, mountKey) {
     carouselEl.querySelectorAll("img.cme-slide-img").forEach((img) => {
       function apply() {
@@ -693,10 +800,7 @@
         const ratio = clampRatio(img.naturalWidth, img.naturalHeight);
         if (ratio) {
           slide.style.aspectRatio = ratio.toFixed(4);
-          syncTrackGeometry(carouselEl);
-          if (slide.classList.contains("is-active") && !CmeState.progScroll.get(mountKey)) {
-            scrollTrackToIndex(carouselEl, CmeState.activeIndexes.get(mountKey) || 0, "auto");
-          }
+          scheduleTrackSync(carouselEl, mountKey, slide.classList.contains("is-active"));
         }
       }
       if (img.complete && img.naturalWidth > 0) apply();
@@ -774,7 +878,7 @@
           if (isSignedInMember() && typeof openSheet === "function" && typeof sheetRedeem === "function") openSheet(sheetRedeem);
           else if (typeof openSheet === "function" && typeof sheetPersona === "function") openSheet(sheetPersona);
         } else if (action === "unlock") {
-          if (typeof nav === "function") nav("/access");
+          if (typeof nav === "function") nav("/vault");
         }
         return;
       }
@@ -898,11 +1002,23 @@
     const entry = CmeState.mounts.get(mountKey);
     if (!entry || entry.embed.kind !== "media_post" || !entry.embed.postId) return;
     ensureOverlays();
+    const wasOpen = Boolean(CmeState.drawerMountKey);
+    if (!wasOpen) CmeState.drawerReturnFocus = document.activeElement;
     CmeState.drawerMountKey = mountKey;
+    syncDrawerTheme();
     renderCommentsDrawer();
     document.getElementById("cme-drawer-backdrop").classList.add("is-open");
-    document.getElementById("cme-comment-drawer").classList.add("is-open");
-    document.getElementById("cme-comment-drawer").setAttribute("aria-hidden", "false");
+    const drawer = document.getElementById("cme-comment-drawer");
+    drawer.classList.add("is-open");
+    drawer.setAttribute("aria-hidden", "false");
+    syncOverlayBodyLock();
+    if (!wasOpen) {
+      requestAnimationFrame(() => {
+        if (CmeState.drawerMountKey) {
+          (document.getElementById("cme-drawer-close") || drawer)?.focus();
+        }
+      });
+    }
 
     const postId = entry.embed.postId;
     if (!CmeState.commentsByPost.has(postId) && typeof loadMediaPostComments === "function") {
@@ -926,6 +1042,7 @@
   }
 
   function closeCommentsDrawer() {
+    const wasOpen = Boolean(CmeState.drawerMountKey);
     const ta = document.querySelector("#cme-drawer-footer textarea");
     if (ta && CmeState.drawerMountKey) CmeState.drawerDrafts.set(CmeState.drawerMountKey, ta.value);
     CmeState.drawerMountKey = null;
@@ -935,12 +1052,18 @@
       dr.classList.remove("is-open");
       dr.setAttribute("aria-hidden", "true");
     }
+    syncOverlayBodyLock();
+    if (wasOpen && CmeState.drawerReturnFocus?.isConnected) {
+      CmeState.drawerReturnFocus.focus();
+    }
+    CmeState.drawerReturnFocus = null;
   }
 
   function renderCommentsDrawer() {
     const mountKey = CmeState.drawerMountKey;
     const entry = CmeState.mounts.get(mountKey);
     if (!entry || !entry.embed.postId) return;
+    syncDrawerTheme();
     const embed = entry.embed;
     const rows = CmeState.commentsByPost.get(embed.postId) || [];
     document.getElementById("cme-drawer-count").textContent = String(rows.length);
@@ -996,23 +1119,39 @@
   function openLightbox(mountKey, index) {
     ensureOverlays();
     pauseActiveVideo();
+    const wasOpen = Boolean(CmeState.lightbox.open);
+    if (!wasOpen) CmeState.lightboxReturnFocus = document.activeElement;
     CmeState.lightbox = { open: true, mountKey, index, zoomed: false };
     renderLightbox();
     const lb = document.getElementById("cme-lightbox");
     lb.classList.add("is-open");
     lb.classList.remove("is-zoomed");
     lb.setAttribute("aria-hidden", "false");
+    syncOverlayBodyLock();
+    if (!wasOpen) {
+      requestAnimationFrame(() => {
+        if (CmeState.lightbox.open) {
+          (document.getElementById("cme-lb-close") || lb)?.focus();
+        }
+      });
+    }
   }
 
   function closeLightbox() {
     const lb = document.getElementById("cme-lightbox");
     if (!lb) return;
+    const wasOpen = Boolean(CmeState.lightbox.open);
     const v = lb.querySelector("video");
     if (v) try { v.pause(); } catch (_) {}
     CmeState.lightbox.open = false;
     CmeState.lightbox.zoomed = false;
     lb.classList.remove("is-open", "is-zoomed");
     lb.setAttribute("aria-hidden", "true");
+    syncOverlayBodyLock();
+    if (wasOpen && CmeState.lightboxReturnFocus?.isConnected) {
+      CmeState.lightboxReturnFocus.focus();
+    }
+    CmeState.lightboxReturnFocus = null;
   }
 
   function stepLightbox(dir) {
@@ -1047,9 +1186,11 @@
         <p style="font-size:13px;color:rgba(243,237,226,0.75);margin:0;">${safeEsc(access.reason)}</p>
       </div>`;
     } else if (item.media_type === "video") {
-      host.innerHTML = `<video controls playsinline ${item.poster ? `poster="${safeEsc(item.poster)}"` : ""} src="${safeEsc(item.src)}"></video>`;
+      host.innerHTML = `<video data-cme-lb-item-id="${safeEsc(item.id)}" controls playsinline ${item.poster ? `poster="${safeEsc(item.poster)}"` : ""} src="${safeEsc(item.src)}"></video>`;
+      const lbVid = host.querySelector("video");
+      if (lbVid) wireVideoErrorRecovery(lbVid, CmeState.lightbox.mountKey);
     } else {
-      host.innerHTML = `<img src="${safeEsc(item.src)}" alt="${safeEsc(item.title)}">`;
+      host.innerHTML = `<img data-cme-lb-item-id="${safeEsc(item.id)}" src="${safeEsc(item.src)}" alt="${safeEsc(item.title)}">`;
     }
     const hideNav = embed.items.length <= 1;
     document.getElementById("cme-lb-prev").style.display = hideNav ? "none" : "grid";
@@ -1165,6 +1306,14 @@
       }
     });
 
+    if (CmeState.themeObserver) CmeState.themeObserver.disconnect();
+    const readerEl = document.getElementById("reader");
+    if (readerEl && typeof MutationObserver !== "undefined") {
+      CmeState.themeObserver = new MutationObserver(() => syncDrawerTheme());
+      CmeState.themeObserver.observe(readerEl, { attributes: true, attributeFilter: ["class", "style"] });
+    }
+    syncDrawerTheme();
+
     if (allGalleryIdsForVotes.length && typeof fetchGalleryVotes === "function") {
       fetchGalleryVotes([...new Set(allGalleryIdsForVotes)]).then(() => {
         CmeState.mounts.forEach((entry, k) => {
@@ -1181,56 +1330,162 @@
         });
       }).catch(() => {});
     }
+
+    ensureSignedRefreshScheduled();
   }
 
-  async function refreshSignedUrls() {
-    const postIds = [];
+  function hasMountedPrivateStudioMedia() {
+    let found = false;
     CmeState.mounts.forEach((entry) => {
-      if (entry.embed.kind === "media_post" && entry.embed.postId) postIds.push(entry.embed.postId);
+      if (found || entry.embed.kind !== "media_post" || !entry.embed.postId) return;
+      const row = (Array.isArray(D.MEDIA_POSTS) ? D.MEDIA_POSTS.find((p) => p.id === entry.embed.postId) : null)
+        || CmeState.extraPosts.get(entry.embed.postId);
+      if (row && Array.isArray(row.items) && row.items.some((it) => it && it.studio_private)) {
+        found = true;
+      }
     });
-    const uniqueIds = [...new Set(postIds)];
-    if (!uniqueIds.length) return;
+    return found;
+  }
 
-    const refreshed = new Map((Array.isArray(D.MEDIA_POSTS) ? D.MEDIA_POSTS : []).map((p) => [p.id, p]));
-    const needRpc = uniqueIds.filter((id) => !refreshed.has(id));
-    if (needRpc.length && typeof loadMediaPostsByIdsBackend === "function") {
-      const extra = await loadMediaPostsByIdsBackend(needRpc).catch(() => []);
-      (extra || []).forEach((r) => {
-        refreshed.set(r.id, r);
-        CmeState.extraPosts.set(r.id, r);
-      });
+  function ensureSignedRefreshScheduled() {
+    clearTimeout(CmeState.extraRefreshTimer);
+    CmeState.extraRefreshTimer = 0;
+    if (!hasMountedPrivateStudioMedia()) return;
+
+    const lifetimeSec = Number(window.MediaStorage?.lifetimeSeconds || 600);
+    const refreshLeadMs = Math.max(30000, (lifetimeSec - 90) * 1000);
+
+    // Activate backend.js scheduleMediaFeedRefresh when CmeState.extraPosts holds signed studio media
+    if (typeof mediaLinksUntil !== "undefined" && !mediaLinksUntil && window.MediaStorage && Array.isArray(D.MEDIA_POSTS) && D.MEDIA_POSTS.length) {
+      mediaLinksUntil = Date.now() + refreshLeadMs;
+      if (typeof mediaLinkHardRefreshAt !== "undefined") mediaLinkHardRefreshAt = mediaLinksUntil + 60000;
+    }
+    const backendRefreshCanRun = typeof scheduleMediaFeedRefresh === "function"
+      && typeof mediaLinksUntil === "number"
+      && mediaLinksUntil > 0
+      && Array.isArray(D.MEDIA_POSTS)
+      && D.MEDIA_POSTS.length > 0;
+    if (backendRefreshCanRun) {
+      scheduleMediaFeedRefresh();
+      return;
     }
 
-    // In-place URL swap — NEVER rebuild DOM or reset video/scroll/drawer draft
-    CmeState.mounts.forEach((entry) => {
-      if (entry.embed.kind !== "media_post") return;
-      const row = refreshed.get(entry.embed.postId);
-      if (!row) return;
-      const next = normalizeMediaPostRow(row);
-      entry.embed.items = next.items;
-      next.items.forEach((item) => {
-        const access = getItemAccess(item);
-        const selId = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(item.id) : item.id.replace(/"/g, "");
-        const img = entry.el.querySelector(`img.cme-slide-img[data-cme-item-id="${selId}"]`);
-        if (img && access.displaySrc && img.getAttribute("src") !== access.displaySrc) {
-          img.src = access.displaySrc;
-        }
-        const thumb = entry.el.querySelector(`img[data-cme-thumb-id="${selId}"]`);
-        const tSrc = access.locked ? access.displaySrc : (item.media_type === "video" ? (item.poster || "") : item.src);
-        if (thumb && tSrc && thumb.getAttribute("src") !== tSrc) {
-          thumb.src = tSrc;
-        }
-        const vid = entry.el.querySelector(`video.cme-real-video[data-cme-item-id="${selId}"]`);
-        if (vid && item.src && vid.paused && vid.getAttribute("src") !== item.src) {
-          const ct = vid.currentTime || 0;
-          vid.src = item.src;
-          if (item.poster) vid.poster = item.poster;
-          if (ct > 0) {
-            vid.addEventListener("loadedmetadata", () => { try { vid.currentTime = ct; } catch (_) {} }, { once: true });
+    // Fallback timer when D.MEDIA_POSTS is empty and only CmeState.extraPosts holds signed studio media
+    if (!CmeState.extraLinksUntil || CmeState.extraLinksUntil <= Date.now()) {
+      CmeState.extraLinksUntil = Date.now() + refreshLeadMs;
+      CmeState.extraHardRefreshAt = CmeState.extraLinksUntil + 60000;
+    }
+    const delay = Math.max(500, CmeState.extraLinksUntil - Date.now());
+    CmeState.extraRefreshTimer = setTimeout(async () => {
+      if (typeof route !== "undefined" && route.name !== "read") return;
+      const activeVideos = Array.from(document.querySelectorAll(".cme-real-video, #cme-lb-media-host video"));
+      if (document.visibilityState === "hidden" || (Date.now() < CmeState.extraHardRefreshAt && activeVideos.some((el) => !el.paused))) {
+        CmeState.extraLinksUntil = Date.now() + 15000;
+        ensureSignedRefreshScheduled();
+        return;
+      }
+      const pastHardDeadline = Date.now() >= CmeState.extraHardRefreshAt;
+      CmeState.extraLinksUntil = 0;
+      await refreshSignedUrls({ forceResign: true, forceActiveVideo: pastHardDeadline }).catch(() => {});
+      ensureSignedRefreshScheduled();
+    }, delay);
+  }
+
+  function swapVideoSourceInPlace(vid, nextSrc, nextPoster, forceSwap) {
+    if (!vid || !nextSrc || vid.getAttribute("src") === nextSrc) return;
+    if (!vid.paused && !vid.ended && !vid.error && !forceSwap) return;
+    const wasPlaying = !vid.paused && !vid.ended;
+    const ct = vid.currentTime || 0;
+    vid.src = nextSrc;
+    if (nextPoster) vid.poster = nextPoster;
+    vid.addEventListener("loadedmetadata", () => {
+      if (ct > 0) {
+        try { vid.currentTime = ct; } catch (_) {}
+      }
+      if (wasPlaying) vid.play().catch(() => {});
+    }, { once: true });
+  }
+
+  async function refreshSignedUrls(opts = {}) {
+    if (CmeState.refreshInFlight) return CmeState.refreshInFlight;
+
+    const task = (async () => {
+      const postIds = [];
+      CmeState.mounts.forEach((entry) => {
+        if (entry.embed.kind === "media_post" && entry.embed.postId) postIds.push(entry.embed.postId);
+      });
+      const uniqueIds = [...new Set(postIds)];
+      if (!uniqueIds.length) return;
+
+      const refreshed = opts.forceResign
+        ? new Map()
+        : new Map((Array.isArray(D.MEDIA_POSTS) ? D.MEDIA_POSTS : []).map((p) => [p.id, p]));
+      const needRpc = uniqueIds.filter((id) => !refreshed.has(id));
+      if (needRpc.length && typeof loadMediaPostsByIdsBackend === "function") {
+        const extra = await loadMediaPostsByIdsBackend(needRpc).catch(() => []);
+        (extra || []).forEach((r) => {
+          refreshed.set(r.id, r);
+          CmeState.extraPosts.set(r.id, r);
+        });
+      }
+
+      const hardExpired = typeof mediaLinkHardRefreshAt === "number"
+        && mediaLinkHardRefreshAt > 0
+        && Date.now() >= mediaLinkHardRefreshAt;
+      const forceVideo = Boolean(opts.forceActiveVideo || hardExpired);
+
+      // In-place URL swap — NEVER rebuild DOM or reset video/scroll/drawer draft
+      CmeState.mounts.forEach((entry) => {
+        if (entry.embed.kind !== "media_post") return;
+        const row = refreshed.get(entry.embed.postId);
+        if (!row) return;
+        const next = normalizeMediaPostRow(row);
+        entry.embed.items = next.items;
+        next.items.forEach((item) => {
+          const access = getItemAccess(item);
+          const selId = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(item.id) : item.id.replace(/"/g, "");
+          const img = entry.el.querySelector(`img.cme-slide-img[data-cme-item-id="${selId}"]`);
+          if (img && access.displaySrc && img.getAttribute("src") !== access.displaySrc) {
+            img.src = access.displaySrc;
+          }
+          const thumb = entry.el.querySelector(`img[data-cme-thumb-id="${selId}"]`);
+          const tSrc = access.locked ? access.displaySrc : (item.media_type === "video" ? (item.poster || "") : item.src);
+          if (thumb && tSrc && thumb.getAttribute("src") !== tSrc) {
+            thumb.src = tSrc;
+          }
+          const vid = entry.el.querySelector(`video.cme-real-video[data-cme-item-id="${selId}"]`);
+          if (vid && item.src) {
+            swapVideoSourceInPlace(vid, item.src, item.poster, forceVideo);
+          }
+        });
+      });
+
+      // Update open #cme-lightbox media src in place without closing or resetting zoom
+      if (CmeState.lightbox.open && CmeState.lightbox.mountKey) {
+        const lbEntry = CmeState.mounts.get(CmeState.lightbox.mountKey);
+        const lbItem = lbEntry?.embed?.kind === "media_post"
+          ? lbEntry.embed.items[CmeState.lightbox.index]
+          : null;
+        const host = document.getElementById("cme-lb-media-host");
+        if (lbItem && host) {
+          const lbImg = host.querySelector("img");
+          if (lbImg && lbItem.src && lbImg.getAttribute("src") !== lbItem.src) {
+            lbImg.src = lbItem.src;
+          }
+          const lbVid = host.querySelector("video");
+          if (lbVid && lbItem.src) {
+            swapVideoSourceInPlace(lbVid, lbItem.src, lbItem.poster, forceVideo);
           }
         }
-      });
-    });
+      }
+    })();
+
+    CmeState.refreshInFlight = task;
+    try {
+      await task;
+    } finally {
+      if (CmeState.refreshInFlight === task) CmeState.refreshInFlight = null;
+    }
   }
 
   function unmount() {
@@ -1238,12 +1493,30 @@
       CmeState.observer.disconnect();
       CmeState.observer = null;
     }
+    if (CmeState.themeObserver) {
+      CmeState.themeObserver.disconnect();
+      CmeState.themeObserver = null;
+    }
+    clearTimeout(CmeState.extraRefreshTimer);
+    CmeState.extraRefreshTimer = 0;
+    CmeState.extraLinksUntil = 0;
+    CmeState.extraHardRefreshAt = 0;
+    CmeState.scrollTimers.forEach((timerId) => clearTimeout(timerId));
+    CmeState.scrollTimers.clear();
+    CmeState.progScroll.clear();
+    if (typeof cancelAnimationFrame === "function") {
+      CmeState.geomRafs.forEach((job) => { if (job?.id) cancelAnimationFrame(job.id); });
+    }
+    CmeState.geomRafs.clear();
     pauseActiveVideo();
     closeCommentsDrawer();
     closeLightbox();
     CmeState.activeVideoEl = null;
     CmeState.activeVideoKey = null;
     CmeState.mounts.clear();
+    CmeState.activeIndexes.clear();
+    CmeState.expandedNotes.clear();
+    CmeState.drawerDrafts.clear();
   }
 
   function clearCache() {
