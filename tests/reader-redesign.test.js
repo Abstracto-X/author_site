@@ -407,11 +407,15 @@ test('formatTocChapterParts deduplicates repeated chapter prefixes and preserves
   assert.equal(bareStutter.fullHeading, "Chapter 96: A Valentine's Tale II");
 });
 
-test('VIEWS.chapters renders color-rich 2-column TOC, preserves tocIndex/fullHeading, syncs count label, and renders tier pills on all rows including Public', () => {
+test('VIEWS.chapters renders color-legend filters, slim masthead, unified 2-column directional-wash index without per-row tier labels or share icons', () => {
   const h = harness();
   h.run('route.params.slug="story"');
   const html = h.run('VIEWS.chapters()');
-  assert.match(html, /class="toc-latest-bar" style="--chapter-tier-rgb:/);
+  assert.match(html, /class="toc-masthead"/);
+  assert.match(html, /class="toc-masthead-cell toc-latest-bar" style="--chapter-tier-rgb:/);
+  assert.match(html, /class="toc-tier-filters"/);
+  assert.doesNotMatch(html, /class="toc-ribbon"/);
+  assert.doesNotMatch(html, /class="toc-vault/);
   assert.match(html, /id="toc-search-input"/);
   assert.match(html, /class="toc-grid"/);
   assert.match(html, /class="toc-row /);
@@ -421,26 +425,30 @@ test('VIEWS.chapters renders color-rich 2-column TOC, preserves tocIndex/fullHea
   assert.match(singleHtml, /class="toc-count-label">1 chapter</);
   h.run('State.tocSearch=""');
 
-  const freeRow = h.run('chapterTocRow(D.STORIES[0].chapters[0], D.STORIES[0])');
-  assert.match(freeRow, /class="toc-tier-pill"/);
-  assert.match(freeRow, /class="chapter-tier-dot"/);
-  assert.match(freeRow, />Public<\/span>/);
+  const publicFiltered = h.run('State.tocTierFilter="public";VIEWS.chapters()');
+  assert.match(publicFiltered, /class="toc-count-label">16 chapters</);
+  h.run('State.tocTierFilter="all"');
 
-  const lockedRow = h.run('chapterTocRow(D.STORIES[0].chapters[1], D.STORIES[0])');
-  assert.match(lockedRow, /class="toc-tier-pill"/);
-  assert.match(lockedRow, /class="chapter-tier-dot"/);
-  assert.match(lockedRow, /Resident Tyrant/);
+  const freeRow = h.run('chapterTocRow(D.STORIES[0].chapters[0], D.STORIES[0], 0)');
+  assert.match(freeRow, /class="toc-row chapter-access-coded is-public/);
+  assert.doesNotMatch(freeRow, /toc-tier-pill|toc-share|is-locked/);
+
+  const lockedRow = h.run('chapterTocRow(D.STORIES[0].chapters[1], D.STORIES[0], 1)');
+  assert.match(lockedRow, /class="toc-row chapter-access-coded is-paid/);
+  assert.match(lockedRow, /class="toc-status-ic is-locked"/);
+  assert.match(lockedRow, /title="Resident Tyrant tier"/);
+  assert.doesNotMatch(lockedRow, /toc-tier-pill|toc-share/);
 
   const homePublicCard = h.run('homeReferenceChapterCard({chapter:D.STORIES[0].chapters[0]}, 0)');
   assert.match(homePublicCard, /<span class="rh-tier">Public<\/span>/);
 
-  const combinedTocRow = h.run('chapterTocRow({ id:"ch11", n:11, display_number:"11", title:"Chapter 11+12", state:"free", wordCount:3469 }, D.STORIES[0])');
-  assert.match(combinedTocRow, /<span class="toc-num">11<\/span>/);
+  const combinedTocRow = h.run('chapterTocRow({ id:"ch11", n:11, display_number:"11", title:"Chapter 11+12", state:"free", wordCount:3469 }, D.STORIES[0], 0)');
+  assert.match(combinedTocRow, /<span class="toc-num">11\+12<\/span>/);
   assert.match(combinedTocRow, /<span class="toc-title">Chapter 11\+12<\/span>/);
 
-  const offsetTocRow = h.run('chapterTocRow({ id:"ch12", n:12, display_number:"12", title:"Chapter 13", state:"free", wordCount:2796 }, D.STORIES[0])');
-  assert.match(offsetTocRow, /<span class="toc-num">12<\/span>/);
-  assert.match(offsetTocRow, /<span class="toc-title">Chapter 13<\/span>/);
+  const offsetNamedRow = h.run('chapterTocRow({ id:"ch95", n:95, display_number:"95", title:"Chapter 107: Five Guns and No Kevlar", state:"locked", required_tier_id:"tier", required_tier_name:"Resident Nemesis", wordCount:2695 }, D.STORIES[0], 1)');
+  assert.match(offsetNamedRow, /<span class="toc-num">107<\/span>/);
+  assert.match(offsetNamedRow, /<span class="toc-title">Five Guns and No Kevlar<\/span>/);
 
   const eventsSrc = read('js/subscription/events.js');
   assert.match(eventsSrc, /data-toc-count/);
@@ -452,4 +460,24 @@ test('VIEWS.chapters renders color-rich 2-column TOC, preserves tocIndex/fullHea
   const foundationCss = read('styles/reader-foundation.css');
   assert.match(foundationCss, /\.reader-skip-link:focus-visible\s*\{\s*top:\s*12px;\s*\}/);
   assert.doesNotMatch(foundationCss, /\.reader-skip-link:focus\s*\{\s*top:\s*12px;\s*\}/);
+});
+
+test('commentsBlock renders chapter-level, legacy para:0, and paragraph-anchored notes for all readers', () => {
+  const h = harness();
+  h.run(`
+    store.comments.ch0 = [
+      { id: 'c1', para: null, name: 'Alice', text: 'Chapter note', time: '1h ago' },
+      { id: 'c2', para: 0, name: 'Bob', text: 'Legacy zero-para note', time: '2h ago' },
+      { id: 'c3', para: 17, name: 'Cara', text: 'Inline note', time: '3h ago' }
+    ];
+    if (typeof communityState !== 'undefined') communityState.commentsLoaded.ch0 = true;
+  `);
+  const html = h.run('commentsBlock("ch0")');
+  assert.match(html, /Chapter note/);
+  assert.match(html, /Legacy zero-para note/);
+  assert.match(html, /Inline note/);
+  assert.match(html, /¶17/);
+  const backendSrc = read('js/subscription/backend.js');
+  assert.match(backendSrc, /meta\.para !== null && meta\.para !== undefined && meta\.para !== ""/);
+  assert.match(backendSrc, /para !== null && para !== undefined && para !== ""/);
 });

@@ -2042,6 +2042,16 @@
       filter: function (node) { return node.classList && node.classList.contains('chapter-media-embed'); },
       replacement: function () { return ''; }
     });
+    td.addRule('imageStrip', {
+      filter: function (node) {
+        if (!node || !node.nodeName) return false;
+        var tag = node.nodeName.toUpperCase();
+        if (tag === 'IMG' || tag === 'PICTURE') return true;
+        if (tag === 'FIGURE' && typeof node.querySelector === 'function' && node.querySelector('img')) return true;
+        return false;
+      },
+      replacement: function () { return ''; }
+    });
     td.addRule('systemMessage', {
       filter: function (node) { return node.nodeName === 'DIV' && node.classList.contains('sys-msg-box'); },
       replacement: function (content) {
@@ -2065,7 +2075,7 @@
       filter: 'br',
       replacement: function () { return '\n'; }
     });
-    return td.turndown(html).trim();
+    return td.turndown(html).replace(/\n{3,}/g, '\n\n').trim();
   }
 
   function exportChapterPlainText(rawHtml) {

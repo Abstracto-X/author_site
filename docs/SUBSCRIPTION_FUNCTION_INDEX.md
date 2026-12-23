@@ -1,5 +1,12 @@
 # Subscription Reader Function Index
 
+## 2026-12-24 — Stripped-Down Editorial Chapter Catalogue (Color-Legend Filters, Quick-Dive Ribbon & Directional-Wash 2-Column Index)
+
+- `js/subscription/views/story-reader.js`: Added `tocTierKey(ch)`, `tocShortTierLabel(label)`, and `buildTocTierSummary(story)`; updated `VIEWS.chapters()`, `getFilteredTocChapters(story)`, `renderTocGridMarkup(story, opts)`, and `chapterTocRow(ch, story, idx)` to render the top tier filter chips (built-in color legend), slim dual-split `Continue Reading` + readable `Latest Release` masthead, and a unified 2-column directional-wash index without per-row tier labels, share buttons, or Early Access Vault duplication.
+- `js/subscription/backend.js`: Fixed `normalizeBackendComment(row)` and `postChapterComment(chapterId, text, para)` to guard against JavaScript `Number(null) === 0` coercion so chapter-level comments persist and normalize with `para: null`.
+- `js/subscription/views/story-reader.js`: Updated `commentsBlock(chId)` and `commentHTML(c)` to render all chapter comments (including legacy `para: 0` rows and paragraph-anchored notes with `¶N` markers) visibly at the bottom of every chapter for all readers.
+- `js/subscription/events.js`: Wired `data-act="toc-tier"`, `[data-chapter-sort]`, and `#toc-search-input` to update `#toc-grid-host` in place with staggered row transitions (`animate: true`) and synced `.toc-count-label`.
+
 ## 2026-12-23 — Reader Optimization Pipeline, Webnovel Table of Contents & Multi-Paragraph Synopsis
 
 - `js/subscription/utils.js`: Added `formatStorySynopsis(raw, opts)` (multi-paragraph `.synopsis-para` splitting, borderless italic accent `.synopsis-system-line` formatting for standalone `[...]` lines, trailing `____` cleanup, safe HTML escaping, and focusable bounded in-place scrolling `.story-synopsis-prose` wrapper without layout-stretching accordion expansion), `formatTocChapterParts(ch)` (preserves sequential `tocIndex` for `.toc-num` while keeping combined/offset authored titles like `Chapter 11+12` and `Chapter 13..107`, normalizing missing colon spaces, and stripping outer `Chapter X: Chapter Y:` stutters), and `relativeReleaseTime(iso)`.

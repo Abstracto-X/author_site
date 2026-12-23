@@ -1,5 +1,37 @@
 # Changelog
 
+## 2026-12-24 01:21 Asia/Kolkata - Studio Markdown Export Image Stripping & Multi-Chapter Bulk Copy
+
+Area: studio, docs
+
+- **Markdown Export Image Stripping (`js/studio/writer-editor.js`):** Added an `imageStrip` Turndown rule in `exportChapterMarkdown()` removing `<img>`, `<picture>`, and image-containing `<figure>` elements (alongside `.chapter-media-embed`) and collapsing extra blank lines so Markdown exports contain zero image links.
+- **Multi-Chapter Bulk Copy & Context Export Fix (`js/studio/writer-workbench.js`, `js/studio/views/chapters.js`, `studio.html`):**
+  - Fixed `copyChapterContentAs(chapter, 'context')` passing `chapter` instead of `(chapter.id, rawHtml)` to `htmlToMarkdownCached()`.
+  - Added `copyMultipleChaptersContentAs(chapters, format)` (canonical reading order, supporting `Markdown (no images)`, `Rich text`, `Plain text`, and `Context export`) and wired a **`Copy chapters ▾`** popover into the floating multi-select bulk bar on `studio.html#/writer/chapters`.
+  - Bumped `?v=20261224.1` on `writer-editor.js`, `writer-workbench.js`, and `views/chapters.js` in `studio.html`.
+- **Files changed:** `js/studio/writer-editor.js`, `js/studio/writer-workbench.js`, `js/studio/views/chapters.js`, `studio.html`, `CHANGELOG.md`.
+
+## 2026-12-24 01:11 Asia/Kolkata - Fix Hidden Chapter Comments (`Number(null) === 0` Bug)
+
+Area: reader, tests, docs
+
+- **Root Cause & Fix (`js/subscription/backend.js`, `js/subscription/views/story-reader.js`, `index.html`):**
+  - Fixed `Number.isFinite(Number(para))` coercing `null` into `0` in `postChapterComment()` and `normalizeBackendComment()`, which had caused all 43 existing chapter-level comments in production `public.comments` to be stored with `metadata.para = 0` and subsequently filtered out by `commentsBlock()`.
+  - Updated `commentsBlock()` to always render all comments for the chapter (chapter-level, legacy `para: 0`, and paragraph-anchored notes with a subtle `¶N` indicator) for every reader including public guests.
+  - Bumped `?v=20261224.3` on `backend.js` and `story-reader.js` in `index.html` and added a regression test in `tests/reader-redesign.test.js` (`34/34` passing).
+- **Files changed:** `js/subscription/backend.js`, `js/subscription/views/story-reader.js`, `index.html`, `tests/reader-redesign.test.js`, `docs/SUBSCRIPTION_FUNCTION_INDEX.md`, `CHANGELOG.md`.
+
+## 2026-12-24 01:07 Asia/Kolkata - Stripped-Down Editorial Chapter Catalogue (Color-Legend Filters, Slim Quick-Dive Ribbon & Directional-Wash 2-Column Index)
+
+Area: reader, styles, tests, docs
+
+- **Unified Chapter Catalogue (`js/subscription/views/story-reader.js`, `js/subscription/events.js`, `styles/reader-foundation.css`, `index.html`):**
+  - Removed the redundant Early Access Vault, rainbow progress bar, per-row tier label pills, per-row share icons, and `3px` colored left stripes in `VIEWS.chapters` (`#/story/<slug>/chapters`).
+  - Kept the top tier filter chips (`All`, `Public`, `Mature Pass`, `Licker`, `Tyrant`, `Nemesis`, `Evil`) as a built-in color legend paired with `#toc-search-input`, followed by a slim dual-split **Quick-Dive Ribbon** (`.toc-masthead`: `Continue Reading` with `%` progress pill on the left; `Latest Release` pointing to the newest chapter readable by the reader's current tier on the right).
+  - Rendered a generous-gutter (`34px`) 2-column chapter index (`1-column` mobile) with directional horizontal tier gradient washes (`11% → 0%`, `19%` on hover) on tiered rows, neutral dark rows for Public chapters, brighter tier-tinted chapter numerals, quiet tier-tinted lock icons with hover tooltips (`<Tier> tier`) omitted on unlocked patron rows, stripped redundant `Chapter N:` title prefixes, faded read chapters (`opacity: 0.45`, lifting on hover), and staggered row entrance + hover/press micro-animations (`prefers-reduced-motion` safe).
+  - Bumped cache-busting query strings to `?v=20261224.2` in `index.html` and updated `tests/reader-redesign.test.js` (`33/33` passing).
+- **Files changed:** `index.html`, `js/subscription/views/story-reader.js`, `js/subscription/events.js`, `styles/reader-foundation.css`, `tests/reader-redesign.test.js`, `docs/SUBSCRIPTION_FUNCTION_INDEX.md`, `CHANGELOG.md`.
+
 ## 2026-12-23 19:05 Asia/Kolkata - Full-Scale Reader Optimization Pipeline, Webnovel Table of Contents & Multi-Paragraph Synopsis
 
 Area: reader, styles, assets, tests, docs

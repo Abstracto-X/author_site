@@ -509,7 +509,24 @@ function delegate(){
     if (t.dataset.filter!=null){ const k=t.dataset.filter; const i=store.filters.chips.indexOf(k); if(i>=0) store.filters.chips.splice(i,1); else store.filters.chips.push(k); saveStore(); renderHeaderless(); return; }
     if (t.dataset.toggle!=null){ store.settings[t.dataset.toggle]=!store.settings[t.dataset.toggle]; saveStore(); if(t.dataset.toggle==="appBackground" && typeof applyAppBackground==="function") applyAppBackground(); if(typeof applyBgSettings==="function") applyBgSettings(); if(currentSheet){ openSheet(currentSheet.builder, currentSheet.opts); } else { t.classList.toggle("on", !!store.settings[t.dataset.toggle]); t.setAttribute("aria-checked", String(!!store.settings[t.dataset.toggle])); } if(t.dataset.toggle==="dyslexiaMode"){ applyReaderPreferences(); refreshReaderPreferences(); } return; }
     if (t.dataset.shelfView!=null){ store.filters.shelfView=t.dataset.shelfView; saveStore(); render({preserveScroll:true}); return; }
-    if (t.dataset.chapterSort!=null){ store.filters.chapterSort=t.dataset.chapterSort; saveStore(); render({preserveScroll:true}); return; }
+    if (t.dataset.chapterSort!=null){
+      store.filters.chapterSort=t.dataset.chapterSort; saveStore();
+      const host = document.getElementById("toc-grid-host");
+      const story = typeof bySlug === "function" ? (bySlug(route.params?.slug) || D.STORIES?.[0]) : null;
+      if (host && story && typeof renderTocGridMarkup === "function") {
+        host.innerHTML = renderTocGridMarkup(story, { animate: true });
+        document.querySelectorAll("[data-chapter-sort]").forEach(btn => {
+          const on = btn.dataset.chapterSort === store.filters.chapterSort;
+          btn.classList.toggle("story", on);
+          btn.classList.toggle("ghost", !on);
+          btn.setAttribute("aria-pressed", String(on));
+        });
+        if (typeof setupUnlockCountdowns === "function") setupUnlockCountdowns();
+      } else {
+        render({preserveScroll:true});
+      }
+      return;
+    }
     if (t.dataset.setTheme!=null){ setTheme(t.dataset.setTheme); if(currentSheet) openSheet(currentSheet.builder,currentSheet.opts); if(route.name==="read") renderReaderOnly(); return; }
     if (t.dataset.setPreset!=null){ store.settings.preset=t.dataset.setPreset; if(t.dataset.setPreset==="dyslexia"){/*keep*/} saveStore(); openSheet(currentSheet.builder,currentSheet.opts); renderReaderOnly(); return; }
     if (t.dataset.setReaderFont!=null){ store.settings.readerFont=t.dataset.setReaderFont === "sans" ? "sans" : "serif"; saveStore(); if(currentSheet) openSheet(currentSheet.builder,currentSheet.opts); renderReaderOnly(); return; }
@@ -534,7 +551,7 @@ function delegate(){
         const host = document.getElementById("toc-grid-host");
         if (host && typeof renderTocGridMarkup === "function") {
           const story = typeof bySlug === "function" ? (bySlug(route.params?.slug) || D.STORIES?.[0]) : null;
-          const result = renderTocGridMarkup(story);
+          const result = renderTocGridMarkup(story, { animate: true });
           if (typeof result === "string") {
             host.innerHTML = result;
             const countEl = document.querySelector(".toc-count-label");
@@ -1034,6 +1051,30 @@ function handleAct(act, el){
     case "reader-savequote": saveQuote(); break;
     case "reader-comments": { if (readerPreferencesOpen) closeReaderPreferences(); const c=document.getElementById("cmtblock"); if(c){ c.scrollIntoView({behavior:"smooth"}); } break; }
     case "share-chapter": shareChapterLink(el.dataset.chapterId || currentChapter?.ch.id); break;
+    case "toc-tier": {
+      const nextKey = el.dataset.tierKey || "all";
+      State.tocTierFilter = (State.tocTierFilter === nextKey && nextKey !== "all") ? "all" : nextKey;
+      const host = document.getElementById("toc-grid-host");
+      const story = typeof bySlug === "function" ? (bySlug(route.params?.slug) || D.STORIES?.[0]) : null;
+      if (host && story && typeof renderTocGridMarkup === "function") {
+        host.innerHTML = renderTocGridMarkup(story, { animate: true });
+        const countEl = document.querySelector(".toc-count-label");
+        if (countEl) {
+          const countAttr = host.firstElementChild?.getAttribute?.("data-toc-count");
+          const count = countAttr != null ? Number(countAttr) : host.querySelectorAll(".toc-row").length;
+          if (Number.isFinite(count)) countEl.textContent = `${count} chapter${count === 1 ? "" : "s"}`;
+        }
+        document.querySelectorAll('[data-act="toc-tier"].toc-filter-chip').forEach(btn => {
+          const on = (btn.dataset.tierKey || "all") === State.tocTierFilter;
+          btn.classList.toggle("active", on);
+          btn.setAttribute("aria-pressed", String(on));
+        });
+        if (typeof setupUnlockCountdowns === "function") setupUnlockCountdowns();
+      } else {
+        render({ preserveScroll: true, noTransition: true });
+      }
+      break;
+    }
     case "open-notification": openReaderNotification(el.dataset.notificationId, el.dataset.chapterId, el.dataset.notificationUrl); break;
     case "refresh-notifications": refreshReaderNotifications({browser:false}).then(()=>toast("Notifications refreshed",null,{icon:"bell"})).catch(err=>toast("Refresh failed",err.message||"Unable to load alerts.",{icon:"alert",kind:"bad"})); break;
     case "toggle-media-r18":

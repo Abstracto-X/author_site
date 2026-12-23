@@ -141,25 +141,68 @@ VIEWS.story = function(){
 };
 
 /* ============ CHAPTER CATALOG ============ */
+function tocTierKey(ch){
+  if (!ch) return "public";
+  if (ch.access_state_backend === "temporarily_unavailable" || ch.state === "temporarily_unavailable") return "unavailable";
+  if (ch.maturePassWindow || ch.required_tier_slug === "webnovel-pass" || ch.access_state_backend === "locked_mature_code" || (ch.is_nsfw && !ch.required_tier_id)) return "mature-pass";
+  if (!ch.required_tier_id) return "public";
+  return String(ch.required_tier_id);
+}
+function tocShortTierLabel(label){
+  const s = String(label || "").trim();
+  if (/^mature access pass$/i.test(s)) return "Mature Pass";
+  return s.replace(/^Resident\s+/i, "");
+}
+function buildTocTierSummary(s){
+  const map = new Map();
+  const chapters = s?.chapters || [];
+  chapters.forEach(ch => {
+    const key = tocTierKey(ch);
+    const vis = chapterTierVisual(ch);
+    if (!map.has(key)) {
+      const rank = key === "public" ? 0
+        : key === "mature-pass" ? 5
+        : key === "unavailable" ? 999
+        : Number(CONFIG.tierPresentation?.[ch.required_tier_id]?.rank ?? ch.required_tier_rank ?? 10);
+      map.set(key, {
+        key,
+        rank,
+        label: vis.label,
+        shortLabel: tocShortTierLabel(vis.label),
+        rgb: vis.rgb,
+        accent: vis.accent,
+        chapters: []
+      });
+    }
+    map.get(key).chapters.push(ch);
+  });
+  const groups = [...map.values()].sort((a, b) => a.rank - b.rank || a.label.localeCompare(b.label));
+  return { groups, total: chapters.length };
+}
 function getFilteredTocChapters(s){
   const sortOrder = store.filters.chapterSort || "asc";
   const base = sortOrder === "desc" ? [...s.chapters].reverse() : [...s.chapters];
+  const tierFilter = String((typeof State !== "undefined" && State.tocTierFilter) || "all");
+  const byTier = tierFilter === "all"
+    ? base
+    : base.filter(ch => tocTierKey(ch) === tierFilter);
   const q = String((typeof State !== "undefined" && State.tocSearch) || "").trim().toLowerCase();
-  if (!q) return base;
-  return base.filter(ch => {
+  if (!q) return byTier;
+  return byTier.filter(ch => {
     const parts = typeof formatTocChapterParts === "function" ? formatTocChapterParts(ch) : { tocIndex: String(ch.display_number ?? ch.reading_position ?? ch.n ?? ""), num: String(ch.n || ""), fullHeading: String(ch.title || "") };
     const hay = `${parts.tocIndex || ""} ${parts.num} ${parts.fullHeading} ${ch.title || ""} ${ch.arc || ""}`.toLowerCase();
     return hay.includes(q);
   });
 }
-function renderTocGridMarkup(story){
+function renderTocGridMarkup(story, opts){
   const s = story || (typeof getActiveStory === "function" ? getActiveStory() : null);
   if (!s) return "";
   const filtered = getFilteredTocChapters(s);
   if (!filtered.length) {
-    return `<div class="toc-empty" data-toc-count="0">${readerEmptyState("search", "No chapters match", "Try a different chapter number or title keyword.")}</div>`;
+    return `<div class="toc-empty" data-toc-count="0">${readerEmptyState("search", "No chapters match", "Try a different chapter number, title keyword, or tier filter.")}</div>`;
   }
-  return `<div class="toc-grid" data-toc-count="${filtered.length}">${filtered.map(c => chapterTocRow(c, s)).join("")}</div>`;
+  const animate = opts && opts.animate ? " is-animating" : "";
+  return `<div class="toc-grid${animate}" data-toc-count="${filtered.length}">${filtered.map((c, i) => chapterTocRow(c, s, i)).join("")}</div>`;
 }
 VIEWS.chapters = function(){
   const s=bySlug(route.params.slug); if(!s) return notFound("Story");
@@ -172,41 +215,98 @@ VIEWS.chapters = function(){
   </div>`;
 
   const sortOrder = store.filters.chapterSort || "asc";
+  const summary = buildTocTierSummary(s);
+  const activeTier = String((typeof State !== "undefined" && State.tocTierFilter) || "all");
+  if (activeTier !== "all" && !summary.groups.some(g => g.key === activeTier) && typeof State !== "undefined") {
+    State.tocTierFilter = "all";
+  }
+  const currentTier = String((typeof State !== "undefined" && State.tocTierFilter) || "all");
   const filtered = getFilteredTocChapters(s);
-  const readableCount = s.chapters.filter(c=>isReadable(chapterResolved(c))).length;
+  const readableChapters = s.chapters.filter(c=>isReadable(chapterResolved(c)));
+  const readableCount = readableChapters.length;
+  const readCount = s.chapters.filter(c=>store.readMarked[c.id] || (store.progress[c.id] && store.progress[c.id].pct >= 100)).length;
   const sortControls = `<div class="reader-segmented" role="group" aria-label="Chapter order">
     <button type="button" class="btn sm ${sortOrder === 'asc' ? 'story' : 'ghost'}" data-chapter-sort="asc" aria-pressed="${sortOrder === 'asc'}">Chapter 1 → ${s.chapters.length}</button>
     <button type="button" class="btn sm ${sortOrder === 'desc' ? 'story' : 'ghost'}" data-chapter-sort="desc" aria-pressed="${sortOrder === 'desc'}">Newest first</button>
   </div>`;
 
-  const latestCh = s.chapters.reduce((best, ch) => {
+  const lastRead = typeof activeReads === "function" ? activeReads().find(x => x.story.id === s.id) : null;
+  const firstReadable = readableChapters[0] || s.chapters[0];
+  const continueCh = lastRead?.ch || firstReadable;
+  const continueR = chapterResolved(continueCh);
+  const continueAct = isReadable(continueR)
+    ? `data-read="${esc(continueCh.id)}"`
+    : (continueR.state === "preview" ? `data-preview="${esc(continueCh.id)}"` : `data-lock="${esc(continueCh.id)}"`);
+  const continueParts = typeof formatTocChapterParts === "function" ? formatTocChapterParts(continueCh) : { num: String(continueCh.n || ""), cleanSubtitle: continueCh.title, fullHeading: continueCh.title };
+  const continueTitle = (continueParts.cleanSubtitle && continueParts.cleanSubtitle !== continueParts.fullHeading)
+    ? `${continueParts.num} · ${continueParts.cleanSubtitle}`
+    : continueParts.fullHeading;
+  const continuePct = lastRead ? Math.min(100, Math.max(0, Math.round(store.progress[continueCh.id]?.pct || 0))) : 0;
+
+  /* Latest Release points to the newest chapter readable by the reader's current tier (fallback to newest chapter if none readable) */
+  const latestPool = readableChapters.length ? readableChapters : s.chapters;
+  const latestCh = latestPool.reduce((best, ch) => {
     if (!best) return ch;
     const bp = Number(best.reading_position ?? best.n ?? 0);
     const cp = Number(ch.reading_position ?? ch.n ?? 0);
     return cp >= bp ? ch : best;
-  }, null) || s.chapters[s.chapters.length - 1];
+  }, null) || latestPool[latestPool.length - 1];
   const latestR = chapterResolved(latestCh);
   const latestAct = isReadable(latestR)
     ? `data-read="${esc(latestCh.id)}"`
     : (latestR.state === "preview" ? `data-preview="${esc(latestCh.id)}"` : `data-lock="${esc(latestCh.id)}"`);
-  const latestParts = typeof formatTocChapterParts === "function" ? formatTocChapterParts(latestCh) : { fullHeading: latestCh.title };
+  const latestParts = typeof formatTocChapterParts === "function" ? formatTocChapterParts(latestCh) : { num: String(latestCh.n || ""), cleanSubtitle: latestCh.title, fullHeading: latestCh.title };
+  const latestTitle = (latestParts.cleanSubtitle && latestParts.cleanSubtitle !== latestParts.fullHeading)
+    ? `${latestParts.num} · ${latestParts.cleanSubtitle}`
+    : latestParts.fullHeading;
   const latestTierVisual = chapterTierVisual(latestCh);
   const latestRelTime = typeof relativeReleaseTime === "function"
     ? relativeReleaseTime(latestCh.updated_at || latestCh.created_at || latestCh.publicDate)
     : fmtDate(latestCh.updated_at || latestCh.created_at || latestCh.publicDate);
 
+  const filterChips = [
+    `<button type="button" class="toc-filter-chip ${currentTier === 'all' ? 'active' : ''}" data-act="toc-tier" data-tier-key="all" aria-pressed="${currentTier === 'all'}">All <span class="toc-chip-cnt">${summary.total}</span></button>`,
+    ...summary.groups.map(g => `<button type="button" class="toc-filter-chip ${currentTier === g.key ? 'active' : ''}" data-act="toc-tier" data-tier-key="${esc(g.key)}" aria-pressed="${currentTier === g.key}" style="--chapter-tier-rgb:${esc(g.rgb)};--chapter-tier-accent:${esc(g.accent)};"><span class="chapter-tier-dot"></span>${esc(g.shortLabel)} <span class="toc-chip-cnt">${g.chapters.length}</span></button>`)
+  ].join("");
+
+  const headingSub = readCount > 0
+    ? `${s.chapters.length} chapters · ${readableCount} readable · ${readCount} read`
+    : `${s.chapters.length} chapters · ${readableCount} readable for you now`;
+
   return `<div class="reader-workspace chapters-workspace" style="${storyAccentVars(s)}">
     ${storySubnav(s, "chapters")}
-    ${readerPageHeading("Chapter Catalog", `${s.chapters.length} chapters · ${readableCount} readable for you now`, sortControls)}
-    <div class="toc-latest-bar" style="${chapterTierStyle(latestCh)}">
-      <span class="toc-latest-label">Latest Release :</span>
-      <button type="button" class="toc-latest-link" ${latestAct}>${esc(latestParts.fullHeading)}</button>
-      <span class="toc-tier-pill"><span class="chapter-tier-dot"></span>${esc(latestTierVisual.label)}</span>
-      ${latestRelTime ? `<span class="toc-latest-time">${esc(latestRelTime)}</span>` : ""}
-    </div>
+    ${readerPageHeading("Chapter Catalog", headingSub, sortControls)}
     <div class="toc-toolbar">
-      <input type="search" id="toc-search-input" class="pill-input toc-search" placeholder="Filter chapters by number or title…" value="${esc((typeof State !== "undefined" && State.tocSearch) || "")}" aria-label="Filter chapters">
-      <div class="toc-volume-head"><span>${esc(s.arc || "Volume 1")}</span><span class="toc-count-label">${filtered.length} chapter${filtered.length === 1 ? "" : "s"}</span></div>
+      <div class="toc-tier-filters" role="group" aria-label="Filter by access tier">${filterChips}</div>
+      <div class="toc-search-wrap">
+        <input type="search" id="toc-search-input" class="pill-input toc-search" placeholder="Filter chapters…" value="${esc((typeof State !== "undefined" && State.tocSearch) || "")}" aria-label="Filter chapters">
+      </div>
+    </div>
+    <div class="toc-masthead">
+      <button type="button" class="toc-masthead-cell is-continue" ${continueAct}>
+        <span class="toc-masthead-copy">
+          <span class="toc-masthead-label">${lastRead ? "Continue Reading" : "Start Reading"}</span>
+          <span class="toc-masthead-title">${esc(continueTitle)}</span>
+        </span>
+        <span class="toc-masthead-right">
+          ${lastRead ? `<span class="toc-progress-pill">${continuePct}%</span>` : ""}
+          <span class="toc-masthead-arrow" aria-hidden="true">${I.chevR}</span>
+        </span>
+      </button>
+      <button type="button" class="toc-masthead-cell toc-latest-bar" style="${chapterTierStyle(latestCh)}" ${latestAct}>
+        <span class="toc-masthead-copy">
+          <span class="toc-masthead-label">Latest Release${latestRelTime ? ` · <span class="toc-latest-time">${esc(latestRelTime)}</span>` : ""}</span>
+          <span class="toc-latest-link">${esc(latestTitle)}</span>
+        </span>
+        <span class="toc-masthead-right">
+          <span class="toc-tier-pill is-masthead"><span class="chapter-tier-dot"></span>${esc(latestTierVisual.label)}</span>
+          <span class="toc-masthead-arrow" aria-hidden="true">${I.chevR}</span>
+        </span>
+      </button>
+    </div>
+    <div class="toc-archive-head">
+      <span class="toc-archive-label">${esc(s.arc || "Chapter Index")}</span>
+      <span class="toc-count-label">${filtered.length} chapter${filtered.length === 1 ? "" : "s"}</span>
     </div>
     <div id="toc-grid-host">${renderTocGridMarkup(s)}</div>
   </div>`;
@@ -236,17 +336,21 @@ function chapterTierStyle(ch) {
   return `--chapter-tier-rgb:${visual.rgb};--chapter-tier-accent:${visual.accent};`;
 }
 
-function chapterTocRow(ch, story) {
+function chapterTocRow(ch, story, idx) {
   const r = chapterResolved(ch);
   const prog = store.progress[ch.id];
   const read = store.readMarked[ch.id] || (prog && prog.pct >= 100);
   const now_ = !read && prog && prog.pct > 0 && prog.pct < 100;
   const illus = hasImages(ch);
   const locked = !isReadable(r);
+  const tierKey = tocTierKey(ch);
+  const tierKindClass = tierKey === "public" ? "is-public" : (tierKey === "mature-pass" ? "is-pass" : "is-paid");
   const act = isReadable(r) ? `data-read="${esc(ch.id)}"` : (r.state === "preview" ? `data-preview="${esc(ch.id)}"` : `data-lock="${esc(ch.id)}"`);
   const parts = typeof formatTocChapterParts === "function"
     ? formatTocChapterParts(ch)
-    : { tocIndex: String(ch.display_number ?? ch.reading_position ?? ch.n ?? "—"), num: String(ch.n || "—"), fullHeading: typeof formatChapterHeading === "function" ? formatChapterHeading(ch) : ch.title };
+    : { tocIndex: String(ch.display_number ?? ch.reading_position ?? ch.n ?? "—"), num: String(ch.n || "—"), cleanSubtitle: ch.title, fullHeading: typeof formatChapterHeading === "function" ? formatChapterHeading(ch) : ch.title };
+  const displayNum = parts.num || parts.tocIndex || "—";
+  const displayTitle = parts.cleanSubtitle || parts.fullHeading || ch.title;
   const tierVisual = chapterTierVisual(ch);
   const countdownHtml = locked && typeof renderUnlockCountdownPill === "function" ? renderUnlockCountdownPill(ch, { compact: true }) : "";
 
@@ -260,24 +364,21 @@ function chapterTocRow(ch, story) {
   if (illus) metaItems.push(`<span>Illustrated</span>`);
   const metaParts = metaItems.join(`<span aria-hidden="true">·</span>`);
 
-  const badges = [];
-  badges.push(`<span class="toc-tier-pill"><span class="chapter-tier-dot"></span>${esc(tierVisual.label)}</span>`);
-  if (ch.is_nsfw && !/mature/i.test(tierVisual.label)) {
-    badges.push(`<span class="toc-nsfw-pill">18+</span>`);
+  const trailing = [];
+  if (ch.is_nsfw) {
+    trailing.push(`<span class="toc-nsfw-pill">18+</span>`);
   }
   if (now_) {
-    badges.push(`<span class="toc-progress-pill">${Math.round(prog.pct)}%</span>`);
+    trailing.push(`<span class="toc-progress-pill">${Math.round(prog.pct)}%</span>`);
   }
-  if (read) {
-    badges.push(`<span class="toc-status-ic is-read" aria-label="Read" title="Read">${I.check}</span>`);
-  } else if (locked) {
-    badges.push(`<span class="toc-status-ic is-locked" aria-label="Locked" title="Locked">${I.lock}</span>`);
-  } else {
-    badges.push(`<span class="toc-status-ic is-readable" aria-hidden="true">${I.play}</span>`);
+  if (locked) {
+    const lockTip = `${tierVisual.label} tier`;
+    trailing.push(`<span class="toc-status-ic is-locked" aria-label="${esc(lockTip)}" title="${esc(lockTip)}">${I.lock}</span>`);
   }
-  const badgesHtml = badges.join("");
+  const trailingHtml = trailing.length ? `<span class="toc-badges">${trailing.join("")}</span>` : "";
+  const staggerDelay = typeof idx === "number" ? `--toc-delay:${Math.min(idx, 18) * 16}ms;` : "";
 
-  return `<div class="toc-row chapter-access-coded ${read?'is-read':now_?'in-progress':'is-unread'} ${locked?'is-locked':''}" style="${story?storyAccentVars(story):''}${chapterTierStyle(ch)}"><button type="button" class="toc-row-main" ${act}><span class="toc-num">${esc(parts.tocIndex || parts.num)}</span><span class="toc-body"><span class="toc-title">${esc(parts.fullHeading)}</span><span class="toc-meta">${metaParts}</span>${countdownHtml ? `<span class="toc-countdown">${countdownHtml}</span>` : ''}</span><span class="toc-badges">${badgesHtml}</span></button><button class="chapter-share toc-share" type="button" data-act="share-chapter" data-chapter-id="${esc(ch.id)}" aria-label="Share direct link to ${esc(parts.fullHeading)}" title="Share chapter link">${I.share}</button></div>`;
+  return `<div class="toc-row chapter-access-coded ${tierKindClass} ${read?'is-read':now_?'in-progress':'is-unread'} ${locked?'is-locked':''}" style="${story?storyAccentVars(story):''}${chapterTierStyle(ch)}${staggerDelay}"><button type="button" class="toc-row-main" ${act}><span class="toc-num">${esc(displayNum)}</span><span class="toc-body"><span class="toc-title">${esc(displayTitle)}</span><span class="toc-meta">${metaParts}</span>${countdownHtml ? `<span class="toc-countdown">${countdownHtml}</span>` : ''}</span>${trailingHtml}</button></div>`;
 }
 function chapterGridCard(ch, story) {
   return chapterTocRow(ch, story);
@@ -645,13 +746,12 @@ const REACTION_SEED={};
 
 function commentsBlock(chId){
   const all = store.comments[chId] || [];
-  const list = all.filter(c=>c.para===null||c.para===undefined);
   const loaded = typeof communityState !== "undefined" && !!communityState.commentsLoaded[chId];
   const signedIn = !!authState.user;
   const label = signedIn ? accountLabel() : "";
   const countLabel = loaded ? `${all.length} total` : "Loading…";
-  const listHtml = list.length
-    ? list.slice().reverse().map(c=>commentHTML(c)).join("")
+  const listHtml = all.length
+    ? all.slice().reverse().map(c=>commentHTML(c)).join("")
     : (loaded
       ? `<p class="faint" style="font-size:.82rem">Be the first to leave a note.</p>`
       : `<p class="faint" style="font-size:.82rem">Loading reader notes…</p>`);
@@ -663,7 +763,12 @@ function commentsBlock(chId){
     <div>${listHtml}</div>
   </div>`;
 }
-function commentHTML(c){ return `<div class="cmt"><div class="ava" style="background:${c.color||'var(--accent)'}">${esc((c.name||"R").slice(0,1).toUpperCase())}</div><div class="body"><div class="who">${esc(c.name||"Reader")} <time>${esc(c.time||"just now")}</time></div><p>${esc(c.text)}</p></div></div>`; }
+function commentHTML(c){
+  const paraTag = typeof c.para === "number" && c.para > 0
+    ? ` <span class="faint" style="font-size:.7rem;margin-left:4px">¶${c.para}</span>`
+    : "";
+  return `<div class="cmt"><div class="ava" style="background:${c.color||'var(--accent)'}">${esc((c.name||"R").slice(0,1).toUpperCase())}</div><div class="body"><div class="who">${esc(c.name||"Reader")}${paraTag} <time>${esc(c.time||"just now")}</time></div><p>${esc(c.text)}</p></div></div>`;
+}
 
 /* ============ RECAP ============ */
 VIEWS.recap = function(){

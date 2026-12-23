@@ -87,7 +87,7 @@
       return okFb;
     }
     if (format === 'context') {
-      var mdBody = htmlToMarkdownCached(chapter);
+      var mdBody = htmlToMarkdownCached(chapter.id, rawHtml);
       var titleLine = formatChapterDisplayTitle(chapter);
       var ctxBlock = '# ' + titleLine + (chapter.is_nsfw ? ' [18+]' : '') + '\n\n' + mdBody;
       var okCtx = await UI.copyToClipboard(ctxBlock);
@@ -95,6 +95,64 @@
       return okCtx;
     }
     return false;
+  }
+
+  async function copyMultipleChaptersContentAs(chapters, format) {
+    var list = (chapters || []).filter(Boolean).slice().sort(function (a, b) {
+      return positionOf(a) - positionOf(b);
+    });
+    if (!list.length) return false;
+    if (list.length === 1) return copyChapterContentAs(list[0], format);
+    var UI = window.StudioUI;
+    var editorApi = window.StudioWriterEditor;
+    var count = list.length;
+
+    if (format === 'rich') {
+      var htmlParts = [];
+      var plainParts = [];
+      list.forEach(function (ch) {
+        var titleLine = formatChapterDisplayTitle(ch);
+        var rawHtml = String(ch.content || '');
+        var rich = (editorApi && typeof editorApi.exportChapterRichText === 'function')
+          ? editorApi.exportChapterRichText(rawHtml)
+          : { html: rawHtml, plain: plainFromHtml(rawHtml) };
+        htmlParts.push('<h2>' + UI.escapeHtml(titleLine) + '</h2>' + (rich.html || ''));
+        plainParts.push(titleLine + '\n\n' + (rich.plain || ''));
+      });
+      var okRich = await UI.copyToClipboard(plainParts.join('\n\n---\n\n'), htmlParts.join('<hr>'));
+      UI.toast(okRich ? ('Copied ' + count + ' chapters as Rich Text.') : 'Clipboard access denied.', okRich ? 'success' : 'error');
+      return okRich;
+    }
+
+    if (format === 'text') {
+      var txtBlocks = list.map(function (ch) {
+        var titleLine = formatChapterDisplayTitle(ch);
+        var rawHtml = String(ch.content || '');
+        var body = (editorApi && typeof editorApi.exportChapterPlainText === 'function')
+          ? editorApi.exportChapterPlainText(rawHtml)
+          : plainFromHtml(rawHtml);
+        return titleLine + '\n\n' + body;
+      });
+      var okTxt = await UI.copyToClipboard(txtBlocks.join('\n\n---\n\n'));
+      UI.toast(okTxt ? ('Copied ' + count + ' chapters as Plain Text.') : 'Clipboard access denied.', okTxt ? 'success' : 'error');
+      return okTxt;
+    }
+
+    var isContext = format === 'context';
+    var mdBlocks = list.map(function (ch) {
+      var titleLine = formatChapterDisplayTitle(ch);
+      var rawHtml = String(ch.content || '');
+      var body = isContext
+        ? htmlToMarkdownCached(ch.id, rawHtml)
+        : ((editorApi && typeof editorApi.exportChapterMarkdown === 'function')
+          ? editorApi.exportChapterMarkdown(rawHtml)
+          : htmlToMarkdownCached(ch.id, rawHtml));
+      return '# ' + titleLine + (isContext && ch.is_nsfw ? ' [18+]' : '') + '\n\n' + body;
+    });
+    var okMd = await UI.copyToClipboard(mdBlocks.join('\n\n---\n\n'));
+    var label = isContext ? 'context export' : 'Markdown';
+    UI.toast(okMd ? ('Copied ' + count + ' chapters as ' + label + '.') : 'Clipboard access denied.', okMd ? 'success' : 'error');
+    return okMd;
   }
 
   function writerAudience(chapter, tiers) {
@@ -1877,6 +1935,7 @@
     formatChapterDisplayTitle: formatChapterDisplayTitle,
     stripRedundantChapterPrefix: stripRedundantChapterPrefix,
     copyChapterContentAs: copyChapterContentAs,
+    copyMultipleChaptersContentAs: copyMultipleChaptersContentAs,
     readerBaseUrl: readerBaseUrl,
     buildReaderChapterUrl: buildReaderChapterUrl,
     writerAudience: writerAudience,

@@ -314,7 +314,8 @@ function normalizeBackendComment(row){
   const meta = row.metadata && typeof row.metadata === "object" ? row.metadata : {};
   const name = meta.display_name || meta.name || meta.username || "Reader";
   const color = meta.color || "#d4b06a";
-  const para = Number.isFinite(Number(meta.para)) ? Number(meta.para) : null;
+  const hasPara = meta.para !== null && meta.para !== undefined && meta.para !== "";
+  const para = hasPara && Number.isFinite(Number(meta.para)) ? Number(meta.para) : null;
   return {
     id: row.id,
     backend: true,
@@ -378,11 +379,12 @@ async function postChapterComment(chapterId, text, para){
   if (!client || !authState.user) throw new Error("Sign in before posting a reader note.");
   const profile = authState.profile || {};
   const display = accountLabel();
+  const hasPara = para !== null && para !== undefined && para !== "";
   const metadata = {
     display_name: display,
     username: profile.username || "",
     avatar_url: profile.avatar_url || "",
-    para: Number.isFinite(Number(para)) ? Number(para) : null,
+    para: hasPara && Number.isFinite(Number(para)) ? Number(para) : null,
     color: "#d4b06a"
   };
   const { error } = await client.from("comments").insert({

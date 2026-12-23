@@ -3116,6 +3116,30 @@
         var detachBulkTier = UI().attachPopover(bulkAccessBtn, bulkTierMenu, { floating: true, align: 'left' });
         viewState.detachFns.push(function () { detachBulkTier(); bulkTierMenu.remove(); });
 
+        var bulkCopyBtn = h('button', { type: 'button', className: 'btn ghost sm' },
+          h('span', { html: svg('copy', 13) }),
+          'Copy chapters',
+          h('span', { html: svg('chevronDown', 12) })
+        );
+        var bulkCopyMenu = h('div', { className: 'studio-popover', hidden: true });
+        [
+          { fmt: 'markdown', label: 'Markdown (no images)' },
+          { fmt: 'rich', label: 'Rich text' },
+          { fmt: 'text', label: 'Plain text' },
+          { fmt: 'context', label: 'Context export' }
+        ].forEach(function (opt) {
+          bulkCopyMenu.appendChild(h('button', {
+            type: 'button',
+            onClick: function () {
+              UI().closeAllPopovers();
+              WB().copyMultipleChaptersContentAs(selectedChapters, opt.fmt);
+            }
+          }, opt.label));
+        });
+        document.body.appendChild(bulkCopyMenu);
+        var detachBulkCopy = UI().attachPopover(bulkCopyBtn, bulkCopyMenu, { floating: true, align: 'left' });
+        viewState.detachFns.push(function () { detachBulkCopy(); bulkCopyMenu.remove(); });
+
         bulkPill = h('div', { className: 'studio-bulk is-visible', role: 'region', 'aria-label': 'Bulk chapter actions' },
           h('span', { className: 'bulk-count' }, selectedIds.length + ' selected'),
           h('span', { className: 'bulk-sep' }),
@@ -3186,6 +3210,7 @@
               });
             }
           }, 'Move together'),
+          bulkCopyBtn,
           pubSelected.length ? h('button', {
             type: 'button', className: 'btn story sm',
             onClick: function () { WB().copyChapterAccessList(pubSelected, st.tiers); }
