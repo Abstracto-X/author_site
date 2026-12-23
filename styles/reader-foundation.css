@@ -1011,7 +1011,7 @@ body:not(.in-reader):not(.in-studio) .toc-num {
 }
 html[data-theme="light"] body:not(.in-reader):not(.in-studio) .toc-num {
   background: rgba(var(--chapter-tier-rgb, 148, 163, 184), 0.16);
-  color: color-mix(in srgb, var(--chapter-tier-accent, #475569) 70%, #0f172a);
+  color: color-mix(in srgb, var(--chapter-tier-accent, #475569) 65%, #1c1608);
 }
 body:not(.in-reader):not(.in-studio) .toc-body {
   min-width: 0;
@@ -1022,7 +1022,7 @@ body:not(.in-reader):not(.in-studio) .toc-body {
 body:not(.in-reader):not(.in-studio) .toc-title {
   font: 500 0.94rem/1.35 var(--sans, var(--ui));
   color: var(--text);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 body:not(.in-reader):not(.in-studio) .toc-row.is-read .toc-title {
   color: var(--text-dim);
@@ -1069,7 +1069,7 @@ body:not(.in-reader):not(.in-studio) .toc-tier-pill .chapter-tier-dot {
   box-shadow: 0 0 6px rgba(var(--chapter-tier-rgb, 148, 163, 184), 0.7) !important;
 }
 html[data-theme="light"] body:not(.in-reader):not(.in-studio) .toc-tier-pill {
-  color: color-mix(in srgb, var(--chapter-tier-accent, #475569) 70%, #0f172a);
+  color: color-mix(in srgb, var(--chapter-tier-accent, #475569) 65%, #1c1608);
   background: rgba(var(--chapter-tier-rgb, 148, 163, 184), 0.15);
   border-color: rgba(var(--chapter-tier-rgb, 148, 163, 184), 0.44);
 }
@@ -1163,6 +1163,28 @@ body:not(.in-reader):not(.in-studio) .toc-share:hover {
   }
   body:not(.in-reader):not(.in-studio) .toc-latest-time {
     margin-left: 0;
+  }
+}
+@media (max-width: 560px) {
+  body:not(.in-reader):not(.in-studio) .toc-row-main {
+    grid-template-columns: 34px minmax(0, 1fr);
+    column-gap: 10px;
+    row-gap: 6px;
+    align-items: start;
+  }
+  body:not(.in-reader):not(.in-studio) .toc-num {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  body:not(.in-reader):not(.in-studio) .toc-body {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  body:not(.in-reader):not(.in-studio) .toc-badges {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: start;
+    justify-content: flex-start;
   }
 }
 @media (hover: none), (max-width: 760px) {

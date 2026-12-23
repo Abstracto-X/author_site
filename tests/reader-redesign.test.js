@@ -395,6 +395,16 @@ test('formatTocChapterParts deduplicates repeated chapter prefixes and preserves
   assert.equal(unprefixed.num, '2');
   assert.equal(unprefixed.cleanSubtitle, 'Into the Mansion');
   assert.equal(unprefixed.fullHeading, 'Chapter 2: Into the Mansion');
+
+  const tightColon = h.run(`formatTocChapterParts({ n: 94, display_number: "94", title: "Chapter 106:Rodeo Backup" })`);
+  assert.equal(tightColon.num, '106');
+  assert.equal(tightColon.cleanSubtitle, 'Rodeo Backup');
+  assert.equal(tightColon.fullHeading, 'Chapter 106: Rodeo Backup');
+
+  const bareStutter = h.run(`formatTocChapterParts({ n: 84, display_number: "84", title: "Chapter 96: 96: A Valentine's Tale II" })`);
+  assert.equal(bareStutter.num, '96');
+  assert.equal(bareStutter.cleanSubtitle, "A Valentine's Tale II");
+  assert.equal(bareStutter.fullHeading, "Chapter 96: A Valentine's Tale II");
 });
 
 test('VIEWS.chapters renders color-rich 2-column TOC, preserves tocIndex/fullHeading, syncs count label, and renders tier pills on all rows including Public', () => {

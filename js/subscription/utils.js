@@ -449,6 +449,9 @@ function formatTocChapterParts(ch){
     deduped = deduped.replace(stutterRe, "").trim();
     guard++;
   }
+  deduped = deduped
+    .replace(/^(chapter\s+(\d+(?:\.\d+)?(?:\s*\+\s*\d+)?))\s*[:.\-–—]\s*\2\s*[:.\-–—]\s*/i, "$1: ")
+    .replace(/^(chapter\s+\d+(?:\.\d+)?(?:\s*\+\s*\d+)?):(?=\S)/i, "$1: ");
 
   const chapterPrefixMatch = deduped.match(/^chapter\s+(\d+(?:\.\d+)?(?:\s*\+\s*\d+)?)\b/i);
   let num;
