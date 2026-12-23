@@ -148,8 +148,9 @@ Verification needed:
      - Resident Nemesis: `#3b82f6` (Blue)
      - Resident Evil: `#a855f7` (Purple)
 
-10. **Single shared implementation for staging and production.**
-    - Write production-ready application code and versioned migrations once, validate against staging (`hrhoaodazzctmzuhsicp`), and promote unchanged to production (`cqgrulawpwkrdvxagzez`). Isolate staging strictly via config, credentials, and synthetic fixtures.
+10. **Proportionate staging & single shared implementation.**
+    - Reserve staging (`hrhoaodazzctmzuhsicp`) for high-risk changes: DB migrations, RLS/triggers/RPCs, access-control/entitlement/Patreon/release-engine logic, outbound automation (Discord/Cron/email), and major Studio/Reader write-flow overhauls. Skip staging for routine CSS, copy, docs, and low-risk UI tweaks.
+    - Whenever staging is used, write production-ready code and versioned migrations once, validate on staging, and promote unchanged to production (`cqgrulawpwkrdvxagzez`) — isolating staging strictly via config, credentials, and synthetic fixtures.
 
 ---
 
