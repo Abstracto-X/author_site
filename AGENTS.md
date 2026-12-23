@@ -135,6 +135,22 @@ Verification needed:
    - For destructive or existing-schema work, create a timestamped migration, explain its impact, and stop for the site owner to review and run it manually.
    - See `docs/DATABASE_SAFETY.md` for the backup and credential boundary.
 
+8. **Git CLI commits only — never run `git push`.**
+   - Local `git commit` is allowed when requested, but the CLI has no GitHub credentials. Leave pushing to the owner via GitHub Desktop.
+
+9. **Keep frontend cache-busting and tier palette synchronized.**
+   - Whenever modifying CSS or JS loaded by `index.html` or `studio.html`, bump the corresponding `?v=...` query string in the HTML entry file so browsers and CDNs fetch the updated asset immediately.
+   - Assign tier colors by stable tier identity/slug (never array index or rank order) and keep them identical across Studio (`js/studio/studio-state.js`, `styles/studio.css`), Reader (`js/subscription/site-config.js`, `js/subscription/views/story-reader.js`, `styles/membership-journey.css`), and staging (`scripts/serve-staging.mjs`):
+     - Public: `#22c55e` (Green)
+     - Mature Access Pass (`webnovel-pass`): `#fb6eb8` (Pink)
+     - Resident Licker: `#facc15` (Yellow)
+     - Resident Tyrant: `#ef4444` (Red)
+     - Resident Nemesis: `#3b82f6` (Blue)
+     - Resident Evil: `#a855f7` (Purple)
+
+10. **Single shared implementation for staging and production.**
+    - Write production-ready application code and versioned migrations once, validate against staging (`hrhoaodazzctmzuhsicp`), and promote unchanged to production (`cqgrulawpwkrdvxagzez`). Isolate staging strictly via config, credentials, and synthetic fixtures.
+
 ---
 
 ## Current architecture notes
@@ -150,6 +166,10 @@ Verification needed:
 
 For reader work, preserve script order, global browser-module contracts, route names, delegated `data-*` attributes, RPC names, and localStorage/sessionStorage compatibility unless intentionally migrating them.
 
+### Studio CMS
+
+- Entry: `studio.html` (`js/studio/*`, `styles/studio*.css`). Primary author/publishing workspace; legacy `admin.html` rolling auto-recalculation is neutralized and writes to chapter access fields are enforced at the DB layer (`trg_guard_chapter_access_writes`).
+
 ### Admin CMS
 
 - Entry: `admin.html`.
@@ -163,6 +183,9 @@ For reader work, preserve script order, global browser-module contracts, route n
 - Supabase CLI migration folder: `supabase/migrations/`.
 - Edge Functions folder: `supabase/functions/`.
 - Use idempotent SQL: `CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`, `DROP POLICY IF EXISTS` before recreate.
+- Live production tier table is `public.reader_access_tiers` (not `access_tiers`/`tiers`).
+- Live production `pg_default_acl` grants `anon=X` on new functions and `ai_editor` write privileges on new public tables. Migrations adding internal/worker functions must explicitly `REVOKE ALL ON FUNCTION ... FROM PUBLIC, anon;`, and migrations adding sensitive/engine tables must include a portable `DO $$ IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ai_editor') THEN REVOKE INSERT, UPDATE, DELETE ... FROM ai_editor; END IF; END $$;` block.
+- On this Windows host, PowerShell 5.1 does not support `&&`; chain shell commands with `;` and check `$LASTEXITCODE`.
 
 ---
 
